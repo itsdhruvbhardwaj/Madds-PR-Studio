@@ -106,7 +106,8 @@ const mutations = {
 
  members(data) {
   const email=emailField(data.email);
-  if(admins.has(email)||get('SELECT id FROM users WHERE email=?',email))fail('That email already has access.');
+  if(admins.has(email))fail('This email has Admin access. Use a different Google account to grant Team access.',409);
+  if(get('SELECT id FROM users WHERE email=?',email))fail('This email is already linked to a workspace account.',409);
   if(data.member){
    const existing=get("SELECT id FROM users WHERE role='team' AND email IS NULL AND id=?",Number(data.member));
    if(!existing)fail('Choose an existing team member without a Google email.');
@@ -175,7 +176,10 @@ const server = createServer(async (req,res) => {
      run("INSERT INTO users(name,role,password,email) VALUES(?,'admin','',?)",email,email);
      user=get('SELECT id,role FROM users WHERE email=?',email);
     }
-    if(user?.role!==data.role || (user.role==='admin')!==admins.has(email))fail('This Google account does not have access to the selected portal.',403);
+    if(data.role==='team' && admins.has(email))fail('This Google account has Admin access. Choose Admin login, or use a Google account granted Team access.',403);
+    if(user?.role!==data.role || (user.role==='admin')!==admins.has(email)){
+     fail(data.role==='team' ? 'Ask an admin to grant Team access to this Google account.' : 'This Google account is not on the Admin access list.',403);
+    }
     const session=randomBytes(32).toString('hex');
     const now=Date.now();
     db.exec('BEGIN IMMEDIATE');
