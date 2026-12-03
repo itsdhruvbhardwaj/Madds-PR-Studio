@@ -34,7 +34,12 @@ function panel(title, body) { return '<section class="panel"><h2>'+title+'</h2>'
 function empty(text){return '<p class="empty">'+text+'</p>'}
 function badge(status){return '<span class="badge '+status.toLowerCase().replaceAll(' ','-')+'">'+escape(status)+'</span>'}
 function landing() {
- app.innerHTML='<section class="portal-home"><h1>Madds PR Studio</h1><p>Choose the workspace you use.</p><div class="portal-grid"><a class="panel portal-card" href="/admin"><h2>Admin login</h2><p>Manage campaigns, assign tasks, and review submissions.</p></a><a class="panel portal-card" href="/team"><h2>Team login</h2><p>View assignments, submit links, and read feedback.</p></a></div></section>';
+ const adminIcon='<path d="M12 22s7-3 7-9V6l-7-3-7 3v7c0 6 7 9 7 9Z"/><path d="m9 12 2 2 4-4"/>';
+ const teamIcon='<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4v3h6V4M9 12h6m-6 4h6"/>';
+ function portal(path,title,description,action,icon){
+  return '<a class="panel portal-card" href="'+path+'"><span class="portal-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+icon+'</svg></span><h2>'+title+'</h2><p>'+description+'</p><span class="portal-action">'+action+'</span></a>';
+ }
+ app.innerHTML='<section class="portal-home"><div class="portal-intro"><h1>Choose your workspace</h1><p>Sign in to manage campaigns or work on your PR assignments.</p></div><div class="portal-grid">'+portal('/admin','Admin login','Manage campaigns, assign tasks, and review submissions.','Continue as admin',adminIcon)+portal('/team','Team login','View assignments, submit links, and read feedback.','Continue as team member',teamIcon)+'</div></section>';
 }
 async function login(reason='') {
  state=undefined;
