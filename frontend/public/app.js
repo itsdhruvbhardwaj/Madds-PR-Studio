@@ -41,6 +41,17 @@ function landing() {
  }
  app.innerHTML='<section class="portal-home"><div class="portal-intro"><h1>Choose your workspace</h1><p>Sign in to manage campaigns or work on your PR assignments.</p></div><div class="portal-grid">'+portal('/admin','Admin login','Manage campaigns, assign tasks, and review submissions.','Continue as admin',adminIcon)+portal('/team','Team login','View assignments, submit links, and read feedback.','Continue as team member',teamIcon)+'</div></section>';
 }
+function googleError(error) {
+ const messages={
+  'auth/unauthorized-domain':'Google sign-in is not enabled for '+location.hostname+'. Add this hostname in Firebase Authentication → Settings → Authorized domains.',
+  'auth/operation-not-allowed':'Enable the Google provider in Firebase Authentication → Sign-in method.',
+  'auth/popup-blocked':'Allow popups for this site or open the portal in Chrome or Edge and try again.',
+  'auth/popup-closed-by-user':'The Google window closed before sign-in finished. Open this portal in Chrome or Edge, allow popups, and try again.',
+  'auth/operation-not-supported-in-this-environment':'Open this portal in a regular browser to continue with Google.',
+  'auth/web-storage-unsupported':'This browser is blocking storage that Google sign-in needs. Try Chrome or Edge.',
+ };
+ return messages[error.code] ?? error.message ?? 'Google sign-in could not finish.';
+}
 async function login(reason='') {
  state=undefined;
  account.innerHTML='';
@@ -62,14 +73,15 @@ async function login(reason='') {
   button.disabled=false;
   button.addEventListener('click',async ()=>{
    button.disabled=true;
-   status.textContent='';
+   status.textContent='Waiting for Google sign-in…';
    try {
     const {user}=await signInWithPopup(auth,provider);
+    status.textContent='Google account selected. Checking portal access…';
     try { await request('login',{role:selectedRole,idToken:await user.getIdToken()}); }
     finally { await signOut(auth).catch(()=>{}); }
     await load();
    } catch(error){
-    status.textContent=error.code==='auth/popup-closed-by-user'?'Google sign-in was closed. Try again.':error.message;
+    status.textContent=googleError(error);
    } finally {button.disabled=false;}
   });
  } catch(error){status.textContent='Google sign-in could not load. '+error.message;}
