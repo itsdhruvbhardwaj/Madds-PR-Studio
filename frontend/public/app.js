@@ -8,6 +8,8 @@ const selectedRole = location.pathname === '/admin' ? 'admin' : location.pathnam
 let tab = selectedRole === 'team' ? 'Daily Tasks' : 'Overview';
 let filter = 'All statuses';
 let pending = false;
+let projectId = '';
+let submissionFilters={platform:'',status:'',date:''};
 
 async function request(path, data) {
  const response = await fetch('/api/'+path, data === undefined ? {} : {
@@ -95,7 +97,7 @@ function history(task,admin){
  }).join('');
 }
 function taskCard(task,admin) {
- const submit=!admin&&['Assigned','Changes requested'].includes(task.status) ? form('submit','<input type="hidden" name="task" value="'+task.id+'">'+input('Live URL','link','type="url" maxlength="1800" placeholder="https://"')+textarea('Summary','summary',1500),'Submit link'):'';
+ const submit=!admin&&['Assigned','Changes requested'].includes(task.status) ? form('submit','<input type="hidden" name="task" value="'+task.id+'">'+input('Live URL','link','type="url" maxlength="1800" placeholder="https://"'),'Submit link'):'';
  return '<article class="task"><div class="task-top"><span>'+escape(task.client)+' / '+escape(task.campaignTitle)+'</span>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+escape(task.portal)+' · Due '+escape(task.due)+(admin?' · '+escape(task.name):'')+'</p><details><summary>Campaign brief</summary><p>'+escape(task.brief)+'</p></details>'+history(task,admin)+submit+'</article>';
 }
 function track(admin,queue=false){
@@ -127,7 +129,8 @@ function campaigns(){
 }
 function assignments(){return track(true);}
 function myProjects(){
- return state.campaigns.length ? '<div class="project-list">'+state.campaigns.map(project=>projectCard(project,state.tasks.filter(task=>task.campaign===project.id),false)).join('')+'</div>' : panel('My Projects',empty('Projects appear here after an admin assigns you a task.'));
+ const projects=state.campaigns.filter(project=>!projectId||String(project.id)===projectId);
+ return projects.length ? '<div class="project-list">'+projects.map(project=>projectCard(project,state.tasks.filter(task=>task.campaign===project.id),false)).join('')+'</div>' : panel('My Projects',empty('Projects appear here after an admin assigns you a task.'));
 }
 function team(){
  const members=state.members.map(member=>'<li>'+escape(member.name)+' · '+escape(member.email??'Google email pending')+'</li>').join('');
@@ -146,11 +149,54 @@ function overview(admin){
  ];
  return '<div class="stats">'+stats.map(([label,count])=>'<div class="panel"><p>'+label+'</p><strong>'+count+'</strong></div>').join('')+'</div>'+track(admin);
 }
+function workspaceTasks(){
+ return state.tasks.filter(task=>!projectId||String(task.campaign)===projectId);
+}
+function submissionRow(){
+ const open=workspaceTasks().filter(task=>['Assigned','Changes requested'].includes(task.status));
+ return '<tr><td>'+escape(state.today)+'</td><td>'+select('Assignment','task',options(open,t=>t.id,t=>t.campaignTitle+' / '+t.portal+' / '+t.title))+'</td><td>'+input('Published link','link','type="url" maxlength="1800" placeholder="https://"')+'</td><td><button type="button" data-remove-row class="secondary" aria-label="Remove row">Remove</button></td></tr>';
+}
+function submitLinks(){
+ const projects=state.campaigns.filter(project=>!projectId||String(project.id)===projectId);
+ const limits=projects.map(project=>'<div class="quota-chip"><strong>'+escape(project.title)+'</strong><span>'+quota(project)+'</span></div>').join('');
+ const open=workspaceTasks().some(task=>['Assigned','Changes requested'].includes(task.status));
+ if(!open)return panel('Submit links',limits+empty('There are no open assignments for this selection.'));
+ return panel('Submit links','<div class="quota-strip">'+limits+'</div><form data-action="submitBatch"><div class="table-scroll"><table class="workspace-table"><thead><tr><th>Date (IST)</th><th>Assignment / platform</th><th>Link</th><th></th></tr></thead><tbody>'+submissionRow()+'</tbody></table></div><div class="entry-actions"><button type="button" data-add-row class="secondary">+ Add row</button><button type="submit">Submit links</button></div></form>');
+}
+function submissionsView(){
+ const tasks=new Map(workspaceTasks().map(task=>[task.id,task]));
+ const grouped=new Map();
+ const filters=submissionFilters;
+ for(const item of state.submissions){
+  const task=tasks.get(item.task);
+  if(!task)continue;
+  const date=new Date(item.created.replace(' ','T')+'Z').toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'});
+  if((filters.date&&filters.date!==date)||(filters.platform&&filters.platform!==task.portal)||(filters.status&&filters.status!==item.status))continue;
+  if(!grouped.has(date))grouped.set(date,[]);
+  grouped.get(date).push('<tr><td>'+escape(task.campaignTitle)+'</td><td>'+escape(task.portal)+'</td><td><a target="_blank" rel="noopener noreferrer" href="'+escape(item.link)+'">Open link</a></td><td>'+badge(item.status)+'</td><td>'+escape(item.feedback||'—')+'</td></tr>');
+ }
+ const controls='<div class="workspace-filters"><label>Platform<select id="submission-platform"><option value="">All platforms</option>'+options(state.portals,x=>x,x=>x)+'</select></label><label>Status<select id="submission-status"><option value="">All statuses</option>'+options(['Submitted','Approved','Rejected','Changes requested'],x=>x,x=>x)+'</select></label><label>Submission date<input id="submission-date" type="date" value="'+escape(filters.date)+'"></label></div>';
+ const records=[...grouped].map(([date,rows],index)=>'<details class="submission-group" '+(index===0?'open':'')+'><summary>'+date+' <span class="badge">'+rows.length+'</span></summary><div class="table-scroll"><table class="workspace-table"><thead><tr><th>Project</th><th>Platform</th><th>Link</th><th>Status</th><th>Feedback</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div></details>').join('');
+ return panel('Submission history',controls+(records||empty('No submissions match these filters.')));
+}
+function renderTeam(){
+ const items=['Daily Tasks','My Projects','Assigned Tasks','Submissions','Rejected Work'];
+ if(!items.includes(tab))tab=items[0];
+ const stats = [['Open',workspaceTasks().filter(t=>['Assigned','Changes requested'].includes(t.status)).length],['In review',workspaceTasks().filter(t=>t.status==='Submitted').length],['Approved',workspaceTasks().filter(t=>t.status==='Approved').length],['Rejected',workspaceTasks().filter(t=>t.status==='Rejected').length]];
+ const views={'Daily Tasks':()=>teamTasks('daily'),'My Projects':myProjects,'Assigned Tasks':()=>teamTasks('assigned'),'Submissions':()=>submitLinks()+submissionsView(),'Rejected Work':()=>teamTasks('rejected')};
+ app.innerHTML='<div class="team-workspace"><aside class="workspace-rail"><nav aria-label="Team workspace">'+items.map(item=>'<button data-tab="'+item+'" '+(item===tab?'aria-current="page"':'')+'>'+item+'</button>').join('')+'</nav></aside><div class="workspace-main"><div class="workspace-heading"><h1>'+tab+'</h1><label>Project<select id="workspace-project"><option value="">All my projects</option>'+options(state.campaigns,p=>p.id,p=>p.title)+'</select></label>'+(tab==='Submissions'?'':'<button data-tab="Submissions">Submit links</button>')+'</div><div class="stats workspace-stats">'+stats.map(([label,count])=>'<div class="panel"><p>'+label+'</p><strong>'+count+'</strong></div>').join('')+'</div><div class="workspace-panels">'+views[tab]()+'</div></div></div>';
+ document.querySelector('#workspace-project').value=projectId;
+ for(const key of ['platform','status']){
+  const control=document.querySelector('#submission-'+key);
+  if(control)control.value=submissionFilters[key];
+ }
+}
 function render() {
  const admin=state.user.role==='admin';
  const items=admin?['Overview','Projects','Assignments','Review queue','Team']:['Daily Tasks','My Projects','Assigned Tasks','Rejected Work'];
  if (!items.includes(tab)) tab=items[0];
  account.innerHTML='<span>'+escape(state.user.name)+' · '+(admin?'Admin':'Team')+'</span><a class="portal-link" href="/">Portals</a><button data-logout class="secondary">Sign out</button>';
+ if(!admin){renderTeam();return;}
  const content={'Daily Tasks':()=>teamTasks('daily'),'Assigned Tasks':()=>teamTasks('assigned'),'Rejected Work':()=>teamTasks('rejected'),'Overview':()=>overview(admin),'Projects':campaigns,'My Projects':myProjects,'Assignments':assignments,'Review queue':()=>track(true,true),'Team':team,'My assignments':()=>track(false)};
  app.innerHTML='<div class="heading"><h1>'+tab+'</h1></div><nav aria-label="Dashboard">'+items.map(item=>'<button data-tab="'+item+'" '+(tab===item?'aria-current="page"':'')+'>'+item+'</button>').join('')+'</nav>'+content[tab]();
  const statusFilter=document.querySelector('#status-filter');
@@ -158,7 +204,7 @@ function render() {
 }
 function teamTasks(view) {
  const today = state.today;
- const tasks = state.tasks.filter(task => {
+ const tasks = workspaceTasks().filter(task => {
   if (view === 'daily') return task.due <= today && ['Assigned','Changes requested'].includes(task.status);
   if (view === 'rejected') return ['Rejected','Changes requested'].includes(task.status);
   return true;
@@ -174,6 +220,7 @@ async function load() {
  if(!selectedRole){landing();return;}
  try {
   state=await request('state');
+  if(projectId&&!state.campaigns.some(project=>String(project.id)===projectId))projectId='';
   if(state.user.role!==selectedRole){await login('Choose a Google account with access to this portal.');return;}
   render();
  } catch(error){if(error.status===401)await login();else message(error.message);}
@@ -181,6 +228,8 @@ async function load() {
 document.addEventListener('click',async event=>{
  const target=event.target.closest('button');
  if (!target) return;
+ if(target.hasAttribute('data-add-row')){const rows=app.querySelector('tbody');if(rows.rows.length<20){rows.insertAdjacentHTML('beforeend',submissionRow());rows.lastElementChild.querySelector('select').focus();}return;}
+ if(target.hasAttribute('data-remove-row')){const row=target.closest('tr');if(row.parentElement.rows.length>1){row.remove();app.querySelector('[data-add-row]').focus();}return;}
  if(target.dataset.tab){tab=target.dataset.tab;filter='All statuses';message('');render();document.querySelector('[aria-current="page"]').focus();}
  if(target.hasAttribute('data-logout')){
   try {await request('logout',{});tab='Overview';filter='All statuses';message('');login();}
@@ -188,6 +237,9 @@ document.addEventListener('click',async event=>{
  }
 });
 document.addEventListener('change',async event=>{
+ const id=event.target.id;
+ if(id==='workspace-project'){projectId=event.target.value;render();document.querySelector('#workspace-project')?.focus();}
+ if(['submission-platform','submission-status','submission-date'].includes(id)){submissionFilters[id.slice(11)]=event.target.value;render();document.getElementById(id)?.focus();}
  if(event.target.id==='status-filter'){filter=event.target.value;render();document.querySelector('#status-filter').focus();}
 });
 app.addEventListener('submit',async event=>{
@@ -197,6 +249,7 @@ app.addEventListener('submit',async event=>{
  const action=form.dataset.action;
  const fields=new FormData(form);
  const data=Object.fromEntries(fields);
+ if(action==='submitBatch')data.rows=[...form.querySelectorAll('tbody tr')].map(row=>({task:row.querySelector('[name=task]').value,link:row.querySelector('[name=link]').value}));
  if(action==='tasks')data.platforms=fields.getAll('platforms');
  pending=true;
  const button=form.querySelector('button[type="submit"]');
@@ -205,7 +258,7 @@ app.addEventListener('submit',async event=>{
  try {
   await request(action,data);
   await load();
-  message(action==='submit'?'Link submitted for review.':action==='review'?'Review saved.':action==='members'?'Google access saved.':'Saved.');
+  message(['submit','submitBatch'].includes(action)?'Link submitted for review.':action==='review'?'Review saved.':action==='members'?'Google access saved.':'Saved.');
  } catch(error){message(error.message);}
  finally{pending=false;button.disabled=false;}
 });

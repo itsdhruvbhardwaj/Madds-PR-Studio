@@ -106,7 +106,7 @@ async function body(req) {
  let data = '';
  for await (const chunk of req.iterator({ destroyOnReturn:false })) {
   data += chunk;
-  if (data.length > 12000) { req.resume(); fail('Request is too large.',413); }
+  if (data.length > 44000) { req.resume(); fail('Request is too large.',413); }
  }
  let parsed;
  try { parsed = JSON.parse(data); } catch { fail('Invalid JSON.'); }
@@ -157,9 +157,17 @@ const mutations = {
   if(limit!==null && projectUsage(task.campaign)>=limit)fail('This project has reached its daily submission limit. Try again tomorrow (India time).',409);
   const link = field(data.link,'Live URL',1800);
   const canonical = canonicalize(link,task.portal);
-  const summary = field(data.summary,'Summary',1500);
+  const summary = '';
   run("INSERT INTO submissions(task,link,canonical,summary) VALUES(?,?,?,?)",task.id,link,canonical,summary);
   run("UPDATE tasks SET status='Submitted' WHERE id=?",task.id);
+ },
+ submitBatch(data,user) {
+  if(!Array.isArray(data.rows)||!data.rows.length||data.rows.length>20)fail('Submit between 1 and 20 links.');
+  for(const [index,row] of data.rows.entries()){
+   if(!row || typeof row!=='object')fail('Invalid submission row.');
+   try { mutations.submit(row,user); }
+   catch(error){if(error.status)fail('Row '+(index+1)+': '+error.message,error.status);throw error;}
+  }
  },
  review(data) {
   const submission = get("SELECT * FROM submissions WHERE id=? AND status='Submitted'",Number(data.submission));
@@ -238,7 +246,7 @@ const server = createServer(async (req,res) => {
   }
   const action = path.slice(5);
   if (req.method !== 'POST' || !path.startsWith('/api/') || !Object.hasOwn(mutations,action)) fail('Page not found.',404);
-  if ((action === 'submit') === admin) fail('This action is unavailable for your role.',403);
+  if (['submit','submitBatch'].includes(action) === admin) fail('This action is unavailable for your role.',403);
   const data = await body(req);
   db.exec('BEGIN IMMEDIATE');
   try {
