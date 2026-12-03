@@ -161,6 +161,18 @@ const mutations = {
   run("INSERT INTO submissions(task,link,canonical,summary) VALUES(?,?,?,?)",task.id,link,canonical,summary);
   run("UPDATE tasks SET status='Submitted' WHERE id=?",task.id);
  },
+ submitProject(data,user) {
+  const task=get("SELECT id FROM tasks WHERE campaign=? AND member=? AND portal=? AND status IN ('Assigned','Changes requested') ORDER BY CASE status WHEN 'Changes requested' THEN 0 ELSE 1 END,due,id LIMIT 1",Number(data.project),user.id,field(data.portal,'Portal'));
+  if(!task)fail('There is no open assignment for this portal in your project.',409);
+  mutations.submit({task:task.id,link:data.link},user);
+ },
+ editLink(data,user) {
+  const submission=get('SELECT s.id,s.status,t.portal FROM submissions s JOIN tasks t ON t.id=s.task WHERE s.id=? AND t.member=?',Number(data.submission),user.id);
+  if(!submission)fail('Submission unavailable.',404);
+  if(submission.status!=='Submitted')fail('Only links awaiting review can be edited.',409);
+  const link=field(data.link,'Live URL',1800);
+  run('UPDATE submissions SET link=?,canonical=? WHERE id=?',link,canonicalize(link,submission.portal),submission.id);
+ },
  submitBatch(data,user) {
   if(!Array.isArray(data.rows)||!data.rows.length||data.rows.length>20)fail('Submit between 1 and 20 links.');
   for(const [index,row] of data.rows.entries()){
@@ -234,7 +246,7 @@ const server = createServer(async (req,res) => {
     today:get("SELECT date('now','+330 minutes') AS today").today,
     campaigns:(admin ? all('SELECT * FROM campaigns ORDER BY demo DESC,id DESC') :
      all('SELECT c.* FROM campaigns c WHERE EXISTS(SELECT 1 FROM tasks t WHERE t.campaign=c.id AND t.member=?) ORDER BY c.id DESC',user.id)
-    ).map(project=>({...project,used:projectUsage(project.id)})),
+    ).map(project=>({...project,used:projectUsage(project.id),...get("SELECT COUNT(*) AS total,COUNT(CASE WHEN status='Approved' THEN 1 END) AS approved FROM tasks WHERE campaign=?",project.id)})),
     tasks:all('SELECT t.*,c.client,c.title AS campaignTitle,c.brief,u.name FROM tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY t.id DESC',...scope),
     submissions:all('SELECT s.*, '+(admin?'EXISTS(SELECT 1 FROM submissions d WHERE d.canonical=s.canonical AND d.task<>s.task)':'0')+' AS duplicate FROM submissions s JOIN tasks t ON t.id=s.task '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope)
    });
@@ -246,7 +258,7 @@ const server = createServer(async (req,res) => {
   }
   const action = path.slice(5);
   if (req.method !== 'POST' || !path.startsWith('/api/') || !Object.hasOwn(mutations,action)) fail('Page not found.',404);
-  if (['submit','submitBatch'].includes(action) === admin) fail('This action is unavailable for your role.',403);
+  if (['submit','submitBatch','submitProject','editLink'].includes(action) === admin) fail('This action is unavailable for your role.',403);
   const data = await body(req);
   db.exec('BEGIN IMMEDIATE');
   try {
