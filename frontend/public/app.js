@@ -103,17 +103,31 @@ function track(admin,queue=false){
  const dropdown=queue?'':'<label class="filter">Status<select id="status-filter">'+options(['All statuses','Assigned','Submitted','Changes requested','Approved','Rejected'],x=>x,x=>x)+'</select></label>';
  return panel(queue?'Awaiting review':admin?'Assignments':'My assignments',dropdown+(tasks.length?tasks.map(task=>taskCard(task,admin)).join(''):empty(queue?'No submissions awaiting review.':'No matching assignments.')));
 }
-function campaigns(){
- const records=state.campaigns.map(item=>'<article class="task"><div class="task-top">'+escape(item.client)+'</div><h3>'+escape(item.title)+'</h3><p>'+escape(item.brief)+'</p></article>').join('');
- return '<div class="columns">'+panel('Create campaign',form('campaigns',input('Client','client','maxlength="160"')+input('Campaign name','title','maxlength="160"')+textarea('Brief','brief',3000),'Create campaign'))+panel('Campaigns',records||empty('Create your first campaign.'))+'</div>';
+function quota(project){
+ return project.daily_limit===null ? 'No daily submission limit' : project.used+' / '+project.daily_limit+' submissions today · IST';
 }
-function assignments(){
- const newTask=state.members.length&&state.campaigns.length ? form('tasks',
- select('Campaign','campaign',options(state.campaigns,m=>m.id,m=>m.client+' / '+m.title))+
+function taskForm(project){
+ if(!state.members.length)return empty('Add a team member before assigning work.');
+ const platforms=state.portals.map(portal=>'<label class="platform-option"><input type="checkbox" name="platforms" value="'+escape(portal)+'">'+escape(portal)+'</label>').join('');
+ return form('tasks','<input type="hidden" name="campaign" value="'+project.id+'">'+
  select('Team member','member',options(state.members,m=>m.id,m=>m.name))+
- select('Portal','portal',options(state.portals,m=>m,m=>m))+
- input('Due date','due','type="date"')+textarea('Task instructions','title',1500),'Assign task') : empty('Create a campaign and add a team member before assigning work.');
- return '<div class="columns">'+panel('Assign work',newTask)+track(true)+'</div>';
+ '<fieldset><legend>Platforms</legend><div class="platform-options">'+platforms+'</div></fieldset>'+
+ input('Due date','due','type="date" value="'+escape(state.today)+'"')+textarea('Task instructions','title',1500),'Assign tasks');
+}
+function projectCard(project,tasks,admin){
+ const limitField=input('Daily submission limit','limit','type="number" min="1" max="1000" value="'+escape(project.daily_limit??'')+'"');
+ const actions=admin?'<div class="project-actions"><details><summary class="add-task">Add Task</summary>'+taskForm(project)+'</details>'+
+ '<details><summary>Change daily limit</summary>'+form('limits','<input type="hidden" name="campaign" value="'+project.id+'">'+limitField,'Save limit')+'</details></div>':'';
+ return '<section class="panel project-card"><div class="task-top"><span>'+escape(project.client)+'</span>'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p><p class="project-quota">'+quota(project)+'</p>'+actions+
+ (tasks.length?tasks.map(task=>taskCard(task,admin)).join(''):empty(admin?'No tasks assigned.':'No tasks in this view.'))+'</section>';
+}
+function campaigns(){
+ const records=state.campaigns.map(project=>projectCard(project,state.tasks.filter(task=>task.campaign===project.id),true)).join('');
+ return '<div class="columns">'+panel('Create project',form('campaigns',input('Client','client','maxlength="160"')+input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000)+input('Daily submission limit','limit','type="number" min="1" max="1000" value="3"')+'<p class="empty">Shared across all team members on the project. Resets at midnight India time.</p>','Create project'))+'<div class="project-list">'+records+'</div></div>';
+}
+function assignments(){return track(true);}
+function myProjects(){
+ return state.campaigns.length ? '<div class="project-list">'+state.campaigns.map(project=>projectCard(project,state.tasks.filter(task=>task.campaign===project.id),false)).join('')+'</div>' : panel('My Projects',empty('Projects appear here after an admin assigns you a task.'));
 }
 function team(){
  const members=state.members.map(member=>'<li>'+escape(member.name)+' · '+escape(member.email??'Google email pending')+'</li>').join('');
@@ -123,7 +137,7 @@ function team(){
  return '<div class="columns">'+panel('Add team member',form('members',input('Name','name','maxlength="60"')+email,'Grant team access')+link)+panel('Team members',members?'<ul>'+members+'</ul>':empty('No team members yet.'))+'</div>';
 }
 function overview(admin){
- const today=new Date().toLocaleDateString('sv-SE');
+ const today=state.today;
  const stats=[
   ['Open',state.tasks.filter(t=>['Assigned','Changes requested'].includes(t.status)).length],
   ['Due or overdue',state.tasks.filter(t=>t.due<=today&&['Assigned','Changes requested'].includes(t.status)).length],
@@ -134,16 +148,16 @@ function overview(admin){
 }
 function render() {
  const admin=state.user.role==='admin';
- const items=admin?['Overview','Campaigns','Assignments','Review queue','Team']:['Daily Tasks','Assigned Tasks','Rejected Work'];
+ const items=admin?['Overview','Projects','Assignments','Review queue','Team']:['Daily Tasks','My Projects','Assigned Tasks','Rejected Work'];
  if (!items.includes(tab)) tab=items[0];
  account.innerHTML='<span>'+escape(state.user.name)+' · '+(admin?'Admin':'Team')+'</span><a class="portal-link" href="/">Portals</a><button data-logout class="secondary">Sign out</button>';
- const content={'Daily Tasks':()=>teamTasks('daily'),'Assigned Tasks':()=>teamTasks('assigned'),'Rejected Work':()=>teamTasks('rejected'),'Overview':()=>overview(admin),'Campaigns':campaigns,'Assignments':assignments,'Review queue':()=>track(true,true),'Team':team,'My assignments':()=>track(false)};
+ const content={'Daily Tasks':()=>teamTasks('daily'),'Assigned Tasks':()=>teamTasks('assigned'),'Rejected Work':()=>teamTasks('rejected'),'Overview':()=>overview(admin),'Projects':campaigns,'My Projects':myProjects,'Assignments':assignments,'Review queue':()=>track(true,true),'Team':team,'My assignments':()=>track(false)};
  app.innerHTML='<div class="heading"><h1>'+tab+'</h1></div><nav aria-label="Dashboard">'+items.map(item=>'<button data-tab="'+item+'" '+(tab===item?'aria-current="page"':'')+'>'+item+'</button>').join('')+'</nav>'+content[tab]();
  const statusFilter=document.querySelector('#status-filter');
  if(statusFilter) statusFilter.value=filter;
 }
 function teamTasks(view) {
- const today = new Date().toLocaleDateString('sv-SE');
+ const today = state.today;
  const tasks = state.tasks.filter(task => {
   if (view === 'daily') return task.due <= today && ['Assigned','Changes requested'].includes(task.status);
   if (view === 'rejected') return ['Rejected','Changes requested'].includes(task.status);
@@ -181,7 +195,9 @@ app.addEventListener('submit',async event=>{
  if(pending)return;
  const form=event.target;
  const action=form.dataset.action;
- const data=Object.fromEntries(new FormData(form));
+ const fields=new FormData(form);
+ const data=Object.fromEntries(fields);
+ if(action==='tasks')data.platforms=fields.getAll('platforms');
  pending=true;
  const button=form.querySelector('button[type="submit"]');
  button.disabled=true;

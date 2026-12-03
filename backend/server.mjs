@@ -20,6 +20,7 @@ db.exec(`
 `);
 
 const portals = {
+ Medium: ['medium.com'], Quora: ['quora.com'], 'X / Twitter': ['x.com','twitter.com'],
  Reddit: ['reddit.com','redd.it'], Pinterest: ['pinterest.com','pin.it'],
  Instagram: ['instagram.com'], YouTube: ['youtube.com','youtu.be'],
  Careers360: ['careers360.com'], Shiksha: ['shiksha.com'],
@@ -50,6 +51,20 @@ const cookieFlags = '; HttpOnly; SameSite=Strict; Path=/' + (origin.startsWith('
 if (!all('PRAGMA table_info(users)').some(column=>column.name==='email')) db.exec('ALTER TABLE users ADD COLUMN email TEXT');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL');
 
+const campaignColumns=all('PRAGMA table_info(campaigns)').map(column=>column.name);
+if(!campaignColumns.includes('daily_limit'))db.exec('ALTER TABLE campaigns ADD COLUMN daily_limit INTEGER');
+if(!campaignColumns.includes('demo'))db.exec('ALTER TABLE campaigns ADD COLUMN demo INTEGER NOT NULL DEFAULT 0');
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS one_demo_project ON campaigns(demo) WHERE demo=1');
+run("INSERT OR IGNORE INTO campaigns(client,title,brief,daily_limit,demo) VALUES(?,?,?,?,1)",
+ 'Sample client','Campus Awareness Demo','Practice assigning platform tasks for a fictional campus. Use sample links only.',3);
+function projectUsage(id) {
+ return get("SELECT COUNT(*) AS used FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.campaign=? AND date(s.created,'+330 minutes')=date('now','+330 minutes')",id).used;
+}
+function dailyLimit(value) {
+ const limit=Number(value);
+ if(!Number.isInteger(limit)||limit<1||limit>1000)fail('Choose a daily limit from 1 to 1,000.');
+ return limit;
+}
 function emailField(value) {
  const email=field(value,'Google email',254).toLowerCase();
  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail('Enter a valid Google account email.');
@@ -119,19 +134,27 @@ const mutations = {
   }
  },
  campaigns(data) {
-  run('INSERT INTO campaigns(client,title,brief) VALUES(?,?,?)',field(data.client,'Client'),field(data.title,'Campaign'),field(data.brief,'Brief',3000));
+  run('INSERT INTO campaigns(client,title,brief,daily_limit) VALUES(?,?,?,?)',field(data.client,'Client'),field(data.title,'Project'),field(data.brief,'Brief',3000),dailyLimit(data.limit));
+ },
+ limits(data) {
+  const result=run('UPDATE campaigns SET daily_limit=? WHERE id=?',dailyLimit(data.limit),Number(data.campaign));
+  if(!result.changes)fail('Project unavailable.',404);
  },
  tasks(data) {
   const member = get("SELECT id FROM users WHERE id=? AND role='team'",Number(data.member));
   if (!member || !get('SELECT id FROM campaigns WHERE id=?',Number(data.campaign))) fail('Choose a campaign and team member.');
-  if (!Object.hasOwn(portals,data.portal)) fail('Choose a portal.');
+  const platforms = [...new Set(Array.isArray(data.platforms) ? data.platforms : [data.portal])];
+  if(!platforms.length || platforms.some(portal=>typeof portal!=='string'||!Object.hasOwn(portals,portal)))fail('Choose at least one platform.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(data.due) || !Number.isFinite(Date.parse(data.due)) || new Date(data.due).toISOString().slice(0,10)!==data.due) fail('Choose a valid due date.');
-  run('INSERT INTO tasks(campaign,member,title,portal,due) VALUES(?,?,?,?,?)',Number(data.campaign),member.id,field(data.title,'Task instructions',1500),data.portal,data.due);
+  const title=field(data.title,'Task instructions',1500);
+  for(const portal of platforms)run('INSERT INTO tasks(campaign,member,title,portal,due) VALUES(?,?,?,?,?)',Number(data.campaign),member.id,title,portal,data.due);
  },
  submit(data,user) {
   const task = get('SELECT * FROM tasks WHERE id=? AND member=?',Number(data.task),user.id);
   if (!task) fail('Task unavailable.',404);
   if (!['Assigned','Changes requested'].includes(task.status)) fail('This task is not open for submissions.',409);
+  const {daily_limit:limit}=get('SELECT daily_limit FROM campaigns WHERE id=?',task.campaign);
+  if(limit!==null && projectUsage(task.campaign)>=limit)fail('This project has reached its daily submission limit. Try again tomorrow (India time).',409);
   const link = field(data.link,'Live URL',1800);
   const canonical = canonicalize(link,task.portal);
   const summary = field(data.summary,'Summary',1500);
@@ -200,7 +223,10 @@ const server = createServer(async (req,res) => {
    return json(res,200,{
     user, portals:Object.keys(portals),
     members:admin ? all("SELECT id,name,email FROM users WHERE role='team' ORDER BY name") : [],
-    campaigns:admin ? all('SELECT * FROM campaigns ORDER BY id DESC') : [],
+    today:get("SELECT date('now','+330 minutes') AS today").today,
+    campaigns:(admin ? all('SELECT * FROM campaigns ORDER BY demo DESC,id DESC') :
+     all('SELECT c.* FROM campaigns c WHERE EXISTS(SELECT 1 FROM tasks t WHERE t.campaign=c.id AND t.member=?) ORDER BY c.id DESC',user.id)
+    ).map(project=>({...project,used:projectUsage(project.id)})),
     tasks:all('SELECT t.*,c.client,c.title AS campaignTitle,c.brief,u.name FROM tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY t.id DESC',...scope),
     submissions:all('SELECT s.*, '+(admin?'EXISTS(SELECT 1 FROM submissions d WHERE d.canonical=s.canonical AND d.task<>s.task)':'0')+' AS duplicate FROM submissions s JOIN tasks t ON t.id=s.task '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope)
    });
