@@ -177,3 +177,11 @@ app.addEventListener('submit',async event=>{
  finally{pending=false;button.disabled=false;}
 });
 load();
+
+request('firebase-config').then(({temporaryPreview})=>{
+ if(!temporaryPreview)return;
+ const banner=document.createElement('p');
+ banner.className='preview-banner';
+ banner.textContent='Free preview. Campaigns, accounts, and submissions may reset when the server restarts.';
+ app.before(banner);
+}).catch(()=>{});

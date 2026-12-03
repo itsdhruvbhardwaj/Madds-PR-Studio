@@ -41,7 +41,8 @@ const admins = new Set((process.env.PR_ADMIN_EMAILS ?? '').split(',').map(email=
 const port = Number(process.env.PORT || process.env.PR_PORT || 5190);
 const hosted = process.env.RENDER === 'true';
 const deployedOrigin = hosted ? process.env.RENDER_EXTERNAL_URL : process.env.PR_ORIGIN;
-if (hosted && (!deployedOrigin || !process.env.PR_DATA_DIR || !configured || !admins.size)) {
+const temporaryPreview = hosted && process.env.PR_TEMPORARY_PREVIEW === 'true' && !process.env.PR_DATA_DIR;
+if (hosted && (!deployedOrigin || (!temporaryPreview && !process.env.PR_DATA_DIR) || !configured || !admins.size)) {
  throw new Error('Hosted deployment requires a public origin, persistent data directory, Firebase configuration and an admin email.');
 }
 const origin = deployedOrigin ? new URL(deployedOrigin).origin : 'http://127.0.0.1:'+port;
@@ -153,7 +154,7 @@ const server = createServer(async (req,res) => {
  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com"+(firebase.authDomain && /^[a-z0-9.-]+$/i.test(firebase.authDomain) ? ' https://'+firebase.authDomain : '')+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
  try {
   const path=new URL(req.url,'http://127.0.0.1').pathname;
-  if(req.method==='GET'&&path==='/api/firebase-config')return json(res,200,{firebase:configured?firebase:null});
+  if(req.method==='GET'&&path==='/api/firebase-config')return json(res,200,{firebase:configured?firebase:null,temporaryPreview});
   if (req.method === 'GET' && path === '/health') return json(res,200,{ok:true});
   if (req.method === 'GET' && Object.hasOwn(files,path)) {
    const [file,type] = files[path];

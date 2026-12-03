@@ -2,17 +2,13 @@ services:
   - type: web
     name: madds-pr-studio
     runtime: node
-    plan: 0.5c-512mb
+    plan: free
     buildCommand: npm run check
     startCommand: npm start
     healthCheckPath: /health
-    disk:
-      name: madds-pr-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
-      - key: PR_DATA_DIR
-        value: /var/data
+      - key: PR_TEMPORARY_PREVIEW
+        value: 'true'
       - key: FIREBASE_API_KEY
         sync: false
       - key: FIREBASE_AUTH_DOMAIN
