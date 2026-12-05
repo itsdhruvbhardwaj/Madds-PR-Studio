@@ -132,11 +132,14 @@ function campaigns(){
  return '<div class="columns">'+panel('Create project',form('campaigns',input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000),'Create project'))+'<div class="project-list">'+records+'</div></div>';
 }
 function assignments(){return track(true);}
+function monthlyProgress(project){
+  const percent=project.monthlyRequired?Math.min(100,Math.round(100*project.monthlyApproved/project.monthlyRequired)):0;
+ return '<div class="monthly-progress"><div class="task-top"><span>'+monthLabel()+' project progress</span><strong>'+percent+'%</strong></div><progress value="'+percent+'" max="100" aria-label="Monthly project progress"></progress><p>'+project.monthlyApproved+' of '+project.monthlyRequired+' required links approved</p></div>';
+}
 function myProjects(){
  if(!state.campaigns.length)return panel('Assigned projects',empty('Projects appear here after an admin assigns you work.'));
  return '<div class="member-projects">'+state.campaigns.map(project=>{
-  const percent=project.monthlyRequired?Math.min(100,Math.round(100*project.monthlyApproved/project.monthlyRequired)):0;
-  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2><div class="task-top"><span>'+monthLabel()+' link target</span><strong>'+percent+'%</strong></div><progress value="'+percent+'" max="100" aria-label="Project progress"></progress><p>'+project.monthlyApproved+' approved · '+project.monthlyRequired+' links required</p><button data-project="'+project.id+'">Submit a link</button></article>';
+  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+monthlyProgress(project)+'<button data-project="'+project.id+'">Submit a link</button></article>';
  }).join('')+'</div>';
 }
 function team(){
@@ -159,7 +162,7 @@ function overview(){
 }
 function linkEditor(project,portals,capacity){
  const date=escape(state.today.split('-').reverse().join('/'));
- const row='<tr><td>'+date+'</td><td><span class="row-number">1</span></td><td><input required type="url" name="link" maxlength="1800" aria-label="Published link" placeholder="https://"></td><td><select required name="portal" aria-label="Platform"><option value="">Select platform</option>'+options(portals,p=>p,p=>p)+'</select></td><td><button type="button" class="secondary" data-remove hidden aria-label="Remove row">×</button></td></tr>';
+ const row='<tr><td>'+date+'</td><td><span class="row-number">1</span></td><td><input required type="url" name="link" maxlength="1800" aria-label="Published link" placeholder="https://"></td><td><select required name="portal" aria-label="Platform"><option value="">Select platform</option>'+options(portals,p=>p,p=>p)+'</select></td><td><button type="button" class="secondary" data-remove hidden aria-label="Remove row">&times;</button></td></tr>';
  return '<form data-action="submitBatch" data-capacity="'+capacity+'"><input type="hidden" name="project" value="'+project.id+'"><div class="table-scroll"><table class="workspace-table link-editor"><thead><tr><th>Date</th><th>Sr.</th><th>Link</th><th>Platform</th><th></th></tr></thead><tbody>'+row+'</tbody></table></div><div class="entry-actions"><button type="button" class="secondary" data-add '+(capacity<=1?'disabled':'')+'>+ Add row</button><button type="submit">Submit link</button></div></form>';
 }
 function updateLinkRows(button){
@@ -198,7 +201,7 @@ function projectSubmissions(){
   return '<tr><td>'+escape(tasks.get(item.task).portal)+'</td><td><a target="_blank" rel="noopener noreferrer" href="'+escape(item.link)+'">Open link</a></td><td>'+badge(item.status)+(item.feedback?'<p>'+escape(item.feedback)+'</p>':'')+'</td><td>'+edit+'</td></tr>';
  }).join('');
  const pages=submissions.length>10?'<div class="entry-actions"><button class="secondary" data-page="-1" '+(!historyPage?'disabled':'')+'>Previous</button><button class="secondary" data-page="1" '+(offset+10>=submissions.length?'disabled':'')+'>Next</button></div>':'';
- return panel('Submit a link',picker+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
+ return panel('Submit a link',picker+monthlyProgress(project)+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
 }
 function render() {
  const admin=state.user.role==='admin';
