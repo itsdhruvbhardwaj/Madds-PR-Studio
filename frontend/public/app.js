@@ -155,7 +155,7 @@ function monthlyProgress(project){
 function myProjects(){
  if(!state.campaigns.length)return panel('Assigned projects',empty('Projects appear here after an admin assigns you work.'));
  return '<div class="member-projects">'+state.campaigns.map(project=>{
-  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+monthlyProgress(project)+'<button data-project="'+project.id+'">Submit a link</button></article>';
+  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+monthlyProgress(project)+'<button data-project="'+project.id+'">'+(state.drafts[project.id]?.length?'Resume draft':'Submit a link')+'</button></article>';
  }).join('')+'</div>';
 }
 function team(){
@@ -176,10 +176,46 @@ function overview(){
  return '<div class="overview-grid">'+panel('Project directory',projects?'<ul class="directory">'+projects+'</ul><button class="secondary" data-tab="Projects">Manage projects &rarr;</button>':'<p>Create your first client project to start assigning work.</p><button data-tab="Projects">Create a project</button>')+
  panel('Assignment progress','<ul class="stage-list">'+legend+'</ul>')+'</div>';
 }
+let saveChain=Promise.resolve();
+let draftTimer;
+let queuedDraft;
+function draftKey(project){return 'pr-draft:'+state.user.email+':'+project;}
+function flushDraft(){
+ clearTimeout(draftTimer);
+ const change=queuedDraft;
+ queuedDraft=null;
+ if(change)saveChain=saveChain.then(async()=>{
+  try{
+   await request('saveDraft',change.payload);
+   if(localStorage.getItem(change.key)===change.snapshot)localStorage.removeItem(change.key);
+  }catch{message('Draft sync interrupted. Your browser will retry on the next edit or sign-in.');}
+ });
+ return saveChain;
+}
+function queueDraft(project,rows){
+ if(queuedDraft && queuedDraft.payload.project!==project)flushDraft();
+ const key=draftKey(project);
+ const snapshot=JSON.stringify(rows);
+ state.drafts[project]=rows;
+ try{localStorage.setItem(key,snapshot);}catch{message('Browser storage unavailable. Keep this page open until the draft syncs.');}
+ queuedDraft={key,snapshot,payload:{project,rows}};
+ clearTimeout(draftTimer);
+ draftTimer=setTimeout(flushDraft,450);
+}
+function captureDraft(form){
+ const rows=Array.from(form.querySelector('tbody').rows,row=>({link:row.querySelector('input').value,portal:row.querySelector('select').value}));
+ queueDraft(projectId,rows.length===1&&!rows[0].link&&!rows[0].portal?[]:rows);
+}
+app.addEventListener('input',event=>{
+ const form=event.target.closest('form[data-action="submitBatch"]');
+ if(form&&!pending)captureDraft(form);
+});
 function linkEditor(project,portals,capacity){
  const date=escape(state.today.split('-').reverse().join('/'));
- const row='<tr><td>'+date+'</td><td><span class="row-number">1</span></td><td><input required type="url" name="link" maxlength="1800" aria-label="Published link" placeholder="https://"></td><td><select required name="portal" aria-label="Platform"><option value="">Select platform</option>'+options(portals,p=>p,p=>p)+'</select></td><td><button type="button" class="secondary" data-remove hidden aria-label="Remove row">&times;</button></td></tr>';
- return '<form data-action="submitBatch" data-capacity="'+capacity+'"><input type="hidden" name="project" value="'+project.id+'"><div class="table-scroll"><table class="workspace-table link-editor"><thead><tr><th>Date</th><th>Sr.</th><th>Link</th><th>Platform</th><th></th></tr></thead><tbody>'+row+'</tbody></table></div><div class="entry-actions"><button type="button" class="secondary" data-add '+(capacity<=1?'disabled':'')+'>+ Add row</button><button type="submit">Submit link</button></div></form>';
+ const saved=state.drafts[project.id]??[];
+ const drafts=saved.length?saved:[{link:'',portal:''}];
+ const row=drafts.map((draft,index)=>'<tr><td>'+date+'</td><td><span class="row-number">'+(index+1)+'</span></td><td><input required type="url" name="link" maxlength="1800" aria-label="Published link" placeholder="https://" value="'+escape(draft.link)+'"></td><td><select required name="portal" aria-label="Platform"><option value="">Select platform</option>'+portals.map(p=>'<option '+(p===draft.portal?'selected':'')+' value="'+escape(p)+'">'+escape(p)+'</option>').join('')+'</select></td><td><button type="button" class="secondary" data-remove '+(drafts.length===1?'hidden':'')+' aria-label="Remove row">&times;</button></td></tr>').join('');
+ return '<form data-action="submitBatch" data-capacity="'+capacity+'"><input type="hidden" name="project" value="'+project.id+'"><div class="table-scroll"><table class="workspace-table link-editor"><thead><tr><th>Date</th><th>Sr.</th><th>Link</th><th>Platform</th><th></th></tr></thead><tbody>'+row+'</tbody></table></div><div class="entry-actions"><button type="button" class="secondary" data-add '+(capacity<=drafts.length?'disabled':'')+'>+ Add row</button><button type="submit">'+(drafts.length===1?'Submit link':'Submit '+drafts.length+' links')+'</button></div></form>';
 }
 function updateLinkRows(button){
  const form=button.form;
@@ -209,7 +245,7 @@ function projectSubmissions(){
  const tasks=new Map(state.tasks.filter(task=>task.campaign===project.id).map(task=>[task.id,task]));
  const portals=[...new Set([...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).map(task=>task.portal))].sort();
  const capacity=Math.min(20,[...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).length);
- const entry=capacity?linkEditor(project,portals,capacity):empty('No platforms currently have an open assignment for you in this project.');
+ const entry=capacity||state.drafts[project.id]?.length?linkEditor(project,portals,capacity):empty('No platforms currently have an open assignment for you in this project.');
  const submissions=state.submissions.filter(item=>tasks.has(item.task));
  const offset=historyPage*10;
  const rows=submissions.slice(offset,offset+10).map(item=>{
@@ -236,7 +272,15 @@ function render() {
 async function load() {
  if(!selectedRole){landing();return;}
  try {
+  const entering=!state;
   state=await request('state');
+  if(state.user.role==='team'){
+   for(const project of state.campaigns){
+    try{const local=localStorage.getItem(draftKey(project.id));if(local!==null)queueDraft(String(project.id),JSON.parse(local));}catch{}
+   }
+   const resume=state.campaigns.find(p=>state.drafts[p.id]?.length);
+   if(entering && resume){projectId=String(resume.id);tab='Submissions';}
+  }
   if(projectId&&!state.campaigns.some(project=>String(project.id)===projectId))projectId='';
   if(state.user.role!==selectedRole){await login('Choose a Google account with access to this portal.');return;}
   render();
@@ -245,12 +289,12 @@ async function load() {
 document.addEventListener('click',async event=>{
  const target=event.target.closest('button');
  if (!target) return;
- if(target.matches('[data-add],[data-remove]')){if(!pending)updateLinkRows(target);return;}
+ if(target.matches('[data-add],[data-remove]')){if(!pending){const form=target.form;updateLinkRows(target);captureDraft(form);}return;}
  if(target.dataset.project){projectId=target.dataset.project;historyPage=0;tab='Submissions';message('');render();document.querySelector('#workspace-project')?.focus();return;}
  if(target.dataset.page){historyPage+=Number(target.dataset.page);render();return;}
  if(target.dataset.tab){tab=target.dataset.tab;filter='All statuses';message('');render();document.querySelector('[aria-current="page"]').focus();}
  if(target.hasAttribute('data-logout')){
-  try {await request('logout',{});tab='Overview';filter='All statuses';message('');login();}
+  try {await flushDraft();await request('logout',{});tab='Overview';filter='All statuses';message('');login();}
   catch(error){message(error.message);}
  }
 });
@@ -282,11 +326,14 @@ app.addEventListener('submit',async event=>{
  button.disabled=true;
  message('');
  try {
+  if(action==='submitBatch'){await flushDraft();form.inert=true;}
   await request(action,data);
+  if(action==='submitBatch'){try{localStorage.removeItem(draftKey(data.project));}catch{}}
+
   await load();
   message(action==='submitBatch'?(data.rows.length===1?'Link submitted for review.':data.rows.length+' links submitted for review.'):action==='editLink'?'Link updated.':action==='review'?'Review saved.':action==='members'?'Google access saved.':'Saved.');
  } catch(error){if(error.status===401)await load();message(error.message);}
- finally{pending=false;button.disabled=false;}
+ finally{pending=false;button.disabled=false;form.inert=false;}
 });
 load();
 

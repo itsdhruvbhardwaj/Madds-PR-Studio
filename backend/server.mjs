@@ -8,6 +8,7 @@ const {get,all,run} = db;
 const schema = `
  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, role TEXT NOT NULL, password TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY, client TEXT NOT NULL, title TEXT NOT NULL, brief TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS link_drafts(member INTEGER NOT NULL REFERENCES users(id), campaign INTEGER NOT NULL REFERENCES campaigns(id), contents TEXT NOT NULL, PRIMARY KEY(member,campaign));
  CREATE TABLE IF NOT EXISTS monthly_targets(campaign INTEGER NOT NULL REFERENCES campaigns(id), month TEXT NOT NULL, target INTEGER NOT NULL CHECK(target>0), PRIMARY KEY(campaign,month));
  CREATE TABLE IF NOT EXISTS portal_limits(campaign INTEGER NOT NULL REFERENCES campaigns(id), portal TEXT NOT NULL, daily_limit INTEGER NOT NULL CHECK(daily_limit BETWEEN 1 AND 1000), PRIMARY KEY(campaign,portal));
  CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, campaign INTEGER NOT NULL REFERENCES campaigns(id), member INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL, portal TEXT NOT NULL, due TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Assigned');
@@ -219,6 +220,13 @@ const mutations = {
   await checkDuplicate(canonical,submission.id);
   await run('UPDATE submissions SET link=?,canonical=? WHERE id=?',link,canonical,submission.id);
  },
+ async saveDraft(data,user){
+  const project=Number(data.project);
+  if(!await get('SELECT id FROM tasks WHERE member=? AND campaign=? LIMIT 1',user.id,project))fail('Project unavailable.',404);
+  if(!Array.isArray(data.rows)||data.rows.length>20||data.rows.some(r=>!r||typeof r.link!=='string'||r.link.length>1800||!(r.portal===''||Object.hasOwn(portals,r.portal))))fail('Invalid draft rows.');
+  if(data.rows.length)await run('INSERT INTO link_drafts(member,campaign,contents) VALUES(?,?,?) ON CONFLICT(member,campaign) DO UPDATE SET contents=excluded.contents',user.id,project,JSON.stringify(data.rows));
+  else await run('DELETE FROM link_drafts WHERE member=? AND campaign=?',user.id,project);
+ },
  async submitBatch(data,user) {
   if(!Array.isArray(data.rows)||!data.rows.length||data.rows.length>20)fail('Submit between 1 and 20 links.');
   if(data.project){
@@ -240,6 +248,7 @@ const mutations = {
    }
    catch(error){if(error.status)fail('Row '+(index+1)+': '+error.message,error.status);throw error;}
   }
+  if(data.project)await run('DELETE FROM link_drafts WHERE member=? AND campaign=?',user.id,Number(data.project));
  },
  async review(data) {
   const submission = await get("SELECT * FROM submissions WHERE id=? AND status='Submitted'",Number(data.submission));
@@ -312,6 +321,7 @@ const server = createServer(async (req,res) => {
    return json(res,200,{
     user, portals:Object.keys(portals),
     members:admin ? await all("SELECT id,name,email,active FROM users WHERE role='team' ORDER BY name") : [],
+    drafts:admin?{}:Object.fromEntries((await all('SELECT campaign,contents FROM link_drafts WHERE member=?',user.id)).map(d=>[d.campaign,JSON.parse(d.contents)])),
     today,
     campaigns:await Promise.all((admin ? await all('SELECT * FROM campaigns ORDER BY demo DESC,id DESC') :
      await all('SELECT c.* FROM campaigns c WHERE EXISTS(SELECT 1 FROM tasks t WHERE t.campaign=c.id AND t.member=?) ORDER BY c.id DESC',user.id)
@@ -333,7 +343,7 @@ const server = createServer(async (req,res) => {
   }
   const action = path.slice(5);
   if (req.method !== 'POST' || !path.startsWith('/api/') || !Object.hasOwn(mutations,action)) fail('Page not found.',404);
-  if (['submit','submitBatch','submitProject','editLink'].includes(action) === admin) fail('This action is unavailable for your role.',403);
+  if (['saveDraft','submit','submitBatch','submitProject','editLink'].includes(action) === admin) fail('This action is unavailable for your role.',403);
   const data = await body(req);
   const result = await db.transaction(async ()=>{
    const current=await findSessionUser();
