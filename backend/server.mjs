@@ -24,7 +24,7 @@ await db.transaction(async ()=>{
 });
 
 const portals = {
- Medium: ['medium.com'], Quora: ['quora.com'], 'X / Twitter': ['x.com','twitter.com'],
+ Medium: ['medium.com'], Quora: ['quora.com','qr.ae'], 'X / Twitter': ['x.com','twitter.com'],
  Reddit: ['reddit.com','redd.it'], Pinterest: ['pinterest.com','pin.it'],
  Instagram: ['instagram.com'], YouTube: ['youtube.com','youtu.be'],
  Careers360: ['careers360.com'], Shiksha: ['shiksha.com'],
@@ -221,6 +221,17 @@ const mutations = {
  },
  async submitBatch(data,user) {
   if(!Array.isArray(data.rows)||!data.rows.length||data.rows.length>20)fail('Submit between 1 and 20 links.');
+  if(data.project){
+   const firstRow=new Map();
+   for(const [index,row] of data.rows.entries()){
+    if(!row || !Object.hasOwn(portals,row.portal))fail('Row '+(index+1)+': Choose a valid platform.');
+    let key;
+    try { key=canonicalize(row.link,row.portal); }
+    catch(error){if(error.status)fail('Row '+(index+1)+': '+error.message,error.status);throw error;}
+    if(firstRow.has(key))fail('Row '+(index+1)+' repeats the link in row '+firstRow.get(key)+'. Remove or replace it.',409);
+    firstRow.set(key,index+1);
+   }
+  }
   for(const [index,row] of data.rows.entries()){
    if(!row || typeof row!=='object')fail('Invalid submission row.');
    try {
