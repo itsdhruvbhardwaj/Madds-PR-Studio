@@ -159,7 +159,7 @@ function overview(){
 }
 function linkEditor(project,portals,capacity){
  const date=escape(state.today.split('-').reverse().join('/'));
- const row='<tr><td>'+date+'</td><td><span class="row-number">1</span></td><td><input required type="url" name="link" maxlength="1800" aria-label="Published link" placeholder="https://…"></td><td><select required name="portal" aria-label="Platform"><option value="">Select platform</option>'+options(portals,p=>p,p=>p)+'</select></td><td><button type="button" class="secondary" data-remove hidden aria-label="Remove row">×</button></td></tr>';
+ const row='<tr><td>'+date+'</td><td><span class="row-number">1</span></td><td><input required type="url" name="link" maxlength="1800" aria-label="Published link" placeholder="https://"></td><td><select required name="portal" aria-label="Platform"><option value="">Select platform</option>'+options(portals,p=>p,p=>p)+'</select></td><td><button type="button" class="secondary" data-remove hidden aria-label="Remove row">×</button></td></tr>';
  return '<form data-action="submitBatch" data-capacity="'+capacity+'"><input type="hidden" name="project" value="'+project.id+'"><div class="table-scroll"><table class="workspace-table link-editor"><thead><tr><th>Date</th><th>Sr.</th><th>Link</th><th>Platform</th><th></th></tr></thead><tbody>'+row+'</tbody></table></div><div class="entry-actions"><button type="button" class="secondary" data-add '+(capacity<=1?'disabled':'')+'>+ Add row</button><button type="submit">Submit link</button></div></form>';
 }
 function updateLinkRows(button){
