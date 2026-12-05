@@ -106,25 +106,47 @@ function reviewQueue(){
  return '<section class="panel">'+(tasks.length?tasks.map(task=>taskCard(task,true)).join(''):empty('No submissions awaiting review.'))+'</section>';
 }
 function taskForm(project){
- if(!state.members.some(member=>member.active))return empty('Add a team member before assigning work.');
+ const eligible=state.members.filter(member=>member.active && project.roster.includes(member.id));
+ if(!eligible.length)return empty('Add an active member to this project first.');
  const platforms=state.portals.map(portal=>{
   const name=escape(portal);
   const limit=project.portalLimits?.[portal]??'';
   return '<div class="portal-setting"><label class="platform-option"><input type="checkbox" name="platforms" value="'+name+'">'+name+'</label><label hidden>Daily limit<input type="number" min="1" max="1000" data-limit="'+name+'" value="'+escape(limit)+'" placeholder="No portal limit" aria-label="'+name+' daily limit" disabled></label></div>';
  }).join('');
  return form('tasks','<input type="hidden" name="campaign" value="'+project.id+'">'+
- select('Team member','member',options(state.members.filter(member=>member.active),m=>m.id,m=>m.name))+
+ select('Team member','member',options(eligible,m=>m.id,m=>m.name))+
  '<fieldset><legend>Platforms</legend><p class="limit-help">Select platforms to set daily limits shared by everyone on this project. Leave blank for unlimited submissions on that platform.</p><div class="platform-options">'+platforms+'</div></fieldset>'+
  input('Due date','due','type="date" value="'+escape(state.today)+'"')+textarea('Task instructions','title',1500),'Assign tasks');
 }
 function monthLabel(){
  return new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(state.today+'T00:00:00Z'));
 }
+function memberProgress(project,selected=''){
+ const month=state.today.slice(0,7);
+ const tasks=state.tasks.filter(t=>t.campaign===project.id && t.due.startsWith(month));
+ const rows=project.roster.map((id,index)=>{
+  if(selected && String(id)!==selected)return '';
+  const member=state.members.find(m=>m.id===id);
+  const assigned=tasks.filter(t=>t.member===id);
+  const target=project.monthlyTarget==null?assigned.length:Math.floor(project.monthlyTarget/project.roster.length)+Number(index<project.monthlyTarget%project.roster.length);
+  const approved=assigned.filter(t=>t.status==='Approved').length;
+  return '<tr><th scope="row">'+escape(member?.name)+'</th><td>'+approved+'</td><td>'+target+'</td><td>'+(target?Math.round(100*approved/target)+'%':'&mdash;')+'</td></tr>';
+ }).join('');
+ return '<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Approved</th><th>Monthly target</th><th>Progress</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+}
+function projectTeam(project){
+ const available=state.members.filter(m=>m.active&&!project.roster.includes(m.id));
+ const checks=available.map(m=>'<label class="platform-option"><input type="checkbox" name="members" value="'+m.id+'">'+escape(m.name)+'</label>').join('');
+ const add=checks?'<details><summary>Add project members</summary>'+form('addProjectMembers','<input type="hidden" name="campaign" value="'+project.id+'"><div class="platform-options">'+checks+'</div>','Add selected members')+'</details>':'';
+ const members=state.members.filter(m=>project.roster.includes(m.id));
+ const selector='<label>Member progress<select data-member-filter="'+project.id+'"><option value="">All project members</option>'+options(members,m=>m.id,m=>m.name)+'</select></label>';
+ return '<section class="project-team">'+(members.length?selector+'<div data-member-results>'+memberProgress(project)+'</div>':empty('No members assigned to this project.'))+add+'</section>';
+}
 function projectCard(project){
  const monthly=form('monthlyTarget','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label>Required links for '+monthLabel()+'<input name="target" type="number" min="1" max="1000000" placeholder="Use assignments due this month" value="'+escape(project.monthlyTarget??'')+'"></label>','Save monthly target');
  const actions='<div class="project-actions"><details><summary>Monthly link target</summary>'+monthly+'</details><details><summary class="add-task">Add Task</summary>'+taskForm(project)+'</details>'+
  '</div>';
- return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+actions+'</section>';
+ return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+monthlyProgress(project)+projectTeam(project)+actions+'</section>';
 }
 function campaigns(){
  const records=state.campaigns.map(projectCard).join('');
@@ -299,6 +321,10 @@ document.addEventListener('click',async event=>{
  }
 });
 document.addEventListener('change',async event=>{
+ if(event.target.hasAttribute('data-member-filter')){
+  const project=state.campaigns.find(p=>String(p.id)===event.target.dataset.memberFilter);
+  event.target.closest('.project-team').querySelector('[data-member-results]').innerHTML=memberProgress(project,event.target.value);
+ }
  if(event.target.name==='platforms'){
   const limit=event.target.closest('.portal-setting').querySelector('[data-limit]');
   limit.disabled=!event.target.checked;
@@ -315,6 +341,7 @@ app.addEventListener('submit',async event=>{
  const action=form.dataset.action;
  const fields=new FormData(form);
  const data=Object.fromEntries(fields);
+ if(action==='addProjectMembers')data.members=fields.getAll('members');
  if(action==='memberAccess')data.active=data.active==='true';
  if(action==='submitBatch')data.rows=Array.from(form.querySelector('tbody').rows,row=>({link:row.querySelector('input').value,portal:row.querySelector('select').value}));
  if(action==='tasks'){
