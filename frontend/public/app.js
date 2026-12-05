@@ -111,10 +111,14 @@ function quota(project){
 }
 function taskForm(project){
  if(!state.members.some(member=>member.active))return empty('Add a team member before assigning work.');
- const platforms=state.portals.map(portal=>'<label class="platform-option"><input type="checkbox" name="platforms" value="'+escape(portal)+'">'+escape(portal)+'</label>').join('');
+ const platforms=state.portals.map(portal=>{
+  const name=escape(portal);
+  const limit=project.portalLimits?.[portal]??'';
+  return '<div class="portal-setting"><label class="platform-option"><input type="checkbox" name="platforms" value="'+name+'">'+name+'</label><label hidden>Daily limit<input type="number" min="1" max="1000" data-limit="'+name+'" value="'+escape(limit)+'" placeholder="No portal limit" aria-label="'+name+' daily limit" disabled></label></div>';
+ }).join('');
  return form('tasks','<input type="hidden" name="campaign" value="'+project.id+'">'+
  select('Team member','member',options(state.members.filter(member=>member.active),m=>m.id,m=>m.name))+
- '<fieldset><legend>Platforms</legend><div class="platform-options">'+platforms+'</div></fieldset>'+
+ '<fieldset><legend>Platforms</legend><p class="limit-help">Select platforms to set daily limits shared by everyone on this project. Leave blank to use only the project limit.</p><div class="platform-options">'+platforms+'</div></fieldset>'+
  input('Due date','due','type="date" value="'+escape(state.today)+'"')+textarea('Task instructions','title',1500),'Assign tasks');
 }
 function projectCard(project){
@@ -233,6 +237,11 @@ document.addEventListener('click',async event=>{
  }
 });
 document.addEventListener('change',async event=>{
+ if(event.target.name==='platforms'){
+  const limit=event.target.closest('.portal-setting').querySelector('[data-limit]');
+  limit.disabled=!event.target.checked;
+  limit.parentElement.hidden=limit.disabled;
+ }
  const id=event.target.id;
  if(id==='workspace-project'){projectId=event.target.value;historyPage=0;message('');render();document.querySelector('#workspace-project')?.focus();}
  if(event.target.id==='status-filter'){filter=event.target.value;render();document.querySelector('#status-filter').focus();}
@@ -246,7 +255,10 @@ app.addEventListener('submit',async event=>{
  const data=Object.fromEntries(fields);
  if(action==='memberAccess')data.active=data.active==='true';
  if(action==='submitBatch')data.rows=Array.from(form.querySelector('tbody').rows,row=>({link:row.querySelector('input').value,portal:row.querySelector('select').value}));
- if(action==='tasks')data.platforms=fields.getAll('platforms');
+ if(action==='tasks'){
+  data.platforms=fields.getAll('platforms');
+  data.portalLimits=Object.fromEntries(Array.from(form.querySelectorAll('[data-limit]:enabled'),input=>[input.dataset.limit,input.value]));
+ }
  pending=true;
  const button=form.querySelector('button[type="submit"]');
  button.disabled=true;

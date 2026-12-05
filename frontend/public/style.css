@@ -65,3 +65,4 @@ button:not(.secondary):not([data-tab]),.add-task{background:#26543e;color:white}
 form[data-action=submitBatch]{margin-top:1rem}form[data-action=submitBatch] .entry-actions{margin-top:.8rem}
 .link-editor button[hidden]{display:none}
 @media(max-width:650px){.link-editor thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.link-editor tbody,.link-editor{display:block}.link-editor tr{display:grid;grid-template-columns:1fr auto;gap:.6rem;padding:.8rem 0;border-top:1px solid #dde1d8}.link-editor td{padding:0;border:0}.link-editor td:nth-child(3),.link-editor td:nth-child(4){width:100%;grid-column:1/-1}.link-editor td:last-child{justify-self:end;grid-column:2}}
+.portal-setting{min-width:8rem;max-width:12rem;flex:1 1 9rem}.portal-setting label[hidden]{display:none}.portal-setting label+label{font-size:.85rem;margin-top:.3rem}.limit-help{font-size:.88rem;margin:0 0 .8rem}

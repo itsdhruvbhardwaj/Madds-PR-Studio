@@ -8,6 +8,7 @@ const {get,all,run} = db;
 const schema = `
  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, role TEXT NOT NULL, password TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY, client TEXT NOT NULL, title TEXT NOT NULL, brief TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS portal_limits(campaign INTEGER NOT NULL REFERENCES campaigns(id), portal TEXT NOT NULL, daily_limit INTEGER NOT NULL CHECK(daily_limit BETWEEN 1 AND 1000), PRIMARY KEY(campaign,portal));
  CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, campaign INTEGER NOT NULL REFERENCES campaigns(id), member INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL, portal TEXT NOT NULL, due TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Assigned');
  CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES tasks(id), link TEXT NOT NULL, canonical TEXT NOT NULL, summary TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Submitted', feedback TEXT NOT NULL DEFAULT '', created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
  CREATE TABLE IF NOT EXISTS oauth_sessions(token TEXT PRIMARY KEY, "user" INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
@@ -68,9 +69,9 @@ const dayMs = 86400000;
 const indiaOffset = 330*60000;
 const sqlTime = ms=>new Date(ms).toISOString().slice(0,19).replace('T',' ');
 const indiaDay = ()=>new Date(Date.now()+indiaOffset).toISOString().slice(0,10);
-async function projectUsage(id) {
+async function projectUsage(id,portal) {
  const start=Date.parse(indiaDay()+'T00:00:00Z')-indiaOffset;
- const row=await get('SELECT COUNT(*) AS used FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.campaign=? AND s.created>=? AND s.created<?',id,sqlTime(start),sqlTime(start+dayMs));
+ const row=await get('SELECT COUNT(*) AS used FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.campaign=? AND s.created>=? AND s.created<?'+(portal?' AND t.portal=?':''),id,sqlTime(start),sqlTime(start+dayMs),...(portal?[portal]:[]));
  return Number(row.used);
 }
 function dailyLimit(value) {
@@ -167,7 +168,14 @@ const mutations = {
   if(!platforms.length || platforms.some(portal=>typeof portal!=='string'||!Object.hasOwn(portals,portal)))fail('Choose at least one platform.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(data.due) || !Number.isFinite(Date.parse(data.due)) || new Date(data.due).toISOString().slice(0,10)!==data.due) fail('Choose a valid due date.');
   const title=field(data.title,'Task instructions',1500);
-  for(const portal of platforms)await run('INSERT INTO tasks(campaign,member,title,portal,due) VALUES(?,?,?,?,?)',Number(data.campaign),member.id,title,portal,data.due);
+  for(const portal of platforms){
+   if(data.portalLimits && Object.hasOwn(data.portalLimits,portal)){
+    const value=data.portalLimits[portal];
+    if(value==='')await run('DELETE FROM portal_limits WHERE campaign=? AND portal=?',Number(data.campaign),portal);
+    else await run('INSERT INTO portal_limits(campaign,portal,daily_limit) VALUES(?,?,?) ON CONFLICT(campaign,portal) DO UPDATE SET daily_limit=excluded.daily_limit',Number(data.campaign),portal,dailyLimit(value));
+   }
+   await run('INSERT INTO tasks(campaign,member,title,portal,due) VALUES(?,?,?,?,?)',Number(data.campaign),member.id,title,portal,data.due);
+  }
  },
  async submit(data,user) {
   const task = await get('SELECT * FROM tasks WHERE id=? AND member=?',Number(data.task),user.id);
@@ -175,6 +183,8 @@ const mutations = {
   if (!['Assigned','Changes requested'].includes(task.status)) fail('This task is not open for submissions.',409);
   const {daily_limit:limit}=await get('SELECT daily_limit FROM campaigns WHERE id=?',task.campaign);
   if(limit!==null && await projectUsage(task.campaign)>=limit)fail('This project has reached its daily submission limit. Try again tomorrow (India time).',409);
+  const cap=await get('SELECT daily_limit FROM portal_limits WHERE campaign=? AND portal=?',task.campaign,task.portal);
+  if(cap && await projectUsage(task.campaign,task.portal)>=cap.daily_limit)fail(task.portal+' has reached its daily project limit.',409);
   const link = field(data.link,'Live URL',1800);
   const canonical = canonicalize(link,task.portal);
   const summary = '';
@@ -278,7 +288,9 @@ const server = createServer(async (req,res) => {
      await all('SELECT c.* FROM campaigns c WHERE EXISTS(SELECT 1 FROM tasks t WHERE t.campaign=c.id AND t.member=?) ORDER BY c.id DESC',user.id)
     ).map(async project=>{
      const counts=await get("SELECT COUNT(*) AS total,COUNT(CASE WHEN status='Approved' THEN 1 END) AS approved FROM tasks WHERE campaign=?",project.id);
-     return {...project,used:await projectUsage(project.id),total:Number(counts.total),approved:Number(counts.approved)};
+     const limits=await all('SELECT portal,daily_limit FROM portal_limits WHERE campaign=?',project.id);
+     const portalLimits=Object.fromEntries(limits.map(item=>[item.portal,item.daily_limit]));
+     return {...project,portalLimits,used:await projectUsage(project.id),total:Number(counts.total),approved:Number(counts.approved)};
     })),
     tasks:await all('SELECT t.*,c.client,c.title AS campaignTitle,c.brief,u.name FROM tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY t.id DESC',...scope),
     submissions:await all('SELECT s.*, '+(admin?'EXISTS(SELECT 1 FROM submissions d WHERE d.canonical=s.canonical AND d.task<>s.task)':'FALSE')+' AS duplicate FROM submissions s JOIN tasks t ON t.id=s.task '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope)
