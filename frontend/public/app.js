@@ -12,8 +12,9 @@ let projectId = '';
 let historyPage=0;
 
 async function request(path, data) {
- const response = await fetch('/api/'+path, data === undefined ? {} : {
-  method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
+ const headers = selectedRole ? {'X-PR-Portal':selectedRole} : {};
+ const response = await fetch('/api/'+path, data === undefined ? {headers} : {
+  method:'POST', headers:{...headers,'Content-Type':'application/json'}, body:JSON.stringify(data)
  });
  const payload = await response.json();
  if (!response.ok) throw Object.assign(new Error(payload.error),{status:response.status});

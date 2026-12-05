@@ -229,13 +229,16 @@ const server = createServer(async (req,res) => {
    res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store'});
    return res.end(readFileSync(new URL('../frontend/public/'+file,import.meta.url)));
   }
-  const token=req.headers.cookie?.match(/(?:^|;\s*)pr_session=([a-f0-9]{64})(?:;|$)/)?.[1] ?? '';
+  const role=req.headers['x-pr-portal'];
+  if(!['admin','team'].includes(role))fail('Open the Admin or Team portal to continue.',401);
+  const cookieName='pr_session_'+role;
+  const token=req.headers.cookie?.match(new RegExp('(?:^|;\\s*)'+cookieName+'=([a-f0-9]{64})(?:;|$)'))?.[1] ?? '';
   if(req.method==='POST'){
    if(req.headers.origin!==origin)fail('Use the dashboard origin.',403);
    if(path==='/api/login'){
     if(!configured)fail('Firebase Google sign-in is not configured.',503);
     const data=await body(req);
-    if(!['admin','team'].includes(data.role))fail('Choose a portal.');
+    if(data.role!==role)fail('Choose the matching sign-in portal.',403);
     const {email,uid}=await googleIdentity(field(data.idToken,'Firebase token',10000));
     const session=randomBytes(32).toString('hex');
     const now=Date.now();
@@ -254,11 +257,11 @@ const server = createServer(async (req,res) => {
      await run('DELETE FROM oauth_sessions WHERE expires<=? OR token=?',now,sessionHash(token));
      await run('INSERT INTO oauth_sessions VALUES(?,?,?)',sessionHash(session),user.id,now+8*3600000);
     });
-    res.setHeader('Set-Cookie','pr_session='+session+cookieFlags+'; Max-Age=28800');
+    res.setHeader('Set-Cookie',cookieName+'='+session+cookieFlags+'; Max-Age=28800');
     return json(res,200,{ok:true});
    }
   }
-  const findSessionUser=()=>get('SELECT u.id,u.name,u.role,u.email FROM users u JOIN oauth_sessions s ON s."user"=u.id WHERE s.token=? AND s.expires>? AND u.active=1',sessionHash(token),Date.now());
+  const findSessionUser=()=>get('SELECT u.id,u.name,u.role,u.email FROM users u JOIN oauth_sessions s ON s."user"=u.id WHERE s.token=? AND s.expires>? AND u.active=1 AND u.role=?',sessionHash(token),Date.now(),role);
   const user=await findSessionUser();
   if(!user?.email || (user.role==='admin')!==admins.has(user.email))fail('Sign in to continue.',401);
   const admin = user.role === 'admin';
@@ -280,7 +283,7 @@ const server = createServer(async (req,res) => {
   }
   if (req.method === 'POST' && path === '/api/logout') {
    await run('DELETE FROM oauth_sessions WHERE token=?',sessionHash(token));
-   res.setHeader('Set-Cookie','pr_session='+cookieFlags+'; Max-Age=0');
+   res.setHeader('Set-Cookie',cookieName+'='+cookieFlags+'; Max-Age=0');
    return json(res,200,{ok:true});
   }
   const action = path.slice(5);
