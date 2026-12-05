@@ -39,10 +39,10 @@ function badge(status){return '<span class="badge '+status.toLowerCase().replace
 function landing() {
  const adminIcon='<path d="M12 22s7-3 7-9V6l-7-3-7 3v7c0 6 7 9 7 9Z"/><path d="m9 12 2 2 4-4"/>';
  const teamIcon='<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4v3h6V4M9 12h6m-6 4h6"/>';
- function portal(path,title,description,action,icon){
-  return '<a class="panel portal-card" href="'+path+'"><span class="portal-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+icon+'</svg></span><h2>'+title+'</h2><p>'+description+'</p><span class="portal-action">'+action+'</span></a>';
+ function portal(path,title,description,icon){
+  return '<a class="panel portal-card" href="'+path+'"><span class="portal-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+icon+'</svg></span><h2>'+title+'</h2><p>'+description+'</p><span class="portal-action" aria-hidden="true">&rarr;</span></a>';
  }
- app.innerHTML='<section class="portal-home"><div class="portal-intro"><h1>Choose your workspace</h1><p>Sign in to manage campaigns or work on your PR assignments.</p></div><div class="portal-grid">'+portal('/admin','Admin login','Manage campaigns, assign tasks, and review submissions.','Continue as admin',adminIcon)+portal('/team','Team login','View assignments, submit links, and read feedback.','Continue as team member',teamIcon)+'</div></section>';
+ app.innerHTML='<section class="portal-home"><div class="portal-intro"><h1>Choose your workspace</h1></div><div class="portal-grid">'+portal('/admin','Admin login','Manage campaigns, assign tasks, and review submissions.',adminIcon)+portal('/team','Team login','View assignments, submit links, and read feedback.',teamIcon)+'</div></section>';
 }
 function googleError(error) {
  const messages={
@@ -104,7 +104,7 @@ function taskCard(task,admin) {
 function track(admin,queue=false){
  const tasks=state.tasks.filter(task=>queue ? task.status==='Submitted' : filter==='All statuses'||task.status===filter);
  const dropdown=queue?'':'<label class="filter">Status<select id="status-filter">'+options(['All statuses','Assigned','Submitted','Changes requested','Approved','Rejected'],x=>x,x=>x)+'</select></label>';
- return panel(queue?'Awaiting review':admin?'Assignments':'My assignments',dropdown+(tasks.length?tasks.map(task=>taskCard(task,admin)).join(''):empty(queue?'No submissions awaiting review.':'No matching assignments.')));
+ return '<section class="panel">'+dropdown+(tasks.length?tasks.map(task=>taskCard(task,admin)).join(''):empty(queue?'No submissions awaiting review.':'No matching assignments.'))+'</section>';
 }
 function quota(project){
  return project.daily_limit===null ? 'No daily submission limit' : project.used+' / '+project.daily_limit+' submissions today · IST';
@@ -145,15 +145,13 @@ function team(){
  const link=existing.length ? '<h2>Link existing team member</h2>'+form('members',select('Team member','member',options(existing,m=>m.id,m=>m.name))+email,'Link Google account') : '';
  return '<div class="columns">'+panel('Add team member',form('members',input('Name','name','maxlength="60"')+email,'Grant team access')+link)+panel('Team members',members?'<ul>'+members+'</ul>':empty('No team members yet.'))+'</div>';
 }
-function overview(admin){
- const today=state.today;
- const stats=[
-  ['Open',state.tasks.filter(t=>['Assigned','Changes requested'].includes(t.status)).length],
-  ['Due or overdue',state.tasks.filter(t=>t.due<=today&&['Assigned','Changes requested'].includes(t.status)).length],
-  ['Awaiting review',state.tasks.filter(t=>t.status==='Submitted').length],
-  ['Approved',state.tasks.filter(t=>t.status==='Approved').length]
- ];
- return '<div class="stats">'+stats.map(([label,count])=>'<div class="panel"><p>'+label+'</p><strong>'+count+'</strong></div>').join('')+'</div>'+track(admin);
+function overview(){
+ const stages=['Assigned','Submitted','Changes requested','Approved','Rejected'];
+ const counts=stages.map(stage=>state.tasks.filter(task=>task.status===stage).length);
+ const legend=stages.map((stage,i)=>'<li><span class="stage-dot stage-'+i+'"></span>'+stage+'<strong>'+counts[i]+'</strong></li>').join('');
+ const projects=state.campaigns.slice(0,4).map(project=>'<li><div><small>'+escape(project.client)+'</small><strong>'+escape(project.title)+'</strong></div></li>').join('');
+ return '<div class="overview-grid">'+panel('Project directory',projects?'<ul class="directory">'+projects+'</ul><button class="secondary" data-tab="Projects">Manage projects &rarr;</button>':'<p>Create your first client project to start assigning work.</p><button data-tab="Projects">Create a project</button>')+
+ panel('Assignment progress','<ul class="stage-list">'+legend+'</ul>')+'</div>';
 }
 function projectSubmissions(){
  const picker=select('Project','project',options(state.campaigns,p=>p.id,p=>p.client+' / '+p.title)).replace('name="project"','id="workspace-project" name="project"');
@@ -171,21 +169,17 @@ function projectSubmissions(){
  const pages=submissions.length>10?'<div class="entry-actions"><button class="secondary" data-page="-1" '+(!historyPage?'disabled':'')+'>Previous</button><button class="secondary" data-page="1" '+(offset+10>=submissions.length?'disabled':'')+'>Next</button></div>':'';
  return panel('Submit a link',picker+'<p class="project-quota">'+quota(project)+'</p>'+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
 }
-function renderTeam(){
- const items=['My Projects','Submissions'];
- if(!items.includes(tab))tab=items[0];
- app.innerHTML='<div class="team-workspace"><aside class="workspace-rail"><nav aria-label="Team workspace">'+items.map(item=>'<button data-tab="'+item+'" '+(item===tab?'aria-current="page"':'')+'>'+item+'</button>').join('')+'</nav></aside><div class="workspace-main"><div class="workspace-heading"><h1>'+tab+'</h1></div><div class="workspace-panels">'+(tab==='My Projects'?myProjects():projectSubmissions())+'</div></div></div>';
- const picker=document.querySelector('#workspace-project');
- if(picker)picker.value=projectId;
-}
 function render() {
  const admin=state.user.role==='admin';
- const items=admin?['Overview','Projects','Assignments','Review queue','Team']:['Daily Tasks','My Projects','Assigned Tasks','Rejected Work'];
- if (!items.includes(tab)) tab=items[0];
- account.innerHTML='<span>'+escape(state.user.name)+' · '+(admin?'Admin':'Team')+'</span><a class="portal-link" href="/">Portals</a><button data-logout class="secondary">Sign out</button>';
- if(!admin){renderTeam();return;}
- const content={'Overview':()=>overview(true),'Projects':campaigns,'Assignments':assignments,'Review queue':()=>track(true,true),'Team':team};
- app.innerHTML='<div class="heading"><h1>'+tab+'</h1></div><nav aria-label="Dashboard">'+items.map(item=>'<button data-tab="'+item+'" '+(tab===item?'aria-current="page"':'')+'>'+item+'</button>').join('')+'</nav>'+content[tab]();
+ const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Review queue':()=>track(true,true),'Team':team} : {'My Projects':myProjects,'Submissions':projectSubmissions};
+ const items=Object.keys(views);
+ if(!items.includes(tab))tab=items[0];
+ const role=admin?'Admin':'Team';
+ account.innerHTML='<span>'+escape(state.user.name)+'</span><a class="portal-link" href="/">Portals</a><button data-logout class="secondary">Sign out</button>';
+ const nav=items.map(item=>'<button data-tab="'+item+'" '+(item===tab?'aria-current="page"':'')+'>'+item+'</button>').join('');
+ app.innerHTML='<div class="team-workspace"><aside class="workspace-rail"><div class="rail-title">'+role+' workspace</div><nav aria-label="'+role+' workspace">'+nav+'</nav></aside><div class="workspace-main"><div class="workspace-heading"><h1>'+tab+'</h1></div><div class="workspace-panels">'+views[tab]()+'</div></div></div>';
+ const picker=document.querySelector('#workspace-project');
+ if(picker)picker.value=projectId;
  const statusFilter=document.querySelector('#status-filter');
  if(statusFilter) statusFilter.value=filter;
 }
