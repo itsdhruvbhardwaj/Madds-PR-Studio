@@ -12,6 +12,7 @@ const schema = `
  CREATE TABLE IF NOT EXISTS portal_limits(campaign INTEGER NOT NULL REFERENCES campaigns(id), portal TEXT NOT NULL, daily_limit INTEGER NOT NULL CHECK(daily_limit BETWEEN 1 AND 1000), PRIMARY KEY(campaign,portal));
  CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, campaign INTEGER NOT NULL REFERENCES campaigns(id), member INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL, portal TEXT NOT NULL, due TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Assigned');
  CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES tasks(id), link TEXT NOT NULL, canonical TEXT NOT NULL, summary TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Submitted', feedback TEXT NOT NULL DEFAULT '', created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+ CREATE INDEX IF NOT EXISTS submissions_canonical ON submissions(canonical);
  CREATE TABLE IF NOT EXISTS oauth_sessions(token TEXT PRIMARY KEY, "user" INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
 
 `;
@@ -116,6 +117,10 @@ function canonicalize(value, portal) {
  url.searchParams.sort();
  return host.replace(/^www\./,'') + url.pathname.replace(/\/+$/,'') + url.search;
 }
+async function checkDuplicate(canonical,editingId=0){
+ const existing=await get('SELECT id FROM submissions WHERE canonical=? AND id<>? LIMIT 1',canonical,editingId);
+ if(existing)fail('This link has already been submitted. Enter a different link.',409);
+}
 async function body(req) {
  if (req.headers['content-type']?.split(';')[0] !== 'application/json') fail('Expected JSON.',415);
  let data = '';
@@ -195,6 +200,7 @@ const mutations = {
   if(cap && await projectUsage(task.campaign,task.portal)>=cap.daily_limit)fail(task.portal+' has reached its daily portal limit.',409);
   const link = field(data.link,'Live URL',1800);
   const canonical = canonicalize(link,task.portal);
+  await checkDuplicate(canonical);
   const summary = '';
   await run("INSERT INTO submissions(task,link,canonical,summary) VALUES(?,?,?,?)",task.id,link,canonical,summary);
   await run("UPDATE tasks SET status='Submitted' WHERE id=?",task.id);
@@ -209,7 +215,9 @@ const mutations = {
   if(!submission)fail('Submission unavailable.',404);
   if(submission.status!=='Submitted')fail('Only links awaiting review can be edited.',409);
   const link=field(data.link,'Live URL',1800);
-  await run('UPDATE submissions SET link=?,canonical=? WHERE id=?',link,canonicalize(link,submission.portal),submission.id);
+  const canonical=canonicalize(link,submission.portal);
+  await checkDuplicate(canonical,submission.id);
+  await run('UPDATE submissions SET link=?,canonical=? WHERE id=?',link,canonical,submission.id);
  },
  async submitBatch(data,user) {
   if(!Array.isArray(data.rows)||!data.rows.length||data.rows.length>20)fail('Submit between 1 and 20 links.');
