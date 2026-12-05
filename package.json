@@ -2,9 +2,14 @@
   "name": "madds-pr-studio",
   "private": true,
   "type": "module",
-  "engines": { "node": "24.x" },
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "start": "node --env-file-if-exists=.env backend/server.mjs",
-    "check": "node --check backend/server.mjs && node --check frontend/public/app.js"
+    "check": "node --check backend/database.mjs && node --check backend/server.mjs && node --check frontend/public/app.js"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
   }
 }

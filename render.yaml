@@ -3,12 +3,12 @@ services:
     name: madds-pr-studio
     runtime: node
     plan: free
-    buildCommand: npm run check
+    buildCommand: npm ci && npm run check
     startCommand: npm start
     healthCheckPath: /health
     envVars:
-      - key: PR_TEMPORARY_PREVIEW
-        value: 'true'
+      - key: DATABASE_URL
+        sync: false
       - key: FIREBASE_API_KEY
         sync: false
       - key: FIREBASE_AUTH_DOMAIN

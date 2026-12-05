@@ -109,10 +109,10 @@ function quota(project){
  return project.daily_limit===null ? 'No daily submission limit' : project.used+' / '+project.daily_limit+' submissions today · IST';
 }
 function taskForm(project){
- if(!state.members.length)return empty('Add a team member before assigning work.');
+ if(!state.members.some(member=>member.active))return empty('Add a team member before assigning work.');
  const platforms=state.portals.map(portal=>'<label class="platform-option"><input type="checkbox" name="platforms" value="'+escape(portal)+'">'+escape(portal)+'</label>').join('');
  return form('tasks','<input type="hidden" name="campaign" value="'+project.id+'">'+
- select('Team member','member',options(state.members,m=>m.id,m=>m.name))+
+ select('Team member','member',options(state.members.filter(member=>member.active),m=>m.id,m=>m.name))+
  '<fieldset><legend>Platforms</legend><div class="platform-options">'+platforms+'</div></fieldset>'+
  input('Due date','due','type="date" value="'+escape(state.today)+'"')+textarea('Task instructions','title',1500),'Assign tasks');
 }
@@ -135,7 +135,10 @@ function myProjects(){
  }).join('')+'</div>';
 }
 function team(){
- const members=state.members.map(member=>'<li>'+escape(member.name)+' · '+escape(member.email??'Google email pending')+'</li>').join('');
+ const members=state.members.map(member=>{
+  const action=member.active?'Revoke access':'Restore access';
+  return '<li class="team-account"><div><strong>'+escape(member.name)+'</strong><p>'+escape(member.email??'Google email pending')+' · '+(member.active?'Active':'Access revoked')+'</p></div>'+form('memberAccess','<input type="hidden" name="member" value="'+member.id+'"><input type="hidden" name="active" value="'+(!member.active)+'">',action)+'</li>';
+ }).join('');
  const existing=state.members.filter(member=>!member.email);
  const email=input('Google email','email','type="email" maxlength="254"');
  const link=existing.length ? '<h2>Link existing team member</h2>'+form('members',select('Team member','member',options(existing,m=>m.id,m=>m.name))+email,'Link Google account') : '';
@@ -217,6 +220,7 @@ app.addEventListener('submit',async event=>{
  const action=form.dataset.action;
  const fields=new FormData(form);
  const data=Object.fromEntries(fields);
+ if(action==='memberAccess')data.active=data.active==='true';
  if(action==='tasks')data.platforms=fields.getAll('platforms');
  pending=true;
  const button=form.querySelector('button[type="submit"]');
@@ -226,7 +230,7 @@ app.addEventListener('submit',async event=>{
   await request(action,data);
   await load();
   message(action==='submitProject'?'Link submitted for review.':action==='editLink'?'Link updated.':action==='review'?'Review saved.':action==='members'?'Google access saved.':'Saved.');
- } catch(error){message(error.message);}
+ } catch(error){if(error.status===401)await load();message(error.message);}
  finally{pending=false;button.disabled=false;}
 });
 load();

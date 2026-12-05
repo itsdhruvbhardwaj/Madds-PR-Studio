@@ -1,6 +1,6 @@
 # Madds PR Studio
 
-Requires Node.js 24. Run npm.cmd start or double-click Start-PR-Desk.cmd, then open http://127.0.0.1:5190/.
+Requires Node.js 24. Run npm.cmd ci once, then run npm.cmd start or double-click Start-PR-Desk.cmd, then open http://127.0.0.1:5190/.
 
 ## Set up Google sign-in
 
@@ -10,10 +10,23 @@ Requires Node.js 24. Run npm.cmd start or double-click Start-PR-Desk.cmd, then o
 4. Set PR_ADMIN_EMAILS to the verified Google email addresses for admins, separated by commas. Restart the server.
 5. Choose Admin login from the homepage. Under Team, grant access to a team member's Google email. For an existing member, use Link existing team member to preserve assignments. Members choose Team login and use the exact email granted access.
 
-Firebase authenticates Google accounts. The local database controls roles and retains campaign, task, and submission data. The app listens on loopback. Deploy behind HTTPS and update PR_ORIGIN and Firebase authorized domains before using it with a remote team.
+Firebase authenticates Google accounts. The local database controls roles and retains campaign, task, and submission data. The app listens on loopback. On Render, the app uses Render's HTTPS URL automatically. Add the deployed hostname to Firebase authorized domains before using it with a remote team.
 
 ## Project layout
-The browser application lives in frontend/public. The Node API and SQLite access live in backend. One server hosts both on the same origin so Google sign-in and session cookies work without cross-origin configuration.
+The browser application lives in frontend/public. The Node API and database access live in backend. One server hosts both on the same origin so Google sign-in and session cookies work without cross-origin configuration.
+
+## PostgreSQL setup
+
+SQLite remains the local default. To use PostgreSQL, run npm ci and set DATABASE_URL in your local .env or the host's environment settings. Keep the URL out of Git and client-side code.
+
+For Neon, create a PostgreSQL project, open Connect, and copy the pooled connection string. Keep the provider's TLS parameters. Paste the entire string as DATABASE_URL. For a local PostgreSQL installation, create an empty database and a login role that owns it, and use that database's connection URL instead.
+
+Start the app with npm start. The app creates its tables on startup. GET /health checks database connectivity. Switching DATABASE_URL to a new database starts a fresh workspace with the sample project. The existing SQLite file is preserved. Move existing project data separately before switching a workspace with real records.
 
 ## Deploy from GitHub to Render
-Connect this repository as a Render Blueprint. The included render.yaml defines a free Node web service for preview only. Render can discard its SQLite data when the service restarts, spins down, or redeploys. Use sample data on the hosted preview. For durable local storage, use the Windows launcher. Enter the four FIREBASE values and PR_ADMIN_EMAILS in Render when prompted. The project uses Render's assigned HTTPS origin automatically. Add the assigned hostname to Firebase Authentication's Authorized domains after the service is created. The local .env and SQLite data stay outside Git. The hosted preview starts with an empty database.
+
+For an existing Render service, add DATABASE_URL under Environment and set the build command to npm ci && npm run check. Keep the Firebase environment variables and PR_ADMIN_EMAILS. For a new service, the included render.yaml defines a free Node web service and prompts for DATABASE_URL and the Firebase settings. Add the deployed hostname to Firebase Authentication's authorized domains.
+
+## Account access
+
+Admins sign in with a verified Google account listed in PR_ADMIN_EMAILS. Team members are invited by exact Google email in Admin > Team. The first successful sign-in binds the verified Firebase UID to the account. Admins can revoke or restore team access. Revoking access ends that member's sessions and preserves assignments and submissions. Sessions expire after eight hours, and users can sign out from either workspace.
