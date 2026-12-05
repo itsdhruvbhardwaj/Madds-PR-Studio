@@ -197,7 +197,10 @@ const mutations = {
   if(!Array.isArray(data.rows)||!data.rows.length||data.rows.length>20)fail('Submit between 1 and 20 links.');
   for(const [index,row] of data.rows.entries()){
    if(!row || typeof row!=='object')fail('Invalid submission row.');
-   try { await mutations.submit(row,user); }
+   try {
+    if(data.project)await mutations.submitProject({project:data.project,portal:row.portal,link:row.link},user);
+    else await mutations.submit(row,user);
+   }
    catch(error){if(error.status)fail('Row '+(index+1)+': '+error.message,error.status);throw error;}
   }
  },

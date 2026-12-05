@@ -153,13 +153,41 @@ function overview(){
  return '<div class="overview-grid">'+panel('Project directory',projects?'<ul class="directory">'+projects+'</ul><button class="secondary" data-tab="Projects">Manage projects &rarr;</button>':'<p>Create your first client project to start assigning work.</p><button data-tab="Projects">Create a project</button>')+
  panel('Assignment progress','<ul class="stage-list">'+legend+'</ul>')+'</div>';
 }
+function linkEditor(project,portals,capacity){
+ const date=escape(state.today.split('-').reverse().join('/'));
+ const row='<tr><td>'+date+'</td><td><span class="row-number">1</span></td><td><input required type="url" name="link" maxlength="1800" aria-label="Published link" placeholder="https://…"></td><td><select required name="portal" aria-label="Platform"><option value="">Select platform</option>'+options(portals,p=>p,p=>p)+'</select></td><td><button type="button" class="secondary" data-remove hidden aria-label="Remove row">×</button></td></tr>';
+ return '<form data-action="submitBatch" data-capacity="'+capacity+'"><input type="hidden" name="project" value="'+project.id+'"><div class="table-scroll"><table class="workspace-table link-editor"><thead><tr><th>Date</th><th>Sr.</th><th>Link</th><th>Platform</th><th></th></tr></thead><tbody>'+row+'</tbody></table></div><div class="entry-actions"><button type="button" class="secondary" data-add '+(capacity<=1?'disabled':'')+'>+ Add row</button><button type="submit">Submit link</button></div></form>';
+}
+function updateLinkRows(button){
+ const form=button.form;
+ const body=form.querySelector('tbody');
+ if(button.hasAttribute('data-add')){
+  if(body.rows.length>=Number(form.dataset.capacity))return;
+  const row=body.rows[0].cloneNode(true);
+  row.querySelector('input').value='';
+  row.querySelector('select').value='';
+  body.append(row);
+  row.querySelector('input').focus();
+ }else if(body.rows.length>1){
+  button.closest('tr').remove();
+  body.rows[body.rows.length-1].querySelector('input').focus();
+ }
+ Array.from(body.rows).forEach((row,index)=>{
+  row.querySelector('.row-number').textContent=index+1;
+  row.querySelector('[data-remove]').hidden=body.rows.length===1;
+ });
+ form.querySelector('[data-add]').disabled=body.rows.length>=Number(form.dataset.capacity);
+ form.querySelector('[type=submit]').textContent=body.rows.length===1?'Submit link':'Submit '+body.rows.length+' links';
+}
 function projectSubmissions(){
  const picker=select('Project','project',options(state.campaigns,p=>p.id,p=>p.client+' / '+p.title)).replace('name="project"','id="workspace-project" name="project"');
  const project=state.campaigns.find(item=>String(item.id)===projectId);
  if(!project)return panel('Submit a link',picker+empty(state.campaigns.length?'Choose a project to start.':'You have no assigned projects.'));
  const tasks=new Map(state.tasks.filter(task=>task.campaign===project.id).map(task=>[task.id,task]));
  const portals=[...new Set([...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).map(task=>task.portal))].sort();
- const entry=portals.length ? form('submitProject','<input type="hidden" name="project" value="'+project.id+'">'+select('Portal','portal',options(portals,p=>p,p=>p))+input('Published link','link','type="url" maxlength="1800" placeholder="https://"'),'Submit link') : empty('No portals currently have an open assignment for you in this project.');
+ const remaining=project.daily_limit==null?20:Math.max(0,project.daily_limit-project.used);
+ const capacity=Math.min(20,remaining,[...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).length);
+ const entry=capacity?linkEditor(project,portals,capacity):empty(remaining?'No platforms currently have an open assignment for you in this project.':'This project has reached its daily submission limit.');
  const submissions=state.submissions.filter(item=>tasks.has(item.task));
  const offset=historyPage*10;
  const rows=submissions.slice(offset,offset+10).map(item=>{
@@ -195,6 +223,7 @@ async function load() {
 document.addEventListener('click',async event=>{
  const target=event.target.closest('button');
  if (!target) return;
+ if(target.matches('[data-add],[data-remove]')){if(!pending)updateLinkRows(target);return;}
  if(target.dataset.project){projectId=target.dataset.project;historyPage=0;tab='Submissions';message('');render();document.querySelector('#workspace-project')?.focus();return;}
  if(target.dataset.page){historyPage+=Number(target.dataset.page);render();return;}
  if(target.dataset.tab){tab=target.dataset.tab;filter='All statuses';message('');render();document.querySelector('[aria-current="page"]').focus();}
@@ -216,6 +245,7 @@ app.addEventListener('submit',async event=>{
  const fields=new FormData(form);
  const data=Object.fromEntries(fields);
  if(action==='memberAccess')data.active=data.active==='true';
+ if(action==='submitBatch')data.rows=Array.from(form.querySelector('tbody').rows,row=>({link:row.querySelector('input').value,portal:row.querySelector('select').value}));
  if(action==='tasks')data.platforms=fields.getAll('platforms');
  pending=true;
  const button=form.querySelector('button[type="submit"]');
@@ -224,7 +254,7 @@ app.addEventListener('submit',async event=>{
  try {
   await request(action,data);
   await load();
-  message(action==='submitProject'?'Link submitted for review.':action==='editLink'?'Link updated.':action==='review'?'Review saved.':action==='members'?'Google access saved.':'Saved.');
+  message(action==='submitBatch'?(data.rows.length===1?'Link submitted for review.':data.rows.length+' links submitted for review.'):action==='editLink'?'Link updated.':action==='review'?'Review saved.':action==='members'?'Google access saved.':'Saved.');
  } catch(error){if(error.status===401)await load();message(error.message);}
  finally{pending=false;button.disabled=false;}
 });

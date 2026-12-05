@@ -58,3 +58,10 @@ body.team-theme{background:#f6f6f2;color:#242923;font-family:"Segoe UI",Arial,sa
 button:not(.secondary):not([data-tab]),.add-task{background:#26543e;color:white}.portal-action,.project-card .project-quota{color:#26543e}.portal-icon{color:#26543e;background:#e4eddc}
 .portal-card{position:relative;min-height:165px}.portal-action{position:absolute;right:24px;top:24px;font-size:1.4rem}
 @media(max-width:740px){.overview-grid{grid-template-columns:1fr}.workspace-rail nav{flex-wrap:wrap}.workspace-rail nav button{padding:.45rem .65rem}.rail-title{padding-bottom:7px}#account{flex-wrap:wrap}#account span{overflow-wrap:anywhere}}
+.link-editor th{font-size:.82rem;color:#465749;background:#f2f5ef}
+.link-editor td:first-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.link-editor .row-number{display:inline-grid;place-items:center;min-width:1.65rem;height:1.65rem;background:#e4eddf;border-radius:50%;color:#294c36}
+.link-editor td select{min-width:9rem}.link-editor td:nth-child(3){width:46%}
+form[data-action=submitBatch]{margin-top:1rem}form[data-action=submitBatch] .entry-actions{margin-top:.8rem}
+.link-editor button[hidden]{display:none}
+@media(max-width:650px){.link-editor thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.link-editor tbody,.link-editor{display:block}.link-editor tr{display:grid;grid-template-columns:1fr auto;gap:.6rem;padding:.8rem 0;border-top:1px solid #dde1d8}.link-editor td{padding:0;border:0}.link-editor td:nth-child(3),.link-editor td:nth-child(4){width:100%;grid-column:1/-1}.link-editor td:last-child{justify-self:end;grid-column:2}}
