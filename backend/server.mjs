@@ -10,6 +10,7 @@ const schema = `
  CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY, client TEXT NOT NULL, title TEXT NOT NULL, brief TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS link_drafts(member INTEGER NOT NULL REFERENCES users(id), campaign INTEGER NOT NULL REFERENCES campaigns(id), contents TEXT NOT NULL, PRIMARY KEY(member,campaign));
  CREATE TABLE IF NOT EXISTS project_members(campaign INTEGER NOT NULL REFERENCES campaigns(id), member INTEGER NOT NULL REFERENCES users(id), PRIMARY KEY(campaign,member));
+ CREATE TABLE IF NOT EXISTS studio_settings(name TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS monthly_targets(campaign INTEGER NOT NULL REFERENCES campaigns(id), month TEXT NOT NULL, target INTEGER NOT NULL CHECK(target>0), PRIMARY KEY(campaign,month));
  CREATE TABLE IF NOT EXISTS portal_limits(campaign INTEGER NOT NULL REFERENCES campaigns(id), portal TEXT NOT NULL, daily_limit INTEGER NOT NULL CHECK(daily_limit BETWEEN 1 AND 1000), PRIMARY KEY(campaign,portal));
  CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, campaign INTEGER NOT NULL REFERENCES campaigns(id), member INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL, portal TEXT NOT NULL, due TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Assigned');
@@ -66,7 +67,7 @@ await db.transaction(async ()=>{
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL');
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_firebase_uid ON users(firebase_uid) WHERE firebase_uid IS NOT NULL');
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS one_demo_project ON campaigns(demo) WHERE demo=1');
- await run("INSERT INTO campaigns(client,title,brief,daily_limit,demo) VALUES(?,?,?,?,1) ON CONFLICT DO NOTHING",
+ if(!await get("SELECT name FROM studio_settings WHERE name='demo_deleted'"))await run("INSERT INTO campaigns(client,title,brief,daily_limit,demo) VALUES(?,?,?,?,1) ON CONFLICT DO NOTHING",
   'Sample client','Campus Awareness Demo','Practice assigning platform tasks for a fictional campus. Use sample links only.',3);
 });
 await db.transaction(()=>run('INSERT INTO project_members(campaign,member) SELECT DISTINCT campaign,member FROM tasks WHERE 1=1 ON CONFLICT DO NOTHING'));
@@ -140,6 +141,24 @@ function json(res, status, result) {
  res.writeHead(status, { 'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store' });
  res.end(JSON.stringify(result));
 }
+// Match the roster's equal monthly shares, while reserving any larger assigned workload.
+async function memberAvailability(){
+ const month=indiaDay().slice(0,7);
+ const rows=await all(`WITH roster AS (
+  SELECT campaign,member,ROW_NUMBER() OVER(PARTITION BY campaign ORDER BY member) AS pos,
+  COUNT(*) OVER(PARTITION BY campaign) AS size FROM project_members
+ ), work AS (
+  SELECT campaign,member,COUNT(*) AS assigned FROM tasks WHERE due>=? AND due<=? GROUP BY campaign,member
+ ) SELECT r.member,r.pos,r.size,m.target,w.assigned FROM roster r
+ LEFT JOIN monthly_targets m ON m.campaign=r.campaign AND m.month=?
+ LEFT JOIN work w ON w.campaign=r.campaign AND w.member=r.member`,month+'-01',month+'-31',month);
+ const used=new Map();
+ for(const row of rows){
+  const share=Math.floor(Number(row.target)/Number(row.size))+Number(Number(row.pos)<=Number(row.target)%Number(row.size));
+  used.set(row.member,(used.get(row.member)||0)+Math.max(share,Number(row.assigned||0)));
+ }
+ return Object.fromEntries([...used].map(([id,count])=>[id,Math.max(0,800-count)]));
+}
 const mutations = {
 
  async members(data) {
@@ -164,7 +183,21 @@ const mutations = {
   if(!data.active)await run('DELETE FROM oauth_sessions WHERE "user"=?',member.id);
  },
  async campaigns(data) {
-  await run('INSERT INTO campaigns(client,title,brief) VALUES(?,?,?)','',field(data.title,'Project'),field(data.brief,'Brief',3000));
+  const project=await get('INSERT INTO campaigns(client,title,brief) VALUES(?,?,?) RETURNING id','',field(data.title,'Project'),field(data.brief,'Brief',3000));
+  if(data.members?.length)await mutations.addProjectMembers({campaign:project.id,members:data.members});
+  if(data.target)await mutations.monthlyTarget({campaign:project.id,month:data.month,target:data.target});
+ },
+ async deleteProject(data){
+  const id=Number(data.campaign);
+  const project=await get('SELECT title,demo FROM campaigns WHERE id=?',id);
+  if(!project)fail('Project unavailable.',404);
+  if(data.confirmation!==project.title)fail('Type the project name to confirm deletion.');
+  if(project.demo)await run("INSERT INTO studio_settings(name) VALUES('demo_deleted') ON CONFLICT DO NOTHING");
+  await run('DELETE FROM submissions WHERE task IN (SELECT id FROM tasks WHERE campaign=?)',id);
+  for(const table of ['tasks','project_members','link_drafts','portal_limits','monthly_targets']){
+   await run('DELETE FROM '+table+' WHERE campaign=?',id);
+  }
+  await run('DELETE FROM campaigns WHERE id=?',id);
  },
  async monthlyTarget(data){
   const month=indiaDay().slice(0,7);
@@ -183,7 +216,9 @@ const mutations = {
   const campaign=Number(data.campaign);
   if(!await get('SELECT id FROM campaigns WHERE id=?',campaign))fail('Project unavailable.',404);
   if(!Array.isArray(data.members)||!data.members.length)fail('Select a team member.');
+  const available=await memberAvailability();
   for(const id of new Set(data.members)){
+   if(available[id]===0)fail('A selected member is fully allocated this month. Refresh to see current capacity.',409);
    const member=await get("SELECT id FROM users WHERE id=? AND role='team' AND active=1",Number(id));
    if(!member)fail('Select an active team member.');
    await run('INSERT INTO project_members(campaign,member) VALUES(?,?) ON CONFLICT DO NOTHING',campaign,member.id);
@@ -333,6 +368,7 @@ const server = createServer(async (req,res) => {
    const scope = admin ? [] : [user.id];
    return json(res,200,{
     user, portals:Object.keys(portals),
+    availability:admin?await memberAvailability():undefined,
     members:admin ? await all("SELECT id,name,email,active FROM users WHERE role='team' ORDER BY name") : [],
     drafts:admin?{}:Object.fromEntries((await all('SELECT campaign,contents FROM link_drafts WHERE member=?',user.id)).map(d=>[d.campaign,JSON.parse(d.contents)])),
     today,

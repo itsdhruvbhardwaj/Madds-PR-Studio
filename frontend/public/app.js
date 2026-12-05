@@ -135,7 +135,7 @@ function memberProgress(project,selected=''){
  return '<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Approved</th><th>Monthly target</th><th>Progress</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function projectTeam(project){
- const available=state.members.filter(m=>m.active&&!project.roster.includes(m.id));
+ const available=state.members.filter(m=>m.active&&(state.availability[m.id]??800)>0&&!project.roster.includes(m.id));
  const checks=available.map(m=>'<label class="platform-option"><input type="checkbox" name="members" value="'+m.id+'">'+escape(m.name)+'</label>').join('');
  const add=checks?'<details><summary>Add project members</summary>'+form('addProjectMembers','<input type="hidden" name="campaign" value="'+project.id+'"><div class="platform-options">'+checks+'</div>','Add selected members')+'</details>':'';
  const members=state.members.filter(m=>project.roster.includes(m.id));
@@ -146,11 +146,15 @@ function projectCard(project){
  const monthly=form('monthlyTarget','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label>Required links for '+monthLabel()+'<input name="target" type="number" min="1" max="1000000" placeholder="Use assignments due this month" value="'+escape(project.monthlyTarget??'')+'"></label>','Save monthly target');
  const actions='<div class="project-actions"><details><summary>Monthly link target</summary>'+monthly+'</details><details><summary class="add-task">Add Task</summary>'+taskForm(project)+'</details>'+
  '</div>';
- return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+monthlyProgress(project)+projectTeam(project)+actions+'</section>';
+ return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+monthlyProgress(project)+projectTeam(project)+actions+'<details class="delete-project"><summary>Delete project</summary><p>This permanently deletes the project, assignments, drafts and submitted links.</p>'+form('deleteProject','<input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"'),'Delete project permanently')+'</details></section>';
 }
 function campaigns(){
- const records=state.campaigns.map(projectCard).join('');
- return '<div class="columns">'+panel('Create project',form('campaigns',input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000),'Create project'))+'<div class="project-list">'+records+'</div></div>';
+ const members=state.members.filter(m=>m.active&&(state.availability[m.id]??800)>0);
+ const choices=members.map(m=>'<label class="platform-option"><input type="checkbox" name="members" value="'+m.id+'">'+escape(m.name)+' ('+(state.availability[m.id]??800)+' available)</label>').join('');
+ const fields=input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000)+input('Required links for '+monthLabel(),'target','type="number" min="1" max="1000000"')+'<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><fieldset><legend>Available members</legend>'+(choices||empty('No active members with available capacity this month.'))+'</fieldset><output class="staffing">Plan for 800 links per member per month.</output>';
+ const create='<details class="panel create-project"><summary>Create project</summary>'+form('campaigns',fields,'Create project')+'</details>';
+ return create+'<div class="project-list project-board">'+state.campaigns.map(projectCard).join('')+'</div>';
+
 }
 function assignments(){
  const groups=new Map();
@@ -228,6 +232,13 @@ function captureDraft(form){
  const rows=Array.from(form.querySelector('tbody').rows,row=>({link:row.querySelector('input').value,portal:row.querySelector('select').value}));
  queueDraft(projectId,rows.length===1&&!rows[0].link&&!rows[0].portal?[]:rows);
 }
+app.addEventListener('input',event=>{
+ const form=event.target.closest('form[data-action="campaigns"]');
+ if(!form)return;
+ const target=Number(form.elements.target.value);
+ const capacity=Array.from(form.querySelectorAll('[name=members]:checked')).reduce((sum,box)=>sum+(state.availability[box.value]??800),0);
+ form.querySelector('output').textContent=Math.ceil(target/800)+' full-capacity members needed. Selected capacity: '+capacity.toLocaleString()+' links. Staffing gap: '+Math.max(0,target-capacity).toLocaleString()+' links.';
+});
 app.addEventListener('input',event=>{
  const form=event.target.closest('form[data-action="submitBatch"]');
  if(form&&!pending)captureDraft(form);
@@ -341,7 +352,7 @@ app.addEventListener('submit',async event=>{
  const action=form.dataset.action;
  const fields=new FormData(form);
  const data=Object.fromEntries(fields);
- if(action==='addProjectMembers')data.members=fields.getAll('members');
+ if(action==='addProjectMembers'||action==='campaigns')data.members=fields.getAll('members');
  if(action==='memberAccess')data.active=data.active==='true';
  if(action==='submitBatch')data.rows=Array.from(form.querySelector('tbody').rows,row=>({link:row.querySelector('input').value,portal:row.querySelector('select').value}));
  if(action==='tasks'){
