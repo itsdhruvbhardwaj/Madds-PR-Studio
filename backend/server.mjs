@@ -8,6 +8,7 @@ const {get,all,run} = db;
 const schema = `
  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, role TEXT NOT NULL, password TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY, client TEXT NOT NULL, title TEXT NOT NULL, brief TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS monthly_targets(campaign INTEGER NOT NULL REFERENCES campaigns(id), month TEXT NOT NULL, target INTEGER NOT NULL CHECK(target>0), PRIMARY KEY(campaign,month));
  CREATE TABLE IF NOT EXISTS portal_limits(campaign INTEGER NOT NULL REFERENCES campaigns(id), portal TEXT NOT NULL, daily_limit INTEGER NOT NULL CHECK(daily_limit BETWEEN 1 AND 1000), PRIMARY KEY(campaign,portal));
  CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, campaign INTEGER NOT NULL REFERENCES campaigns(id), member INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL, portal TEXT NOT NULL, due TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Assigned');
  CREATE TABLE IF NOT EXISTS submissions(id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES tasks(id), link TEXT NOT NULL, canonical TEXT NOT NULL, summary TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Submitted', feedback TEXT NOT NULL DEFAULT '', created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
@@ -157,6 +158,19 @@ const mutations = {
  async campaigns(data) {
   await run('INSERT INTO campaigns(client,title,brief,daily_limit) VALUES(?,?,?,?)',field(data.client,'Client'),field(data.title,'Project'),field(data.brief,'Brief',3000),dailyLimit(data.limit));
  },
+ async monthlyTarget(data){
+  const month=indiaDay().slice(0,7);
+  if(data.month!==month)fail('The month has changed. Refresh the project first.',409);
+  const project=await get('SELECT id FROM campaigns WHERE id=?',Number(data.campaign));
+  if(!project)fail('Project unavailable.',404);
+  if(data.target===''){
+   await run('DELETE FROM monthly_targets WHERE campaign=? AND month=?',project.id,month);
+   return;
+  }
+  const target=Number(data.target);
+  if(!Number.isSafeInteger(target)||target<1||target>1000000)fail('Enter a monthly target between 1 and 1,000,000 links.');
+  await run('INSERT INTO monthly_targets(campaign,month,target) VALUES(?,?,?) ON CONFLICT(campaign,month) DO UPDATE SET target=excluded.target',project.id,month,target);
+ },
  async limits(data) {
   const result=await run('UPDATE campaigns SET daily_limit=? WHERE id=?',dailyLimit(data.limit),Number(data.campaign));
   if(!result.changes)fail('Project unavailable.',404);
@@ -279,18 +293,21 @@ const server = createServer(async (req,res) => {
   if(!user?.email || (user.role==='admin')!==admins.has(user.email))fail('Sign in to continue.',401);
   const admin = user.role === 'admin';
   if (req.method === 'GET' && path === '/api/state') {
+   const today=indiaDay();
+   const month=today.slice(0,7);
    const scope = admin ? [] : [user.id];
    return json(res,200,{
     user, portals:Object.keys(portals),
     members:admin ? await all("SELECT id,name,email,active FROM users WHERE role='team' ORDER BY name") : [],
-    today:indiaDay(),
+    today,
     campaigns:await Promise.all((admin ? await all('SELECT * FROM campaigns ORDER BY demo DESC,id DESC') :
      await all('SELECT c.* FROM campaigns c WHERE EXISTS(SELECT 1 FROM tasks t WHERE t.campaign=c.id AND t.member=?) ORDER BY c.id DESC',user.id)
     ).map(async project=>{
-     const counts=await get("SELECT COUNT(*) AS total,COUNT(CASE WHEN status='Approved' THEN 1 END) AS approved FROM tasks WHERE campaign=?",project.id);
+     const counts=await get("SELECT COUNT(*) AS total,COUNT(CASE WHEN status='Approved' THEN 1 END) AS approved FROM tasks WHERE campaign=? AND due>=? AND due<=?",project.id,month+'-01',month+'-31');
+     const goal=await get('SELECT target FROM monthly_targets WHERE campaign=? AND month=?',project.id,month);
      const limits=await all('SELECT portal,daily_limit FROM portal_limits WHERE campaign=?',project.id);
      const portalLimits=Object.fromEntries(limits.map(item=>[item.portal,item.daily_limit]));
-     return {...project,portalLimits,used:await projectUsage(project.id),total:Number(counts.total),approved:Number(counts.approved)};
+     return {...project,portalLimits,used:await projectUsage(project.id),monthlyTarget:goal?.target??null,monthlyRequired:Number(goal?.target??counts.total),monthlyApproved:Number(counts.approved)};
     })),
     tasks:await all('SELECT t.*,c.client,c.title AS campaignTitle,c.brief,u.name FROM tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY t.id DESC',...scope),
     submissions:await all('SELECT s.*, '+(admin?'EXISTS(SELECT 1 FROM submissions d WHERE d.canonical=s.canonical AND d.task<>s.task)':'FALSE')+' AS duplicate FROM submissions s JOIN tasks t ON t.id=s.task '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope)

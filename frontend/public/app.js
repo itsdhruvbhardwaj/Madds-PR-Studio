@@ -121,9 +121,13 @@ function taskForm(project){
  '<fieldset><legend>Platforms</legend><p class="limit-help">Select platforms to set daily limits shared by everyone on this project. Leave blank to use only the project limit.</p><div class="platform-options">'+platforms+'</div></fieldset>'+
  input('Due date','due','type="date" value="'+escape(state.today)+'"')+textarea('Task instructions','title',1500),'Assign tasks');
 }
+function monthLabel(){
+ return new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(state.today+'T00:00:00Z'));
+}
 function projectCard(project){
  const limitField=input('Daily submission limit','limit','type="number" min="1" max="1000" value="'+escape(project.daily_limit??'')+'"');
- const actions='<div class="project-actions"><details><summary class="add-task">Add Task</summary>'+taskForm(project)+'</details>'+
+ const monthly=form('monthlyTarget','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label>Required links for '+monthLabel()+'<input name="target" type="number" min="1" max="1000000" placeholder="Use assignments due this month" value="'+escape(project.monthlyTarget??'')+'"></label>','Save monthly target');
+ const actions='<div class="project-actions"><details><summary>Monthly link target</summary>'+monthly+'</details><details><summary class="add-task">Add Task</summary>'+taskForm(project)+'</details>'+
  '<details><summary>Change daily limit</summary>'+form('limits','<input type="hidden" name="campaign" value="'+project.id+'">'+limitField,'Save limit')+'</details></div>';
  return '<section class="panel project-card"><div class="task-top"><span>'+escape(project.client)+'</span>'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p><p class="project-quota">'+quota(project)+'</p>'+actions+'</section>';
 }
@@ -135,8 +139,8 @@ function assignments(){return track(true);}
 function myProjects(){
  if(!state.campaigns.length)return panel('Assigned projects',empty('Projects appear here after an admin assigns you work.'));
  return '<div class="member-projects">'+state.campaigns.map(project=>{
-  const percent=project.total?Math.round(100*project.approved/project.total):0;
-  return '<article class="panel member-project"><p>'+escape(project.client)+'</p><h2>'+escape(project.title)+'</h2><div class="task-top"><span>Project progress</span><strong>'+percent+'%</strong></div><progress value="'+percent+'" max="100" aria-label="Project progress"></progress><p>'+project.approved+' of '+project.total+' assignments approved</p><button data-project="'+project.id+'">Submit a link</button></article>';
+  const percent=project.monthlyRequired?Math.min(100,Math.round(100*project.monthlyApproved/project.monthlyRequired)):0;
+  return '<article class="panel member-project"><p>'+escape(project.client)+'</p><h2>'+escape(project.title)+'</h2><div class="task-top"><span>'+monthLabel()+' link target</span><strong>'+percent+'%</strong></div><progress value="'+percent+'" max="100" aria-label="Project progress"></progress><p>'+project.monthlyApproved+' approved · '+project.monthlyRequired+' links required</p><button data-project="'+project.id+'">Submit a link</button></article>';
  }).join('')+'</div>';
 }
 function team(){
