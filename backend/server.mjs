@@ -156,7 +156,7 @@ const mutations = {
   if(!data.active)await run('DELETE FROM oauth_sessions WHERE "user"=?',member.id);
  },
  async campaigns(data) {
-  await run('INSERT INTO campaigns(client,title,brief,daily_limit) VALUES(?,?,?,?)',field(data.client,'Client'),field(data.title,'Project'),field(data.brief,'Brief',3000),dailyLimit(data.limit));
+  await run('INSERT INTO campaigns(client,title,brief) VALUES(?,?,?)','',field(data.title,'Project'),field(data.brief,'Brief',3000));
  },
  async monthlyTarget(data){
   const month=indiaDay().slice(0,7);
@@ -170,10 +170,6 @@ const mutations = {
   const target=Number(data.target);
   if(!Number.isSafeInteger(target)||target<1||target>1000000)fail('Enter a monthly target between 1 and 1,000,000 links.');
   await run('INSERT INTO monthly_targets(campaign,month,target) VALUES(?,?,?) ON CONFLICT(campaign,month) DO UPDATE SET target=excluded.target',project.id,month,target);
- },
- async limits(data) {
-  const result=await run('UPDATE campaigns SET daily_limit=? WHERE id=?',dailyLimit(data.limit),Number(data.campaign));
-  if(!result.changes)fail('Project unavailable.',404);
  },
  async tasks(data) {
   const member = await get("SELECT id FROM users WHERE id=? AND role='team' AND active=1",Number(data.member));
@@ -195,10 +191,8 @@ const mutations = {
   const task = await get('SELECT * FROM tasks WHERE id=? AND member=?',Number(data.task),user.id);
   if (!task) fail('Task unavailable.',404);
   if (!['Assigned','Changes requested'].includes(task.status)) fail('This task is not open for submissions.',409);
-  const {daily_limit:limit}=await get('SELECT daily_limit FROM campaigns WHERE id=?',task.campaign);
-  if(limit!==null && await projectUsage(task.campaign)>=limit)fail('This project has reached its daily submission limit. Try again tomorrow (India time).',409);
   const cap=await get('SELECT daily_limit FROM portal_limits WHERE campaign=? AND portal=?',task.campaign,task.portal);
-  if(cap && await projectUsage(task.campaign,task.portal)>=cap.daily_limit)fail(task.portal+' has reached its daily project limit.',409);
+  if(cap && await projectUsage(task.campaign,task.portal)>=cap.daily_limit)fail(task.portal+' has reached its daily portal limit.',409);
   const link = field(data.link,'Live URL',1800);
   const canonical = canonicalize(link,task.portal);
   const summary = '';
@@ -307,7 +301,7 @@ const server = createServer(async (req,res) => {
      const goal=await get('SELECT target FROM monthly_targets WHERE campaign=? AND month=?',project.id,month);
      const limits=await all('SELECT portal,daily_limit FROM portal_limits WHERE campaign=?',project.id);
      const portalLimits=Object.fromEntries(limits.map(item=>[item.portal,item.daily_limit]));
-     return {...project,portalLimits,used:await projectUsage(project.id),monthlyTarget:goal?.target??null,monthlyRequired:Number(goal?.target??counts.total),monthlyApproved:Number(counts.approved)};
+     return {...project,portalLimits,monthlyTarget:goal?.target??null,monthlyRequired:Number(goal?.target??counts.total),monthlyApproved:Number(counts.approved)};
     })),
     tasks:await all('SELECT t.*,c.client,c.title AS campaignTitle,c.brief,u.name FROM tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY t.id DESC',...scope),
     submissions:await all('SELECT s.*, '+(admin?'EXISTS(SELECT 1 FROM submissions d WHERE d.canonical=s.canonical AND d.task<>s.task)':'FALSE')+' AS duplicate FROM submissions s JOIN tasks t ON t.id=s.task '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope)

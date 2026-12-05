@@ -99,15 +99,12 @@ function history(task,admin){
 }
 function taskCard(task,admin) {
  const submit=!admin&&['Assigned','Changes requested'].includes(task.status) ? form('submit','<input type="hidden" name="task" value="'+task.id+'">'+input('Live URL','link','type="url" maxlength="1800" placeholder="https://"'),'Submit link'):'';
- return '<article class="task"><div class="task-top"><span>'+escape(task.client)+' / '+escape(task.campaignTitle)+'</span>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+escape(task.portal)+' · Due '+escape(task.due)+(admin?' · '+escape(task.name):'')+'</p><details><summary>Campaign brief</summary><p>'+escape(task.brief)+'</p></details>'+history(task,admin)+submit+'</article>';
+ return '<article class="task"><div class="task-top"><span>'+escape(task.campaignTitle)+'</span>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+escape(task.portal)+' · Due '+escape(task.due)+(admin?' · '+escape(task.name):'')+'</p><details><summary>Campaign brief</summary><p>'+escape(task.brief)+'</p></details>'+history(task,admin)+submit+'</article>';
 }
 function track(admin,queue=false){
  const tasks=state.tasks.filter(task=>queue ? task.status==='Submitted' : filter==='All statuses'||task.status===filter);
  const dropdown=queue?'':'<label class="filter">Status<select id="status-filter">'+options(['All statuses','Assigned','Submitted','Changes requested','Approved','Rejected'],x=>x,x=>x)+'</select></label>';
  return '<section class="panel">'+dropdown+(tasks.length?tasks.map(task=>taskCard(task,admin)).join(''):empty(queue?'No submissions awaiting review.':'No matching assignments.'))+'</section>';
-}
-function quota(project){
- return project.daily_limit===null ? 'No daily submission limit' : project.used+' / '+project.daily_limit+' submissions today · IST';
 }
 function taskForm(project){
  if(!state.members.some(member=>member.active))return empty('Add a team member before assigning work.');
@@ -118,29 +115,28 @@ function taskForm(project){
  }).join('');
  return form('tasks','<input type="hidden" name="campaign" value="'+project.id+'">'+
  select('Team member','member',options(state.members.filter(member=>member.active),m=>m.id,m=>m.name))+
- '<fieldset><legend>Platforms</legend><p class="limit-help">Select platforms to set daily limits shared by everyone on this project. Leave blank to use only the project limit.</p><div class="platform-options">'+platforms+'</div></fieldset>'+
+ '<fieldset><legend>Platforms</legend><p class="limit-help">Select platforms to set daily limits shared by everyone on this project. Leave blank for unlimited submissions on that platform.</p><div class="platform-options">'+platforms+'</div></fieldset>'+
  input('Due date','due','type="date" value="'+escape(state.today)+'"')+textarea('Task instructions','title',1500),'Assign tasks');
 }
 function monthLabel(){
  return new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(state.today+'T00:00:00Z'));
 }
 function projectCard(project){
- const limitField=input('Daily submission limit','limit','type="number" min="1" max="1000" value="'+escape(project.daily_limit??'')+'"');
  const monthly=form('monthlyTarget','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label>Required links for '+monthLabel()+'<input name="target" type="number" min="1" max="1000000" placeholder="Use assignments due this month" value="'+escape(project.monthlyTarget??'')+'"></label>','Save monthly target');
  const actions='<div class="project-actions"><details><summary>Monthly link target</summary>'+monthly+'</details><details><summary class="add-task">Add Task</summary>'+taskForm(project)+'</details>'+
- '<details><summary>Change daily limit</summary>'+form('limits','<input type="hidden" name="campaign" value="'+project.id+'">'+limitField,'Save limit')+'</details></div>';
- return '<section class="panel project-card"><div class="task-top"><span>'+escape(project.client)+'</span>'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p><p class="project-quota">'+quota(project)+'</p>'+actions+'</section>';
+ '</div>';
+ return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+actions+'</section>';
 }
 function campaigns(){
  const records=state.campaigns.map(projectCard).join('');
- return '<div class="columns">'+panel('Create project',form('campaigns',input('Client','client','maxlength="160"')+input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000)+input('Daily submission limit','limit','type="number" min="1" max="1000" value="3"')+'<p class="empty">Shared across all team members on the project. Resets at midnight India time.</p>','Create project'))+'<div class="project-list">'+records+'</div></div>';
+ return '<div class="columns">'+panel('Create project',form('campaigns',input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000),'Create project'))+'<div class="project-list">'+records+'</div></div>';
 }
 function assignments(){return track(true);}
 function myProjects(){
  if(!state.campaigns.length)return panel('Assigned projects',empty('Projects appear here after an admin assigns you work.'));
  return '<div class="member-projects">'+state.campaigns.map(project=>{
   const percent=project.monthlyRequired?Math.min(100,Math.round(100*project.monthlyApproved/project.monthlyRequired)):0;
-  return '<article class="panel member-project"><p>'+escape(project.client)+'</p><h2>'+escape(project.title)+'</h2><div class="task-top"><span>'+monthLabel()+' link target</span><strong>'+percent+'%</strong></div><progress value="'+percent+'" max="100" aria-label="Project progress"></progress><p>'+project.monthlyApproved+' approved � '+project.monthlyRequired+' links required</p><button data-project="'+project.id+'">Submit a link</button></article>';
+  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2><div class="task-top"><span>'+monthLabel()+' link target</span><strong>'+percent+'%</strong></div><progress value="'+percent+'" max="100" aria-label="Project progress"></progress><p>'+project.monthlyApproved+' approved � '+project.monthlyRequired+' links required</p><button data-project="'+project.id+'">Submit a link</button></article>';
  }).join('')+'</div>';
 }
 function team(){
@@ -157,7 +153,7 @@ function overview(){
  const stages=['Assigned','Submitted','Changes requested','Approved','Rejected'];
  const counts=stages.map(stage=>state.tasks.filter(task=>task.status===stage).length);
  const legend=stages.map((stage,i)=>'<li><span class="stage-dot stage-'+i+'"></span>'+stage+'<strong>'+counts[i]+'</strong></li>').join('');
- const projects=state.campaigns.slice(0,4).map(project=>'<li><div><small>'+escape(project.client)+'</small><strong>'+escape(project.title)+'</strong></div></li>').join('');
+ const projects=state.campaigns.slice(0,4).map(project=>'<li><div><strong>'+escape(project.title)+'</strong></div></li>').join('');
  return '<div class="overview-grid">'+panel('Project directory',projects?'<ul class="directory">'+projects+'</ul><button class="secondary" data-tab="Projects">Manage projects &rarr;</button>':'<p>Create your first client project to start assigning work.</p><button data-tab="Projects">Create a project</button>')+
  panel('Assignment progress','<ul class="stage-list">'+legend+'</ul>')+'</div>';
 }
@@ -188,14 +184,13 @@ function updateLinkRows(button){
  form.querySelector('[type=submit]').textContent=body.rows.length===1?'Submit link':'Submit '+body.rows.length+' links';
 }
 function projectSubmissions(){
- const picker=select('Project','project',options(state.campaigns,p=>p.id,p=>p.client+' / '+p.title)).replace('name="project"','id="workspace-project" name="project"');
+ const picker=select('Project','project',options(state.campaigns,p=>p.id,p=>p.title)).replace('name="project"','id="workspace-project" name="project"');
  const project=state.campaigns.find(item=>String(item.id)===projectId);
  if(!project)return panel('Submit a link',picker+empty(state.campaigns.length?'Choose a project to start.':'You have no assigned projects.'));
  const tasks=new Map(state.tasks.filter(task=>task.campaign===project.id).map(task=>[task.id,task]));
  const portals=[...new Set([...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).map(task=>task.portal))].sort();
- const remaining=project.daily_limit==null?20:Math.max(0,project.daily_limit-project.used);
- const capacity=Math.min(20,remaining,[...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).length);
- const entry=capacity?linkEditor(project,portals,capacity):empty(remaining?'No platforms currently have an open assignment for you in this project.':'This project has reached its daily submission limit.');
+ const capacity=Math.min(20,[...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).length);
+ const entry=capacity?linkEditor(project,portals,capacity):empty('No platforms currently have an open assignment for you in this project.');
  const submissions=state.submissions.filter(item=>tasks.has(item.task));
  const offset=historyPage*10;
  const rows=submissions.slice(offset,offset+10).map(item=>{
@@ -203,7 +198,7 @@ function projectSubmissions(){
   return '<tr><td>'+escape(tasks.get(item.task).portal)+'</td><td><a target="_blank" rel="noopener noreferrer" href="'+escape(item.link)+'">Open link</a></td><td>'+badge(item.status)+(item.feedback?'<p>'+escape(item.feedback)+'</p>':'')+'</td><td>'+edit+'</td></tr>';
  }).join('');
  const pages=submissions.length>10?'<div class="entry-actions"><button class="secondary" data-page="-1" '+(!historyPage?'disabled':'')+'>Previous</button><button class="secondary" data-page="1" '+(offset+10>=submissions.length?'disabled':'')+'>Next</button></div>':'';
- return panel('Submit a link',picker+'<p class="project-quota">'+quota(project)+'</p>'+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
+ return panel('Submit a link',picker+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
 }
 function render() {
  const admin=state.user.role==='admin';
