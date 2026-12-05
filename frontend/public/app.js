@@ -101,10 +101,9 @@ function taskCard(task,admin) {
  const submit=!admin&&['Assigned','Changes requested'].includes(task.status) ? form('submit','<input type="hidden" name="task" value="'+task.id+'">'+input('Live URL','link','type="url" maxlength="1800" placeholder="https://"'),'Submit link'):'';
  return '<article class="task"><div class="task-top"><span>'+escape(task.campaignTitle)+'</span>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+escape(task.portal)+' · Due '+escape(task.due)+(admin?' · '+escape(task.name):'')+'</p><details><summary>Campaign brief</summary><p>'+escape(task.brief)+'</p></details>'+history(task,admin)+submit+'</article>';
 }
-function track(admin,queue=false){
- const tasks=state.tasks.filter(task=>queue ? task.status==='Submitted' : filter==='All statuses'||task.status===filter);
- const dropdown=queue?'':'<label class="filter">Status<select id="status-filter">'+options(['All statuses','Assigned','Submitted','Changes requested','Approved','Rejected'],x=>x,x=>x)+'</select></label>';
- return '<section class="panel">'+dropdown+(tasks.length?tasks.map(task=>taskCard(task,admin)).join(''):empty(queue?'No submissions awaiting review.':'No matching assignments.'))+'</section>';
+function reviewQueue(){
+ const tasks=state.tasks.filter(task=>task.status==='Submitted');
+ return '<section class="panel">'+(tasks.length?tasks.map(task=>taskCard(task,true)).join(''):empty('No submissions awaiting review.'))+'</section>';
 }
 function taskForm(project){
  if(!state.members.some(member=>member.active))return empty('Add a team member before assigning work.');
@@ -131,7 +130,24 @@ function campaigns(){
  const records=state.campaigns.map(projectCard).join('');
  return '<div class="columns">'+panel('Create project',form('campaigns',input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000),'Create project'))+'<div class="project-list">'+records+'</div></div>';
 }
-function assignments(){return track(true);}
+function assignments(){
+ const groups=new Map();
+ for(const task of state.tasks){
+  if(filter!=='All statuses' && task.status!==filter)continue;
+  const key=JSON.stringify([task.campaign,task.member,task.due,task.title]);
+  if(!groups.has(key))groups.set(key,{task,platforms:new Map()});
+  const {platforms}=groups.get(key);
+  const label=task.portal+' / '+task.status;
+  platforms.set(label,(platforms.get(label)??0)+1);
+ }
+ const rows=Array.from(groups.values(),({task,platforms})=>{
+  const coverage=Array.from(platforms,([label,count])=>'<li>'+escape(label)+(count>1?' &times; '+count:'')+'</li>').join('');
+  return '<tr><td><strong>'+escape(task.campaignTitle)+'</strong><p>'+escape(task.title)+'</p></td><td>'+escape(task.name)+'</td><td>'+escape(task.due)+'</td><td><ul class="coverage">'+coverage+'</ul></td></tr>';
+ }).join('');
+ const statuses=['All statuses','Assigned','Submitted','Changes requested','Approved','Rejected'];
+ const selector='<label class="filter">Status<select id="status-filter">'+options(statuses,s=>s,s=>s)+'</select></label>';
+ return '<section class="panel">'+selector+(rows?'<div class="table-scroll"><table class="workspace-table allocation"><thead><tr><th>Project and instructions</th><th>Team member</th><th>Due date</th><th>Platform and status</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No matching assignments.'))+'</section>';
+}
 function monthlyProgress(project){
   const percent=project.monthlyRequired?Math.min(100,Math.round(100*project.monthlyApproved/project.monthlyRequired)):0;
  return '<div class="monthly-progress"><div class="task-top"><span>'+monthLabel()+' project progress</span><strong>'+percent+'%</strong></div><progress value="'+percent+'" max="100" aria-label="Monthly project progress"></progress><p>'+project.monthlyApproved+' of '+project.monthlyRequired+' required links approved</p></div>';
@@ -205,7 +221,7 @@ function projectSubmissions(){
 }
 function render() {
  const admin=state.user.role==='admin';
- const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Review queue':()=>track(true,true),'Team':team} : {'My Projects':myProjects,'Submissions':projectSubmissions};
+ const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Review queue':reviewQueue,'Team':team} : {'My Projects':myProjects,'Submissions':projectSubmissions};
  const items=Object.keys(views);
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';
