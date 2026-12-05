@@ -62,6 +62,7 @@ await db.transaction(async ()=>{
    if(!columns.some(column=>column.name===name))await db.exec('ALTER TABLE '+table+' ADD COLUMN '+name+' '+type);
   }
  }
+ await ensureColumns('tasks',{urgent_deadline:'TEXT'});
  await ensureColumns('users',{email:'TEXT',firebase_uid:'TEXT',active:'INTEGER NOT NULL DEFAULT 1'});
  await ensureColumns('campaigns',{daily_limit:'INTEGER',demo:'INTEGER NOT NULL DEFAULT 0'});
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL');
@@ -224,6 +225,20 @@ const mutations = {
    await run('INSERT INTO project_members(campaign,member) VALUES(?,?) ON CONFLICT DO NOTHING',campaign,member.id);
   }
  },
+ async urgentTask(data){
+  const project=Number(data.campaign);
+  const members=await all('SELECT p.member FROM project_members p JOIN users u ON u.id=p.member WHERE p.campaign=? AND u.active=1',project);
+  if(!members.length)fail('Add an active project member first.');
+  const title=field(data.title,'Client instructions',1500);
+  const portal=field(data.portal,'Platform');
+  if(!Object.hasOwn(portals,portal))fail('Choose a supported platform.');
+  const deadline=field(data.deadline,'Deadline');
+  const time=Date.parse(deadline+':00+05:30');
+  if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(deadline)||!Number.isFinite(time)||new Date(time+indiaOffset).toISOString().slice(0,16)!==deadline||time<=Date.now())fail('Choose a future deadline in India time.');
+  for(const {member} of members){
+   await run('INSERT INTO tasks(campaign,member,title,portal,due,urgent_deadline) VALUES(?,?,?,?,?,?)',project,member,title,portal,deadline.slice(0,10),deadline);
+  }
+ },
  async tasks(data) {
   const member = await get("SELECT id FROM users WHERE id=? AND role='team' AND active=1",Number(data.member));
   if (!member || !await get('SELECT id FROM campaigns WHERE id=?',Number(data.campaign))) fail('Choose a campaign and team member.');
@@ -255,7 +270,7 @@ const mutations = {
   await run("UPDATE tasks SET status='Submitted' WHERE id=?",task.id);
  },
  async submitProject(data,user) {
-  const task=await get("SELECT id FROM tasks WHERE campaign=? AND member=? AND portal=? AND status IN ('Assigned','Changes requested') ORDER BY CASE status WHEN 'Changes requested' THEN 0 ELSE 1 END,due,id LIMIT 1",Number(data.project),user.id,field(data.portal,'Portal'));
+  const task=await get("SELECT id FROM tasks WHERE campaign=? AND member=? AND portal=? AND urgent_deadline IS NULL AND status IN ('Assigned','Changes requested') ORDER BY CASE status WHEN 'Changes requested' THEN 0 ELSE 1 END,due,id LIMIT 1",Number(data.project),user.id,field(data.portal,'Portal'));
   if(!task)fail('There is no open assignment for this portal in your project.',409);
   await mutations.submit({task:task.id,link:data.link},user);
  },
@@ -375,7 +390,7 @@ const server = createServer(async (req,res) => {
     campaigns:await Promise.all((admin ? await all('SELECT * FROM campaigns ORDER BY demo DESC,id DESC') :
      await all('SELECT c.* FROM campaigns c WHERE EXISTS(SELECT 1 FROM project_members t WHERE t.campaign=c.id AND t.member=?) ORDER BY c.id DESC',user.id)
     ).map(async project=>{
-     const counts=await get("SELECT COUNT(*) AS total,COUNT(CASE WHEN status='Approved' THEN 1 END) AS approved FROM tasks WHERE campaign=? AND due>=? AND due<=?",project.id,month+'-01',month+'-31');
+     const counts=await get("SELECT COUNT(*) AS total,COUNT(CASE WHEN status='Approved' THEN 1 END) AS approved FROM tasks WHERE campaign=? AND urgent_deadline IS NULL AND due>=? AND due<=?",project.id,month+'-01',month+'-31');
      const goal=await get('SELECT target FROM monthly_targets WHERE campaign=? AND month=?',project.id,month);
      const limits=await all('SELECT portal,daily_limit FROM portal_limits WHERE campaign=?',project.id);
      const portalLimits=Object.fromEntries(limits.map(item=>[item.portal,item.daily_limit]));

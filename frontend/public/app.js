@@ -123,7 +123,7 @@ function monthLabel(){
 }
 function memberProgress(project,selected=''){
  const month=state.today.slice(0,7);
- const tasks=state.tasks.filter(t=>t.campaign===project.id && t.due.startsWith(month));
+ const tasks=state.tasks.filter(t=>!t.urgent_deadline && t.campaign===project.id && t.due.startsWith(month));
  const rows=project.roster.map((id,index)=>{
   if(selected && String(id)!==selected)return '';
   const member=state.members.find(m=>m.id===id);
@@ -142,9 +142,28 @@ function projectTeam(project){
  const selector='<label>Member progress<select data-member-filter="'+project.id+'"><option value="">All project members</option>'+options(members,m=>m.id,m=>m.name)+'</select></label>';
  return '<section class="project-team">'+(members.length?selector+'<div data-member-results>'+memberProgress(project)+'</div>':empty('No members assigned to this project.'))+add+'</section>';
 }
+function urgentTaskForm(project){
+ const fields='<input type="hidden" name="campaign" value="'+project.id+'">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Deadline (India time)','deadline','type="datetime-local"');
+ return '<details><summary>Add urgent task</summary><p>Each active member of this project will receive a separate link submission request.</p>'+form('urgentTask',fields,'Assign urgent task')+'</details>';
+}
+function urgentTasks(){
+ const urgent=state.tasks.filter(task=>task.urgent_deadline).sort((a,b)=>a.urgent_deadline.localeCompare(b.urgent_deadline));
+ const projects=state.campaigns.map(project=>{
+  const tasks=urgent.filter(task=>task.campaign===project.id);
+  if(!tasks.length)return '';
+  return panel(escape(project.title),tasks.map(task=>{
+   const deadline=escape(task.urgent_deadline.replace('T',' '))+' IST';
+   const open=['Assigned','Changes requested'].includes(task.status);
+   const late=open && Date.parse(task.urgent_deadline+':00+05:30')<Date.now();
+   const entry=open?form('submit','<input type="hidden" name="task" value="'+task.id+'">'+input('Published link','link','type="url" maxlength="1800" placeholder="https://"'),'Submit link'):'';
+   return '<article class="task"><div class="task-top"><strong>'+(late?'Overdue':'Deadline')+' &middot; '+deadline+'</strong>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+escape(task.portal)+'</p>'+history(task,false)+entry+'</article>';
+  }).join(''));
+ }).join('');
+ return projects||empty('No urgent requests for your projects.');
+}
 function projectCard(project){
  const monthly=form('monthlyTarget','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label>Required links for '+monthLabel()+'<input name="target" type="number" min="1" max="1000000" placeholder="Use assignments due this month" value="'+escape(project.monthlyTarget??'')+'"></label>','Save monthly target');
- const actions='<div class="project-actions"><details><summary>Monthly link target</summary>'+monthly+'</details><details><summary class="add-task">Add Task</summary>'+taskForm(project)+'</details>'+
+ const actions='<div class="project-actions"><details><summary>Monthly link target</summary>'+monthly+'</details><details><summary class="add-task">Add Task</summary>'+taskForm(project)+'</details>'+urgentTaskForm(project)+
  '</div>';
  return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+monthlyProgress(project)+projectTeam(project)+actions+'<details class="delete-project"><summary>Delete project</summary><p>This permanently deletes the project, assignments, drafts and submitted links.</p>'+form('deleteProject','<input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"'),'Delete project permanently')+'</details></section>';
 }
@@ -159,6 +178,7 @@ function campaigns(){
 function assignments(){
  const groups=new Map();
  for(const task of state.tasks){
+  if(task.urgent_deadline)continue;
   if(filter!=='All statuses' && task.status!==filter)continue;
   const key=JSON.stringify([task.campaign,task.member,task.due,task.title]);
   if(!groups.has(key))groups.set(key,{task,platforms:new Map()});
@@ -275,7 +295,7 @@ function projectSubmissions(){
  const picker=select('Project','project',options(state.campaigns,p=>p.id,p=>p.title)).replace('name="project"','id="workspace-project" name="project"');
  const project=state.campaigns.find(item=>String(item.id)===projectId);
  if(!project)return panel('Submit a link',picker+empty(state.campaigns.length?'Choose a project to start.':'You have no assigned projects.'));
- const tasks=new Map(state.tasks.filter(task=>task.campaign===project.id).map(task=>[task.id,task]));
+ const tasks=new Map(state.tasks.filter(task=>task.campaign===project.id && !task.urgent_deadline).map(task=>[task.id,task]));
  const portals=[...new Set([...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).map(task=>task.portal))].sort();
  const capacity=Math.min(20,[...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).length);
  const entry=capacity||state.drafts[project.id]?.length?linkEditor(project,portals,capacity):empty('No platforms currently have an open assignment for you in this project.');
@@ -290,7 +310,7 @@ function projectSubmissions(){
 }
 function render() {
  const admin=state.user.role==='admin';
- const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Review queue':reviewQueue,'Team':team} : {'My Projects':myProjects,'Submissions':projectSubmissions};
+ const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',state.tasks.filter(t=>t.urgent_deadline).map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(t.urgent_deadline.replace('T',' '))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Review queue':reviewQueue,'Team':team} : {'My Projects':myProjects,'Submissions':projectSubmissions,'Urgent tasks':urgentTasks};
  const items=Object.keys(views);
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';
