@@ -10,6 +10,7 @@
     "check": "node --check backend/database.mjs && node --check backend/server.mjs && node --check frontend/public/app.js"
   },
   "dependencies": {
+    "exceljs": "^4.4.0",
     "pg": "^8.23.1"
   }
 }

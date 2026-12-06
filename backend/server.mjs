@@ -416,6 +416,23 @@ const server = createServer(async (req,res) => {
   const user=await findSessionUser();
   if(!user?.email || (user.role==='admin')!==admins.has(user.email))fail('Sign in to continue.',401);
   const admin = user.role === 'admin';
+  if(req.method==='GET' && path==='/api/project-report'){
+   if(!admin)fail('Admin access required.',403);
+   const id=Number(new URL(req.url,origin).searchParams.get('project'));
+   const today=indiaDay();
+   const report=await db.transaction(async()=>{
+    const project=await get('SELECT title,start_date,end_date FROM campaigns WHERE id=?',id);
+    if(!project)fail('Project unavailable.',404);
+    const goal=await get('SELECT target FROM monthly_targets WHERE campaign=? AND month=?',id,today.slice(0,7));
+    const tasks=await all('SELECT portal,due,status,urgent_deadline FROM tasks WHERE campaign=?',id);
+    const submissions=await all('SELECT s.id,s.link,s.status,s.created,t.portal,t.due,t.urgent_deadline FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.campaign=? ORDER BY s.created,s.id',id);
+    return {project,goal,tasks,submissions};
+   });
+   const {projectWorkbook}=await import('./project-report.mjs');
+   const file=await projectWorkbook(report.project,today,report.goal,report.tasks,report.submissions);
+   res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Content-Disposition':'attachment; filename="project-progress.xlsx"','Cache-Control':'no-store'});
+   return res.end(file);
+  }
   if (req.method === 'GET' && path === '/api/state') {
    const today=indiaDay();
    const month=today.slice(0,7);
