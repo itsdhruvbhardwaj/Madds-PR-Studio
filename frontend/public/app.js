@@ -144,7 +144,7 @@ function projectTeam(project){
  return '<section class="project-team">'+(members.length?selector+'<div data-member-results>'+memberProgress(project)+'</div>':empty('No members assigned to this project.'))+add+'</section>';
 }
 function urgentTaskForm(project){
- const fields='<input type="hidden" name="campaign" value="'+project.id+'">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(project.platform_plan?Object.keys(project.portalLimits):state.portals,p=>p,p=>p))+input('Deadline (India time)','deadline','type="datetime-local"');
+ const fields='<input type="hidden" name="campaign" value="'+project.id+'">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Deadline (India time)','deadline','type="datetime-local"');
  return '<details><summary>Add urgent task</summary><p>Each active member of this project will receive a separate link submission request.</p>'+form('urgentTask',fields,'Assign urgent task')+'</details>';
 }
 function urgentTasks(){
@@ -201,8 +201,11 @@ function assignments(){
  return '<section class="panel">'+selector+(rows?'<div class="table-scroll"><table class="workspace-table allocation"><thead><tr><th>Project and instructions</th><th>Team member</th><th>Due date</th><th>Platform and status</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No matching assignments.'))+'</section>';
 }
 function monthlyProgress(project){
-  const percent=project.monthlyRequired?Math.min(100,Math.round(100*project.monthlyApproved/project.monthlyRequired)):0;
- return '<div class="monthly-progress"><div class="task-top"><span>'+monthLabel()+' project progress</span><strong>'+percent+'%</strong></div><progress value="'+percent+'" max="100" aria-label="Monthly project progress"></progress><p>'+project.monthlyApproved+' of '+project.monthlyRequired+' required links approved</p></div>';
+ const approved=project.personal?.approved??project.monthlyApproved;
+ const target=project.personal?.target??project.monthlyRequired;
+ const label=project.progressLabel??(project.personal?'Your project share':'Project progress');
+ const percent=target?Math.min(100,Math.round(100*approved/target)):0;
+ return '<div class="monthly-progress"><div class="task-top"><span>'+label+' &middot; '+monthLabel()+'</span><strong>'+percent+'%</strong></div><progress value="'+percent+'" max="100" aria-label="'+label+'"></progress><p>'+approved+' of '+target+' required links approved</p></div>';
 }
 function myProjects(){
  if(!state.campaigns.length)return panel('Assigned projects',empty('Projects appear here after an admin assigns you work.'));
@@ -213,7 +216,7 @@ function myProjects(){
 function team(){
  const members=state.members.map(member=>{
   const action=member.active?'Revoke access':'Restore access';
-  return '<li class="team-account"><div><strong>'+escape(member.name)+'</strong><p>'+escape(member.email??'Google email pending')+' · '+(member.active?'Active':'Access revoked')+'</p></div>'+form('memberAccess','<input type="hidden" name="member" value="'+member.id+'"><input type="hidden" name="active" value="'+(!member.active)+'">',action)+'</li>';
+  return '<li class="team-account"><div><strong>'+escape(member.name)+'</strong><p>'+escape(member.email??'Google email pending')+' · '+(member.active?'Active':'Access revoked')+'</p>'+form('memberTarget','<input type="hidden" name="member" value="'+member.id+'">'+input('Overall monthly target','target','type="number" min="1" max="1000000" value="'+member.monthly_capacity+'"'),'Save target')+'</div>'+form('memberAccess','<input type="hidden" name="member" value="'+member.id+'"><input type="hidden" name="active" value="'+(!member.active)+'">',action)+'</li>';
  }).join('');
  const existing=state.members.filter(member=>!member.email);
  const email=input('Google email','email','type="email" maxlength="254"');
@@ -277,7 +280,7 @@ app.addEventListener('input',event=>{
  const days=duration?inclusiveDays(start.value,end.value<monthEnd?end.value:monthEnd):0;
  const perMember=Math.min(800,days*daily);
  const boxes=Array.from(form.querySelectorAll('[name=members]'));
- const slots=box=>Math.min(perMember,state.availability[box.value]??800);
+ const slots=box=>Math.min(days*daily,state.availability[box.value]??800);
  const selected=boxes.filter(box=>box.checked).reduce((n,box)=>n+slots(box),0);
  let gap=Math.max(0,target-selected),additional=0;
  for(const free of boxes.filter(box=>!box.checked).map(slots).sort((a,b)=>b-a)){
@@ -353,7 +356,7 @@ function navigationIcon(item){
 }
 function render() {
  const admin=state.user.role==='admin';
- const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',state.tasks.filter(t=>t.urgent_deadline).map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(t.urgent_deadline.replace('T',' '))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Review queue':reviewQueue,'Team':team} : {'My Projects':myProjects,'Submissions':projectSubmissions,'Urgent tasks':urgentTasks};
+ const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',state.tasks.filter(t=>t.urgent_deadline).map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(t.urgent_deadline.replace('T',' '))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Review queue':reviewQueue,'Team':team} : {'My Projects':myProjects,'My monthly progress':()=>panel('All projects',monthlyProgress({progressLabel:'Your monthly target',monthlyApproved:state.personalApproved,monthlyRequired:state.user.monthly_capacity})),'Submissions':projectSubmissions,'Urgent tasks':urgentTasks};
  const items=Object.keys(views);
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';
