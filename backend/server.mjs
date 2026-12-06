@@ -168,6 +168,14 @@ function validateProjectDates(start,end,today){
  if(start<today)fail('Project start date must be today or later (India time).');
  if(end<start)fail('Project end date must be on or after the start date.');
 }
+async function savePlatforms(id,limits){
+  if(!limits || !Object.keys(limits).length)fail('Select at least one platform and enter its daily limit.');
+  await run('DELETE FROM portal_limits WHERE campaign=?',id);
+  for(const [portal,value] of Object.entries(limits)){
+   if(!Object.hasOwn(portals,portal))fail('Unknown platform.');
+   await run('INSERT INTO portal_limits(campaign,portal,daily_limit) VALUES(?,?,?)',id,portal,dailyLimit(value));
+  }
+}
 const mutations = {
 
  async members(data) {
@@ -200,14 +208,17 @@ const mutations = {
  async campaigns(data) {
   validateProjectDates(data.start,data.end,indiaDay());
   const project=await get('INSERT INTO campaigns(client,title,brief) VALUES(?,?,?) RETURNING id','',field(data.title,'Project'),field(data.brief,'Brief',3000));
-  if(!data.portalLimits || !Object.keys(data.portalLimits).length)fail('Select at least one platform and enter its daily limit.');
-  for(const [portal,value] of Object.entries(data.portalLimits)){
-   if(!Object.hasOwn(portals,portal))fail('Unknown platform.');
-   await run('INSERT INTO portal_limits(campaign,portal,daily_limit) VALUES(?,?,?)',project.id,portal,dailyLimit(value));
-  }
+  await savePlatforms(project.id,data.portalLimits);
   await run('UPDATE campaigns SET platform_plan=1,start_date=?,end_date=? WHERE id=?',data.start,data.end,project.id);
   if(data.members?.length)await mutations.addProjectMembers({campaign:project.id,members:data.members});
   if(data.target)await mutations.monthlyTarget({campaign:project.id,month:data.month,target:data.target});
+ },
+ async editProject(data){
+  const id=Number(data.campaign);
+  await mutations.monthlyTarget(data);
+  await savePlatforms(id,data.portalLimits);
+  await run('UPDATE campaigns SET platform_plan=1 WHERE id=?',id);
+  if(data.members?.length)await mutations.addProjectMembers(data);
  },
  async deleteProject(data){
   const id=Number(data.campaign);

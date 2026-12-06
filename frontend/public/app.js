@@ -105,20 +105,6 @@ function reviewQueue(){
  const tasks=state.tasks.filter(task=>task.status==='Submitted');
  return '<section class="panel">'+(tasks.length?tasks.map(task=>taskCard(task,true)).join(''):empty('No submissions awaiting review.'))+'</section>';
 }
-function taskForm(project){
- const eligible=state.members.filter(member=>member.active && project.roster.includes(member.id));
- if(!eligible.length)return empty('Add an active member to this project first.');
- const platforms=(project.platform_plan?Object.keys(project.portalLimits):state.portals).map(portal=>{
-  const name=escape(portal);
-  if(project.platform_plan)return '<label class="platform-option"><input type="checkbox" name="platforms" value="'+name+'">'+name+'</label>';
-  const limit=project.portalLimits?.[portal]??'';
-  return '<div class="portal-setting"><label class="platform-option"><input type="checkbox" name="platforms" value="'+name+'">'+name+'</label><label hidden>Daily limit<input type="number" min="1" max="1000" data-limit="'+name+'" value="'+escape(limit)+'" placeholder="No portal limit" aria-label="'+name+' daily limit" disabled></label></div>';
- }).join('');
- return form('tasks','<input type="hidden" name="campaign" value="'+project.id+'">'+
- select('Team member','member',options(eligible,m=>m.id,m=>m.name))+
- '<fieldset><legend>Platforms</legend><p class="limit-help">Select platforms to set daily limits shared by everyone on this project. Leave blank for unlimited submissions on that platform.</p><div class="platform-options">'+platforms+'</div></fieldset>'+
- input('Due date','due','type="date" value="'+escape(state.today)+'"')+textarea('Task instructions','title',1500),'Assign tasks');
-}
 function monthLabel(){
  return new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(state.today+'T00:00:00Z'));
 }
@@ -136,12 +122,9 @@ function memberProgress(project,selected=''){
  return '<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Approved</th><th>Monthly target</th><th>Progress</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function projectTeam(project){
- const available=state.members.filter(m=>m.active&&(state.availability[m.id]??800)>0&&!project.roster.includes(m.id));
- const checks=available.map(m=>'<label class="platform-option"><input type="checkbox" name="members" value="'+m.id+'">'+escape(m.name)+'</label>').join('');
- const add=checks?'<details><summary>Add project members</summary>'+form('addProjectMembers','<input type="hidden" name="campaign" value="'+project.id+'"><div class="platform-options">'+checks+'</div>','Add selected members')+'</details>':'';
  const members=state.members.filter(m=>project.roster.includes(m.id));
  const selector='<label>Member progress<select data-member-filter="'+project.id+'"><option value="">All project members</option>'+options(members,m=>m.id,m=>m.name)+'</select></label>';
- return '<section class="project-team">'+(members.length?selector+'<div data-member-results>'+memberProgress(project)+'</div>':empty('No members assigned to this project.'))+add+'</section>';
+ return '<section class="project-team">'+(members.length?selector+'<div data-member-results>'+memberProgress(project)+'</div>':empty('No members assigned to this project.'))+'</section>';
 }
 function urgentTaskForm(project){
  const fields='<input type="hidden" name="campaign" value="'+project.id+'">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Deadline (India time)','deadline','type="datetime-local"');
@@ -163,18 +146,25 @@ function urgentTasks(){
  return projects||empty('No urgent requests for your projects.');
 }
 function projectCard(project){
- const monthly=form('monthlyTarget','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label>Required links for '+monthLabel()+'<input name="target" type="number" min="1" max="1000000" placeholder="Use assignments due this month" value="'+escape(project.monthlyTarget??'')+'"></label>','Save monthly target');
- const actions='<div class="project-actions"><details><summary>Monthly link target</summary>'+monthly+'</details><details><summary class="add-task">Add Task</summary>'+taskForm(project)+'</details>'+urgentTaskForm(project)+
- '</div>';
+ const available=state.members.filter(m=>m.active&&(state.availability[m.id]??800)>0&&!project.roster.includes(m.id));
+ const checks=available.map(m=>'<label class="platform-option"><input type="checkbox" name="members" value="'+m.id+'">'+escape(m.name)+'</label>').join('');
+ const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label>Required links for '+monthLabel()+'<input name="target" type="number" min="1" max="1000000" placeholder="Use assignments due this month" value="'+escape(project.monthlyTarget??'')+'"></label><fieldset><legend>Platforms and daily limits</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset><legend>Add members</legend>'+(checks||empty('No additional members available.'))+'</fieldset>';
+ const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields,'Save project changes')+'</details>'+urgentTaskForm(project)+'</div>';
  return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(project.start_date)+' to '+escape(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+monthlyProgress(project)+projectTeam(project)+actions+'<details class="delete-project"><summary>Delete project</summary><p>This permanently deletes the project, assignments, drafts and submitted links.</p>'+form('deleteProject','<input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"'),'Delete project permanently')+'</details></section>';
 }
 function inclusiveDays(start,end){
  return Math.max(0,(Date.parse(end)-Date.parse(start))/86400000+1)||0;
 }
+function platformInputs(limits){
+ return state.portals.map(p=>{
+  const selected=Object.hasOwn(limits,p);
+  return '<div class="portal-setting"><label class="platform-option"><input type="checkbox" data-plan-platform '+(selected?'checked':'')+'>'+escape(p)+'</label><label '+(selected?'':'hidden')+'>Links per member per day<input required '+(selected?'':'disabled')+' type="number" min="1" max="1000" value="'+escape(limits[p]??5)+'" data-plan-limit="'+escape(p)+'"></label></div>';
+ }).join('');
+}
 function campaigns(){
  const members=state.members.filter(m=>m.active&&(state.availability[m.id]??800)>0);
  const choices=members.map(m=>'<label class="platform-option"><input type="checkbox" name="members" value="'+m.id+'">'+escape(m.name)+' ('+(state.availability[m.id]??800)+' available)</label>').join('');
- const platformFields=state.portals.map(p=>'<div class="portal-setting"><label class="platform-option"><input type="checkbox" data-plan-platform>'+escape(p)+'</label><label hidden>Links per member per day<input required disabled type="number" min="1" max="1000" value="5" data-plan-limit="'+escape(p)+'"></label></div>').join('');
+ const platformFields=platformInputs({});
  const dates='<div class="project-dates">'+input('Start date','start','type="date" min="'+state.today+'" value="'+state.today+'"')+input('End date','end','type="date" min="'+state.today+'"')+'</div><output class="duration" aria-live="polite">Select an end date to see the duration.</output>';
  const fields=input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000)+dates+input('Required links for '+monthLabel(),'target','type="number" min="1" max="1000000"')+'<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><fieldset><legend>Required platforms</legend>'+platformFields+'</fieldset><fieldset><legend>Available members</legend>'+(choices||empty('No active members with available capacity this month.'))+'</fieldset><output class="staffing">Select platforms to calculate staffing for the remaining calendar days.</output>';
  const create='<details class="panel create-project"><summary>Create project</summary>'+form('campaigns',fields,'Create project')+'</details>';
@@ -262,14 +252,14 @@ function captureDraft(form){
  queueDraft(projectId,rows.length===1&&!rows[0].link&&!rows[0].portal?[]:rows);
 }
 app.addEventListener('input',event=>{
- const form=event.target.closest('form[data-action="campaigns"]');
- if(!form)return;
- const target=Number(form.elements.target.value);
  if(event.target.matches('[data-plan-platform]')){
   const limit=event.target.closest('.portal-setting').querySelector('[data-plan-limit]');
   limit.disabled=!event.target.checked;
   limit.parentElement.hidden=limit.disabled;
  }
+ const form=event.target.closest('form[data-action="campaigns"]');
+ if(!form)return;
+ const target=Number(form.elements.target.value);
  const daily=Array.from(form.querySelectorAll('[data-plan-limit]:enabled')).reduce((sum,input)=>sum+(input.validity.valid?Number(input.value):0),0);
  const start=form.elements.start,end=form.elements.end;
  end.min=start.value||state.today;
@@ -419,8 +409,8 @@ app.addEventListener('submit',async event=>{
  const action=form.dataset.action;
  const fields=new FormData(form);
  const data=Object.fromEntries(fields);
- if(action==='addProjectMembers'||action==='campaigns')data.members=fields.getAll('members');
- if(action==='campaigns')data.portalLimits=Object.fromEntries(Array.from(form.querySelectorAll('[data-plan-limit]:enabled'),el=>[el.dataset.planLimit,el.value]));
+ if(action==='editProject'||action==='campaigns')data.members=fields.getAll('members');
+ if(action==='editProject'||action==='campaigns')data.portalLimits=Object.fromEntries(Array.from(form.querySelectorAll('[data-plan-limit]:enabled'),el=>[el.dataset.planLimit,el.value]));
  if(action==='memberAccess')data.active=data.active==='true';
  if(action==='submitBatch')data.rows=Array.from(form.querySelector('tbody').rows,row=>({link:row.querySelector('input').value,portal:row.querySelector('select').value}));
  if(action==='tasks'){
