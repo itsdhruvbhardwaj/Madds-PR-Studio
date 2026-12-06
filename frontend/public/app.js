@@ -101,9 +101,39 @@ function taskCard(task,admin) {
  const submit=!admin&&['Assigned','Changes requested'].includes(task.status) ? form('submit','<input type="hidden" name="task" value="'+task.id+'">'+input('Live URL','link','type="url" maxlength="1800" placeholder="https://"'),'Submit link'):'';
  return '<article class="task"><div class="task-top"><span>'+escape(task.campaignTitle)+'</span>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+escape(task.portal)+' · Due '+escape(task.due)+(admin?' · '+escape(task.name):'')+'</p><details><summary>Campaign brief</summary><p>'+escape(task.brief)+'</p></details>'+history(task,admin)+submit+'</article>';
 }
+const reviewFilters={project:'',platform:'',from:'',until:''};
+let reviewPage=0;
+const reviewPageSize=25;
+function reviewSelect(key,label,items,placeholder){
+ const choices=items.map(([value,text])=>'<option value="'+escape(value)+'" '+(String(value)===reviewFilters[key]?'selected':'')+'>'+escape(text)+'</option>').join('');
+ return '<label>'+label+'<select data-review-filter="'+key+'"><option value="">'+placeholder+'</option>'+choices+'</select></label>';
+}
 function reviewQueue(){
- const tasks=state.tasks.filter(task=>task.status==='Submitted');
- return '<section class="panel">'+(tasks.length?tasks.map(task=>taskCard(task,true)).join(''):empty('No submissions awaiting review.'))+'</section>';
+ const project=reviewSelect('project','Project',state.campaigns.map(p=>[p.id,p.title]),'Choose a project');
+ if(!reviewFilters.project)return '<section class="panel review-filters">'+project+'</section>';
+ const tasks=new Map(state.tasks.filter(t=>String(t.campaign)===reviewFilters.project).map(t=>[t.id,t]));
+ const submissions=state.submissions.filter(s=>s.status==='Submitted' && tasks.has(s.task));
+ const platforms=[...new Set([...tasks.values()].map(t=>t.portal))].sort();
+ const platform=reviewSelect('platform','Platform',platforms.map(p=>[p,p]),'All platforms');
+ const timeField=(key,label)=>'<label>'+label+' (IST)<input type="datetime-local" data-review-filter="'+key+'" value="'+escape(reviewFilters[key])+'"></label>';
+ const filters='<div class="review-filters">'+project+platform+timeField('from','From')+timeField('until','Through')+'</div>';
+ const start=reviewFilters.from?Date.parse(reviewFilters.from+':00+05:30'):-Infinity;
+ const end=reviewFilters.until?Date.parse(reviewFilters.until+':00+05:30')+59999:Infinity;
+ if(start>end)return '<section class="panel">'+filters+empty('Choose an end time after the start time.')+'</section>';
+ const matches=submissions.filter(s=>{
+  const time=Date.parse(s.created.replace(' ','T')+'Z');
+  return (!reviewFilters.platform||tasks.get(s.task).portal===reviewFilters.platform)&&time>=start&&time<=end;
+ }).sort((a,b)=>b.created.localeCompare(a.created)||b.id-a.id);
+ reviewPage=Math.min(reviewPage,Math.max(0,Math.ceil(matches.length/reviewPageSize)-1));
+ const offset=reviewPage*reviewPageSize;
+ const formatter=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
+ const rows=matches.slice(offset,offset+reviewPageSize).map(s=>{
+  const task=tasks.get(s.task);
+  const decision=form('review','<input type="hidden" name="submission" value="'+s.id+'"><select required name="status" aria-label="Review decision"><option value="">Choose decision</option>'+options(['Approved','Changes requested','Rejected'],x=>x,x=>x)+'</select><input hidden disabled name="feedback" maxlength="1500" aria-label="Feedback" placeholder="Required feedback">','Save');
+  return '<tr><td>'+escape(formatter.format(new Date(s.created.replace(' ','T')+'Z')))+'</td><td>'+escape(task.name)+'</td><td>'+escape(task.portal)+'</td><td><a target="_blank" rel="noopener noreferrer" href="'+escape(s.link)+'">'+escape(s.link)+'</a>'+(s.duplicate?' <span class="warning">Duplicate</span>':'')+'</td><td>'+decision+'</td></tr>';
+ }).join('');
+ const nav='<div class="review-pages"><span>'+ (offset+1)+'&ndash;'+Math.min(offset+reviewPageSize,matches.length)+' of '+matches.length+'</span><button class="secondary" data-review-page="-1" '+(!offset?'disabled':'')+'>Previous</button><button class="secondary" data-review-page="1" '+(offset+reviewPageSize>=matches.length?'disabled':'')+'>Next</button></div>';
+ return '<section class="panel">'+filters+(rows?'<div class="table-scroll"><table class="workspace-table review-table"><thead><tr><th>Submitted (IST)</th><th>Member</th><th>Platform</th><th>Published link</th><th>Decision</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+nav:empty('No pending links match these filters.'))+'</section>';
 }
 function monthLabel(){
  return new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(state.today+'T00:00:00Z'));
@@ -378,9 +408,11 @@ async function load() {
 document.addEventListener('click',async event=>{
  const target=event.target.closest('button');
  if (!target) return;
+ if(target.dataset.reviewPage){reviewPage+=Number(target.dataset.reviewPage);render();return;}
  if(target.matches('[data-add],[data-remove]')){if(!pending){const form=target.form;updateLinkRows(target);captureDraft(form);}return;}
  if(target.dataset.project){projectId=target.dataset.project;historyPage=0;tab='Submissions';message('');render();document.querySelector('#workspace-project')?.focus();return;}
  if(target.dataset.page){historyPage+=Number(target.dataset.page);render();return;}
+ if(target.dataset.tab==='Review queue' && tab!=='Review queue'){Object.assign(reviewFilters,{project:'',platform:'',from:'',until:''});reviewPage=0;}
  if(target.dataset.tab){tab=target.dataset.tab;filter='All statuses';message('');render();document.querySelector('[aria-current="page"]').focus();}
  if(target.hasAttribute('data-logout')){
   try {await flushDraft();await request('logout',{});tab='Overview';filter='All statuses';message('');login();}
@@ -397,6 +429,19 @@ document.addEventListener('change',async event=>{
   if(!limit)return;
   limit.disabled=!event.target.checked;
   limit.parentElement.hidden=limit.disabled;
+ }
+ if(event.target.dataset.reviewFilter){
+  const key=event.target.dataset.reviewFilter;
+  reviewFilters[key]=event.target.value;
+  if(key==='project')Object.assign(reviewFilters,{platform:'',from:'',until:''});
+  reviewPage=0;render();app.querySelector('[data-review-filter="'+key+'"]')?.focus();return;
+ }
+ if(event.target.matches('form[data-action="review"] select[name="status"]')){
+  const feedback=event.target.form.elements.feedback;
+  const needed=['Changes requested','Rejected'].includes(event.target.value);
+  feedback.hidden=feedback.disabled=!needed;
+  feedback.required=needed;
+  if(needed)feedback.focus();else feedback.value='';
  }
  const id=event.target.id;
  if(id==='workspace-project'){projectId=event.target.value;historyPage=0;message('');render();document.querySelector('#workspace-project')?.focus();}

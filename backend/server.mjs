@@ -356,7 +356,7 @@ const mutations = {
   const submission = await get("SELECT * FROM submissions WHERE id=? AND status='Submitted'",Number(data.submission));
   if (!submission) fail('This submission is no longer awaiting review.',409);
   if (!['Approved','Changes requested','Rejected'].includes(data.status)) fail('Choose a review decision.');
-  const feedback = data.status === 'Approved' && !data.feedback?.trim() ? '' : field(data.feedback,'Feedback',1500);
+  const feedback = data.status === 'Approved' ? '' : field(data.feedback,'Feedback',1500);
   await run('UPDATE submissions SET status=?,feedback=? WHERE id=?',data.status,feedback,submission.id);
   await run('UPDATE tasks SET status=? WHERE id=?',data.status,submission.task);
  },
