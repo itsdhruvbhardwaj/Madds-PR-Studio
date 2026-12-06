@@ -64,7 +64,7 @@ await db.transaction(async ()=>{
  }
  await ensureColumns('tasks',{urgent_deadline:'TEXT'});
  await ensureColumns('users',{email:'TEXT',firebase_uid:'TEXT',active:'INTEGER NOT NULL DEFAULT 1'});
- await ensureColumns('campaigns',{platform_plan:'INTEGER NOT NULL DEFAULT 0',daily_limit:'INTEGER',demo:'INTEGER NOT NULL DEFAULT 0'});
+ await ensureColumns('campaigns',{start_date:'TEXT',end_date:'TEXT',platform_plan:'INTEGER NOT NULL DEFAULT 0',daily_limit:'INTEGER',demo:'INTEGER NOT NULL DEFAULT 0'});
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL');
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_firebase_uid ON users(firebase_uid) WHERE firebase_uid IS NOT NULL');
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS one_demo_project ON campaigns(demo) WHERE demo=1');
@@ -160,6 +160,13 @@ async function memberAvailability(){
  }
  return Object.fromEntries([...used].map(([id,count])=>[id,Math.max(0,800-count)]));
 }
+function validateProjectDates(start,end,today){
+ for(const value of [start,end]){
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value)fail('Choose valid start and end dates.');
+ }
+ if(start<today)fail('Project start date must be today or later (India time).');
+ if(end<start)fail('Project end date must be on or after the start date.');
+}
 const mutations = {
 
  async members(data) {
@@ -184,13 +191,14 @@ const mutations = {
   if(!data.active)await run('DELETE FROM oauth_sessions WHERE "user"=?',member.id);
  },
  async campaigns(data) {
+  validateProjectDates(data.start,data.end,indiaDay());
   const project=await get('INSERT INTO campaigns(client,title,brief) VALUES(?,?,?) RETURNING id','',field(data.title,'Project'),field(data.brief,'Brief',3000));
   if(!data.portalLimits || !Object.keys(data.portalLimits).length)fail('Select at least one platform and enter its daily limit.');
   for(const [portal,value] of Object.entries(data.portalLimits)){
    if(!Object.hasOwn(portals,portal))fail('Unknown platform.');
    await run('INSERT INTO portal_limits(campaign,portal,daily_limit) VALUES(?,?,?)',project.id,portal,dailyLimit(value));
   }
-  await run('UPDATE campaigns SET platform_plan=1 WHERE id=?',project.id);
+  await run('UPDATE campaigns SET platform_plan=1,start_date=?,end_date=? WHERE id=?',data.start,data.end,project.id);
   if(data.members?.length)await mutations.addProjectMembers({campaign:project.id,members:data.members});
   if(data.target)await mutations.monthlyTarget({campaign:project.id,month:data.month,target:data.target});
  },

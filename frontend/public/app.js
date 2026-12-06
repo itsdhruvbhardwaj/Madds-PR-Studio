@@ -166,13 +166,17 @@ function projectCard(project){
  const monthly=form('monthlyTarget','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label>Required links for '+monthLabel()+'<input name="target" type="number" min="1" max="1000000" placeholder="Use assignments due this month" value="'+escape(project.monthlyTarget??'')+'"></label>','Save monthly target');
  const actions='<div class="project-actions"><details><summary>Monthly link target</summary>'+monthly+'</details><details><summary class="add-task">Add Task</summary>'+taskForm(project)+'</details>'+urgentTaskForm(project)+
  '</div>';
- return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+monthlyProgress(project)+projectTeam(project)+actions+'<details class="delete-project"><summary>Delete project</summary><p>This permanently deletes the project, assignments, drafts and submitted links.</p>'+form('deleteProject','<input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"'),'Delete project permanently')+'</details></section>';
+ return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(project.start_date)+' to '+escape(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+monthlyProgress(project)+projectTeam(project)+actions+'<details class="delete-project"><summary>Delete project</summary><p>This permanently deletes the project, assignments, drafts and submitted links.</p>'+form('deleteProject','<input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"'),'Delete project permanently')+'</details></section>';
+}
+function inclusiveDays(start,end){
+ return Math.max(0,(Date.parse(end)-Date.parse(start))/86400000+1)||0;
 }
 function campaigns(){
  const members=state.members.filter(m=>m.active&&(state.availability[m.id]??800)>0);
  const choices=members.map(m=>'<label class="platform-option"><input type="checkbox" name="members" value="'+m.id+'">'+escape(m.name)+' ('+(state.availability[m.id]??800)+' available)</label>').join('');
  const platformFields=state.portals.map(p=>'<div class="portal-setting"><label class="platform-option"><input type="checkbox" data-plan-platform>'+escape(p)+'</label><label hidden>Links per member per day<input required disabled type="number" min="1" max="1000" value="5" data-plan-limit="'+escape(p)+'"></label></div>').join('');
- const fields=input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000)+input('Required links for '+monthLabel(),'target','type="number" min="1" max="1000000"')+'<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><fieldset><legend>Required platforms</legend>'+platformFields+'</fieldset><fieldset><legend>Available members</legend>'+(choices||empty('No active members with available capacity this month.'))+'</fieldset><output class="staffing">Select platforms to calculate staffing for the remaining calendar days.</output>';
+ const dates='<div class="project-dates">'+input('Start date','start','type="date" min="'+state.today+'" value="'+state.today+'"')+input('End date','end','type="date" min="'+state.today+'"')+'</div><output class="duration" aria-live="polite">Select an end date to see the duration.</output>';
+ const fields=input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000)+dates+input('Required links for '+monthLabel(),'target','type="number" min="1" max="1000000"')+'<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><fieldset><legend>Required platforms</legend>'+platformFields+'</fieldset><fieldset><legend>Available members</legend>'+(choices||empty('No active members with available capacity this month.'))+'</fieldset><output class="staffing">Select platforms to calculate staffing for the remaining calendar days.</output>';
  const create='<details class="panel create-project"><summary>Create project</summary>'+form('campaigns',fields,'Create project')+'</details>';
  return create+'<div class="project-list project-board">'+state.campaigns.map(projectCard).join('')+'</div>';
 
@@ -264,8 +268,13 @@ app.addEventListener('input',event=>{
   limit.parentElement.hidden=limit.disabled;
  }
  const daily=Array.from(form.querySelectorAll('[data-plan-limit]:enabled')).reduce((sum,input)=>sum+(input.validity.valid?Number(input.value):0),0);
- const [year,month,day]=state.today.split('-').map(Number);
- const days=new Date(Date.UTC(year,month,0)).getUTCDate()-day+1;
+ const start=form.elements.start,end=form.elements.end;
+ end.min=start.value||state.today;
+ const duration=start.validity.valid && end.validity.valid?inclusiveDays(start.value,end.value):0;
+ form.querySelector('.duration').textContent=duration?'Duration: '+duration+(duration===1?' calendar day':' calendar days'):'Choose a valid start and end date.';
+ const [year,month]=state.today.split('-').map(Number);
+ const monthEnd=new Date(Date.UTC(year,month,0)).toISOString().slice(0,10);
+ const days=duration?inclusiveDays(start.value,end.value<monthEnd?end.value:monthEnd):0;
  const perMember=Math.min(800,days*daily);
  const boxes=Array.from(form.querySelectorAll('[name=members]'));
  const slots=box=>Math.min(perMember,state.availability[box.value]??800);
@@ -275,8 +284,8 @@ app.addEventListener('input',event=>{
   if(!gap||!free)break;
   gap=Math.max(0,gap-free);additional++;
  }
- form.querySelector('output').textContent=target&&perMember?
-  daily+' links per member/day over '+days+' calendar days including today. Minimum team: '+Math.ceil(target/perMember)+'. Selected capacity: '+selected+' links. Additional members needed: '+(additional+Math.ceil(gap/perMember))+(gap?' (includes '+Math.ceil(gap/perMember)+' more at full availability).':'.'):
+ form.querySelector('.staffing').textContent=duration && !days?'There are no scheduled days in the current target month.':target&&perMember?
+  daily+' links per member/day over '+days+' scheduled days this month. Minimum team: '+Math.ceil(target/perMember)+'. Selected capacity: '+selected+' links. Additional members needed: '+(additional+Math.ceil(gap/perMember))+(gap?' (includes '+Math.ceil(gap/perMember)+' more at full availability).':'.'):
   'Enter a target and select platforms with positive daily limits.';
 
 });
