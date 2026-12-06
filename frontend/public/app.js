@@ -108,8 +108,9 @@ function reviewQueue(){
 function taskForm(project){
  const eligible=state.members.filter(member=>member.active && project.roster.includes(member.id));
  if(!eligible.length)return empty('Add an active member to this project first.');
- const platforms=state.portals.map(portal=>{
+ const platforms=(project.platform_plan?Object.keys(project.portalLimits):state.portals).map(portal=>{
   const name=escape(portal);
+  if(project.platform_plan)return '<label class="platform-option"><input type="checkbox" name="platforms" value="'+name+'">'+name+'</label>';
   const limit=project.portalLimits?.[portal]??'';
   return '<div class="portal-setting"><label class="platform-option"><input type="checkbox" name="platforms" value="'+name+'">'+name+'</label><label hidden>Daily limit<input type="number" min="1" max="1000" data-limit="'+name+'" value="'+escape(limit)+'" placeholder="No portal limit" aria-label="'+name+' daily limit" disabled></label></div>';
  }).join('');
@@ -143,7 +144,7 @@ function projectTeam(project){
  return '<section class="project-team">'+(members.length?selector+'<div data-member-results>'+memberProgress(project)+'</div>':empty('No members assigned to this project.'))+add+'</section>';
 }
 function urgentTaskForm(project){
- const fields='<input type="hidden" name="campaign" value="'+project.id+'">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Deadline (India time)','deadline','type="datetime-local"');
+ const fields='<input type="hidden" name="campaign" value="'+project.id+'">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(project.platform_plan?Object.keys(project.portalLimits):state.portals,p=>p,p=>p))+input('Deadline (India time)','deadline','type="datetime-local"');
  return '<details><summary>Add urgent task</summary><p>Each active member of this project will receive a separate link submission request.</p>'+form('urgentTask',fields,'Assign urgent task')+'</details>';
 }
 function urgentTasks(){
@@ -170,7 +171,8 @@ function projectCard(project){
 function campaigns(){
  const members=state.members.filter(m=>m.active&&(state.availability[m.id]??800)>0);
  const choices=members.map(m=>'<label class="platform-option"><input type="checkbox" name="members" value="'+m.id+'">'+escape(m.name)+' ('+(state.availability[m.id]??800)+' available)</label>').join('');
- const fields=input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000)+input('Required links for '+monthLabel(),'target','type="number" min="1" max="1000000"')+'<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><fieldset><legend>Available members</legend>'+(choices||empty('No active members with available capacity this month.'))+'</fieldset><output class="staffing">Plan for 800 links per member per month.</output>';
+ const platformFields=state.portals.map(p=>'<div class="portal-setting"><label class="platform-option"><input type="checkbox" data-plan-platform>'+escape(p)+'</label><label hidden>Links per member per day<input required disabled type="number" min="1" max="1000" value="5" data-plan-limit="'+escape(p)+'"></label></div>').join('');
+ const fields=input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000)+input('Required links for '+monthLabel(),'target','type="number" min="1" max="1000000"')+'<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><fieldset><legend>Required platforms</legend>'+platformFields+'</fieldset><fieldset><legend>Available members</legend>'+(choices||empty('No active members with available capacity this month.'))+'</fieldset><output class="staffing">Select platforms to calculate staffing for the remaining calendar days.</output>';
  const create='<details class="panel create-project"><summary>Create project</summary>'+form('campaigns',fields,'Create project')+'</details>';
  return create+'<div class="project-list project-board">'+state.campaigns.map(projectCard).join('')+'</div>';
 
@@ -256,8 +258,27 @@ app.addEventListener('input',event=>{
  const form=event.target.closest('form[data-action="campaigns"]');
  if(!form)return;
  const target=Number(form.elements.target.value);
- const capacity=Array.from(form.querySelectorAll('[name=members]:checked')).reduce((sum,box)=>sum+(state.availability[box.value]??800),0);
- form.querySelector('output').textContent=Math.ceil(target/800)+' full-capacity members needed. Selected capacity: '+capacity.toLocaleString()+' links. Staffing gap: '+Math.max(0,target-capacity).toLocaleString()+' links.';
+ if(event.target.matches('[data-plan-platform]')){
+  const limit=event.target.closest('.portal-setting').querySelector('[data-plan-limit]');
+  limit.disabled=!event.target.checked;
+  limit.parentElement.hidden=limit.disabled;
+ }
+ const daily=Array.from(form.querySelectorAll('[data-plan-limit]:enabled')).reduce((sum,input)=>sum+(input.validity.valid?Number(input.value):0),0);
+ const [year,month,day]=state.today.split('-').map(Number);
+ const days=new Date(Date.UTC(year,month,0)).getUTCDate()-day+1;
+ const perMember=Math.min(800,days*daily);
+ const boxes=Array.from(form.querySelectorAll('[name=members]'));
+ const slots=box=>Math.min(perMember,state.availability[box.value]??800);
+ const selected=boxes.filter(box=>box.checked).reduce((n,box)=>n+slots(box),0);
+ let gap=Math.max(0,target-selected),additional=0;
+ for(const free of boxes.filter(box=>!box.checked).map(slots).sort((a,b)=>b-a)){
+  if(!gap||!free)break;
+  gap=Math.max(0,gap-free);additional++;
+ }
+ form.querySelector('output').textContent=target&&perMember?
+  daily+' links per member/day over '+days+' calendar days including today. Minimum team: '+Math.ceil(target/perMember)+'. Selected capacity: '+selected+' links. Additional members needed: '+(additional+Math.ceil(gap/perMember))+(gap?' (includes '+Math.ceil(gap/perMember)+' more at full availability).':'.'):
+  'Enter a target and select platforms with positive daily limits.';
+
 });
 app.addEventListener('input',event=>{
  const form=event.target.closest('form[data-action="submitBatch"]');
@@ -296,8 +317,8 @@ function projectSubmissions(){
  const project=state.campaigns.find(item=>String(item.id)===projectId);
  if(!project)return panel('Submit a link',picker+empty(state.campaigns.length?'Choose a project to start.':'You have no assigned projects.'));
  const tasks=new Map(state.tasks.filter(task=>task.campaign===project.id && !task.urgent_deadline).map(task=>[task.id,task]));
- const portals=[...new Set([...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).map(task=>task.portal))].sort();
- const capacity=Math.min(20,[...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).length);
+ const portals=project.platform_plan?Object.keys(project.remaining).filter(p=>project.remaining[p]>0):[...new Set([...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).map(task=>task.portal))].sort();
+ const capacity=project.platform_plan?Math.min(20,Object.values(project.remaining).reduce((a,b)=>a+b,0)):Math.min(20,[...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).length);
  const entry=capacity||state.drafts[project.id]?.length?linkEditor(project,portals,capacity):empty('No platforms currently have an open assignment for you in this project.');
  const submissions=state.submissions.filter(item=>tasks.has(item.task));
  const offset=historyPage*10;
@@ -357,7 +378,8 @@ document.addEventListener('change',async event=>{
   event.target.closest('.project-team').querySelector('[data-member-results]').innerHTML=memberProgress(project,event.target.value);
  }
  if(event.target.name==='platforms'){
-  const limit=event.target.closest('.portal-setting').querySelector('[data-limit]');
+  const limit=event.target.closest('.portal-setting')?.querySelector('[data-limit]');
+  if(!limit)return;
   limit.disabled=!event.target.checked;
   limit.parentElement.hidden=limit.disabled;
  }
@@ -373,6 +395,7 @@ app.addEventListener('submit',async event=>{
  const fields=new FormData(form);
  const data=Object.fromEntries(fields);
  if(action==='addProjectMembers'||action==='campaigns')data.members=fields.getAll('members');
+ if(action==='campaigns')data.portalLimits=Object.fromEntries(Array.from(form.querySelectorAll('[data-plan-limit]:enabled'),el=>[el.dataset.planLimit,el.value]));
  if(action==='memberAccess')data.active=data.active==='true';
  if(action==='submitBatch')data.rows=Array.from(form.querySelector('tbody').rows,row=>({link:row.querySelector('input').value,portal:row.querySelector('select').value}));
  if(action==='tasks'){

@@ -64,7 +64,7 @@ await db.transaction(async ()=>{
  }
  await ensureColumns('tasks',{urgent_deadline:'TEXT'});
  await ensureColumns('users',{email:'TEXT',firebase_uid:'TEXT',active:'INTEGER NOT NULL DEFAULT 1'});
- await ensureColumns('campaigns',{daily_limit:'INTEGER',demo:'INTEGER NOT NULL DEFAULT 0'});
+ await ensureColumns('campaigns',{platform_plan:'INTEGER NOT NULL DEFAULT 0',daily_limit:'INTEGER',demo:'INTEGER NOT NULL DEFAULT 0'});
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL');
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_firebase_uid ON users(firebase_uid) WHERE firebase_uid IS NOT NULL');
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS one_demo_project ON campaigns(demo) WHERE demo=1');
@@ -76,9 +76,9 @@ const dayMs = 86400000;
 const indiaOffset = 330*60000;
 const sqlTime = ms=>new Date(ms).toISOString().slice(0,19).replace('T',' ');
 const indiaDay = ()=>new Date(Date.now()+indiaOffset).toISOString().slice(0,10);
-async function projectUsage(id,portal) {
+async function projectUsage(id,portal,member) {
  const start=Date.parse(indiaDay()+'T00:00:00Z')-indiaOffset;
- const row=await get('SELECT COUNT(*) AS used FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.campaign=? AND s.created>=? AND s.created<?'+(portal?' AND t.portal=?':''),id,sqlTime(start),sqlTime(start+dayMs),...(portal?[portal]:[]));
+ const row=await get('SELECT COUNT(*) AS used FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.campaign=? AND s.created>=? AND s.created<?'+(portal?' AND t.portal=?':'')+(member?' AND t.member=?':''),id,sqlTime(start),sqlTime(start+dayMs),...(portal?[portal]:[]),...(member?[member]:[]));
  return Number(row.used);
 }
 function dailyLimit(value) {
@@ -185,6 +185,12 @@ const mutations = {
  },
  async campaigns(data) {
   const project=await get('INSERT INTO campaigns(client,title,brief) VALUES(?,?,?) RETURNING id','',field(data.title,'Project'),field(data.brief,'Brief',3000));
+  if(!data.portalLimits || !Object.keys(data.portalLimits).length)fail('Select at least one platform and enter its daily limit.');
+  for(const [portal,value] of Object.entries(data.portalLimits)){
+   if(!Object.hasOwn(portals,portal))fail('Unknown platform.');
+   await run('INSERT INTO portal_limits(campaign,portal,daily_limit) VALUES(?,?,?)',project.id,portal,dailyLimit(value));
+  }
+  await run('UPDATE campaigns SET platform_plan=1 WHERE id=?',project.id);
   if(data.members?.length)await mutations.addProjectMembers({campaign:project.id,members:data.members});
   if(data.target)await mutations.monthlyTarget({campaign:project.id,month:data.month,target:data.target});
  },
@@ -232,6 +238,7 @@ const mutations = {
   const title=field(data.title,'Client instructions',1500);
   const portal=field(data.portal,'Platform');
   if(!Object.hasOwn(portals,portal))fail('Choose a supported platform.');
+  if(await get('SELECT id FROM campaigns WHERE id=? AND platform_plan=1',project) && !await get('SELECT portal FROM portal_limits WHERE campaign=? AND portal=?',project,portal))fail('Choose a project platform.');
   const deadline=field(data.deadline,'Deadline');
   const time=Date.parse(deadline+':00+05:30');
   if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(deadline)||!Number.isFinite(time)||new Date(time+indiaOffset).toISOString().slice(0,16)!==deadline||time<=Date.now())fail('Choose a future deadline in India time.');
@@ -247,8 +254,10 @@ const mutations = {
   if(!platforms.length || platforms.some(portal=>typeof portal!=='string'||!Object.hasOwn(portals,portal)))fail('Choose at least one platform.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(data.due) || !Number.isFinite(Date.parse(data.due)) || new Date(data.due).toISOString().slice(0,10)!==data.due) fail('Choose a valid due date.');
   const title=field(data.title,'Task instructions',1500);
+  const plan=await get('SELECT platform_plan FROM campaigns WHERE id=?',Number(data.campaign));
   for(const portal of platforms){
-   if(data.portalLimits && Object.hasOwn(data.portalLimits,portal)){
+   if(plan.platform_plan && !await get('SELECT portal FROM portal_limits WHERE campaign=? AND portal=?',Number(data.campaign),portal))fail('Choose a project platform.');
+   if(!plan.platform_plan && data.portalLimits && Object.hasOwn(data.portalLimits,portal)){
     const value=data.portalLimits[portal];
     if(value==='')await run('DELETE FROM portal_limits WHERE campaign=? AND portal=?',Number(data.campaign),portal);
     else await run('INSERT INTO portal_limits(campaign,portal,daily_limit) VALUES(?,?,?) ON CONFLICT(campaign,portal) DO UPDATE SET daily_limit=excluded.daily_limit',Number(data.campaign),portal,dailyLimit(value));
@@ -261,7 +270,9 @@ const mutations = {
   if (!task) fail('Task unavailable.',404);
   if (!['Assigned','Changes requested'].includes(task.status)) fail('This task is not open for submissions.',409);
   const cap=await get('SELECT daily_limit FROM portal_limits WHERE campaign=? AND portal=?',task.campaign,task.portal);
-  if(cap && await projectUsage(task.campaign,task.portal)>=cap.daily_limit)fail(task.portal+' has reached its daily portal limit.',409);
+  const plan=await get('SELECT platform_plan FROM campaigns WHERE id=?',task.campaign);
+  if(plan.platform_plan && !cap)fail('This platform is outside the project plan.');
+  if(cap && await projectUsage(task.campaign,task.portal,plan.platform_plan?user.id:null)>=cap.daily_limit)fail(task.portal+' has reached its daily portal limit.',409);
   const link = field(data.link,'Live URL',1800);
   const canonical = canonicalize(link,task.portal);
   await checkDuplicate(canonical);
@@ -270,7 +281,10 @@ const mutations = {
   await run("UPDATE tasks SET status='Submitted' WHERE id=?",task.id);
  },
  async submitProject(data,user) {
-  const task=await get("SELECT id FROM tasks WHERE campaign=? AND member=? AND portal=? AND urgent_deadline IS NULL AND status IN ('Assigned','Changes requested') ORDER BY CASE status WHEN 'Changes requested' THEN 0 ELSE 1 END,due,id LIMIT 1",Number(data.project),user.id,field(data.portal,'Portal'));
+  let task=await get("SELECT id FROM tasks WHERE campaign=? AND member=? AND portal=? AND urgent_deadline IS NULL AND status IN ('Assigned','Changes requested') ORDER BY CASE status WHEN 'Changes requested' THEN 0 ELSE 1 END,due,id LIMIT 1",Number(data.project),user.id,field(data.portal,'Portal'));
+  if(!task && await get('SELECT c.id FROM campaigns c JOIN project_members m ON m.campaign=c.id JOIN portal_limits p ON p.campaign=c.id WHERE c.id=? AND c.platform_plan=1 AND m.member=? AND p.portal=?',Number(data.project),user.id,data.portal)){
+   task=await get('INSERT INTO tasks(campaign,member,title,portal,due) VALUES(?,?,?,?,?) RETURNING id',Number(data.project),user.id,'Monthly platform submission',data.portal,indiaDay());
+  }
   if(!task)fail('There is no open assignment for this portal in your project.',409);
   await mutations.submit({task:task.id,link:data.link},user);
  },
@@ -285,7 +299,7 @@ const mutations = {
  },
  async saveDraft(data,user){
   const project=Number(data.project);
-  if(!await get('SELECT id FROM tasks WHERE member=? AND campaign=? LIMIT 1',user.id,project))fail('Project unavailable.',404);
+  if(!await get('SELECT member FROM project_members WHERE member=? AND campaign=? LIMIT 1',user.id,project))fail('Project unavailable.',404);
   if(!Array.isArray(data.rows)||data.rows.length>20||data.rows.some(r=>!r||typeof r.link!=='string'||r.link.length>1800||!(r.portal===''||Object.hasOwn(portals,r.portal))))fail('Invalid draft rows.');
   if(data.rows.length)await run('INSERT INTO link_drafts(member,campaign,contents) VALUES(?,?,?) ON CONFLICT(member,campaign) DO UPDATE SET contents=excluded.contents',user.id,project,JSON.stringify(data.rows));
   else await run('DELETE FROM link_drafts WHERE member=? AND campaign=?',user.id,project);
@@ -395,7 +409,9 @@ const server = createServer(async (req,res) => {
      const limits=await all('SELECT portal,daily_limit FROM portal_limits WHERE campaign=?',project.id);
      const portalLimits=Object.fromEntries(limits.map(item=>[item.portal,item.daily_limit]));
      const roster=admin?(await all('SELECT member FROM project_members WHERE campaign=? ORDER BY member',project.id)).map(r=>r.member):undefined;
-     return {...project,roster,portalLimits,monthlyTarget:goal?.target??null,monthlyRequired:Number(goal?.target??counts.total),monthlyApproved:Number(counts.approved)};
+     const remaining={};
+     if(project.platform_plan && !admin)for(const [portal,limit] of Object.entries(portalLimits))remaining[portal]=Math.max(0,limit-await projectUsage(project.id,portal,user.id));
+     return {...project,roster,portalLimits,remaining,monthlyTarget:goal?.target??null,monthlyRequired:Number(goal?.target??counts.total),monthlyApproved:Number(counts.approved)};
     })),
     tasks:await all('SELECT t.*,c.client,c.title AS "campaignTitle",c.brief,u.name FROM tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY t.id DESC',...scope),
     submissions:await all('SELECT s.*, '+(admin?'EXISTS(SELECT 1 FROM submissions d WHERE d.canonical=s.canonical AND d.task<>s.task)':'FALSE')+' AS duplicate FROM submissions s JOIN tasks t ON t.id=s.task '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope)
