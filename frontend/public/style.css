@@ -71,3 +71,39 @@ form[data-action=submitBatch]{margin-top:1rem}form[data-action=submitBatch] .ent
 .project-team{display:grid;gap:.8rem;margin:1rem 0}.project-team select{max-width:24rem}.project-team summary{cursor:pointer}.project-team form{margin-top:.75rem}
 .project-board{grid-template-columns:repeat(auto-fit,minmax(min(100%,32rem),1fr));align-items:start}.create-project{margin-bottom:1rem}.create-project summary,.delete-project summary{cursor:pointer;font-weight:600}.create-project form{max-width:52rem;margin-top:1rem}.create-project fieldset{border:1px solid var(--line);border-radius:.5rem;display:flex;flex-wrap:wrap;gap:.65rem;padding:1rem}.staffing{background:#eff3ec;padding:.75rem;border-radius:.5rem}.delete-project{margin-top:1rem;border-top:1px solid var(--line);padding-top:.7rem}.delete-project summary{color:#96362e}@media(min-width:741px){.workspace-rail{position:sticky;top:1rem;max-height:calc(100dvh - 2rem);overflow:auto}}
 .project-dates{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.85rem}.duration{color:#405645}
+/* Shared light workspace palette */
+body.team-theme{
+ --ink:#221c37;--muted:#60596f;--accent:#6336c9;--wash:#f0eafd;
+ --line:#ded9e9;--gold:var(--accent);color:var(--ink);
+ background:radial-gradient(ellipse 60% 12rem at 90% 1%,#e9e2fb 0%,transparent 80%),linear-gradient(145deg,#fbfaff,#f7f5fc);
+}
+.team-theme header{background:#fffcff;border-color:var(--line);box-shadow:0 2px 12px #37245508}
+.workspace-heading h1,.portal-home h1{color:var(--ink)}
+.workspace-heading h1{border-inline-start:4px solid #9871e9;padding-inline-start:.7rem}
+.workspace-rail{background:#f1edfa;border:1px solid #e5dff1}
+.rail-title{color:#63537e}
+.workspace-rail nav button{display:flex;align-items:center;gap:.65rem;color:#41384f;background:transparent;border-color:transparent}
+.workspace-rail nav button[aria-current=page]{color:#5127ac;background:#e6dcfa;border-color:#dfd1f7;box-shadow:none}
+.workspace-rail nav button:hover{background:#eae2f8}
+.team-theme .panel{background:#fff;border-color:#e4dfeb;box-shadow:0 5px 22px #48316509}
+.team-theme .portal-card:first-child,.overview-grid .panel:first-child{background:linear-gradient(135deg,#f2ecff,#fff 82%)}
+.team-theme button:not(.secondary):not([data-tab]),.team-theme .add-task{color:#fff;border-color:#6235c8;background:linear-gradient(115deg,#7043d6,#5830bc)}
+.team-theme button:not(.secondary):not([data-tab]):hover:not(:disabled),.add-task:hover{background:#5026ac}
+.team-theme button.secondary,.team-theme .portal-link{border-color:#ddd5e9;color:#514464;background:white}
+.team-theme .portal-icon,.staffing,.quota-chip,.coverage li,.link-editor .row-number{background:var(--wash);color:#563499}
+.team-theme .portal-action,.team-theme a,.team-theme summary,.project-card .project-quota{color:#5834a1}
+.team-theme .delete-project summary{color:#96362e}
+.team-theme .add-task{color:white}
+.team-theme :is(input,textarea,select){background:#fcfbfe;border-color:#d7d0e0;color:var(--ink);accent-color:var(--accent)}
+.team-theme :is(input,textarea,select):focus-visible{outline:2px solid #865cda;outline-offset:1px}
+.team-theme progress,.team-theme .monthly-progress progress{accent-color:var(--accent)}
+.team-theme .workspace-table th{background:#f7f4fc;color:#514661}
+.team-theme .workspace-table :is(td,th),.stage-list li,.directory li{border-color:var(--line)}
+.team-theme .duration{color:var(--muted)}
+.team-theme #notice{background:#f4efff;border-color:#cec0ec;color:#483075}
+.create-project>summary{display:flex;align-items:center;gap:.75rem;list-style:none}
+.create-project>summary::-webkit-details-marker{display:none}
+.create-project>summary::before{content:'+';display:grid;place-items:center;width:2rem;height:2rem;border-radius:.55rem;background:var(--wash);color:var(--accent);font-size:1.35rem}
+.create-project[open]>summary::before{content:'\2212'}
+.create-project[open]>summary{padding-bottom:1rem;border-bottom:1px solid var(--line)}
+.create-project fieldset,.project-actions fieldset{background:#fcfaff;border-color:#e3dcee}
