@@ -141,20 +141,24 @@ function monthLabel(){
 function memberProgress(project,selected=''){
  const month=state.today.slice(0,7);
  const tasks=state.tasks.filter(t=>!t.urgent_deadline && t.campaign===project.id && (project.duration_target!=null||t.due.startsWith(month)));
- const rows=project.roster.map((id,index)=>{
+ const ids=[...new Set([...project.roster,...tasks.filter(t=>t.status==='Approved').map(t=>t.member)])];
+ const rows=ids.map((id,index)=>{
   if(selected && String(id)!==selected)return '';
   const member=state.members.find(m=>m.id===id);
   const assigned=tasks.filter(t=>t.member===id);
-  const target=project.memberPlans?.[id]?.target??(project.monthlyTarget==null?assigned.length:Math.floor(project.monthlyTarget/project.roster.length)+Number(index<project.monthlyTarget%project.roster.length));
+  const target=!project.roster.includes(id)?assigned.filter(t=>t.status==='Approved').length:project.memberPlans?.[id]?.target??(project.monthlyTarget==null?assigned.length:Math.floor(project.monthlyTarget/project.roster.length)+Number(index<project.monthlyTarget%project.roster.length));
   const approved=assigned.filter(t=>t.status==='Approved').length;
-  return '<tr><th scope="row">'+escape(member?.name)+'</th><td>'+approved+'</td><td>'+target+'</td><td>'+(target?Math.round(100*approved/target)+'%':'&mdash;')+'</td></tr>';
+  const allow=project.memberPlans?.[id]?.platforms??Object.keys(project.portalLimits);
+  const limits=Object.fromEntries(Object.entries(project.portalLimits).filter(([name])=>allow.includes(name)&&project.roster.includes(id)));
+  const breakdown=platformProgress({...project,portalLimits:limits,personal:{target}},id);
+  return '<tr><th scope="row">'+escape(member?.name)+(project.roster.includes(id)?'':' (former member)')+'</th><td>'+approved+'</td><td>'+target+'</td><td>'+(target?Math.round(100*approved/target)+'%' :'&mdash;')+'</td><td><details><summary>By platform</summary>'+breakdown+'</details></td></tr>';
  }).join('');
- return '<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Approved</th><th>Target</th><th>Progress</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+ return '<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Approved</th><th>Target</th><th>Progress</th><th>Platforms</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function projectTeam(project){
  const members=state.members.filter(m=>project.roster.includes(m.id));
  const selector='<label>Member progress<select data-member-filter="'+project.id+'"><option value="">All project members</option>'+options(members,m=>m.id,m=>m.name)+'</select></label>';
- return '<section class="project-team">'+(members.length?selector+'<div data-member-results>'+memberProgress(project)+'</div>':empty('No members assigned to this project.'))+'</section>';
+ return '<section class="project-team">'+((members.length||state.tasks.some(t=>t.campaign===project.id&&t.status==='Approved'))?selector+'<div data-member-results>'+memberProgress(project)+'</div>':empty('No members assigned to this project.'))+'</section>';
 }
 function urgentTaskForm(project){
  const fields='<input type="hidden" name="campaign" value="'+project.id+'">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Deadline (India time)','deadline','type="datetime-local"');
@@ -190,9 +194,9 @@ function memberRows(project){
   const existing=project?.roster.includes(m.id);
   const assigned=project?.memberPlans?.[m.id]?.platforms;
   const platforms=state.portals.map(p=>'<label class="platform-option" '+(project?.portalLimits[p]?'':'hidden')+'><input type="checkbox" data-member-platform="'+escape(p)+'" '+(!assigned||assigned.includes(p)?'checked':'')+'>'+escape(p)+'</label>').join('');
-  return '<tr data-staff="'+m.id+'"><td><label><input type="checkbox" name="members" value="'+m.id+'" '+(existing?'checked disabled data-existing':'')+'>'+escape(m.name)+'</label></td><td data-free></td><td data-share></td><td><div class="platform-options">'+platforms+'</div></td></tr>';
+  return '<tr data-staff="'+m.id+'"><td><label><input type="checkbox" name="members" value="'+m.id+'" '+(existing?'checked data-existing':'')+'>'+escape(m.name)+'</label></td><td data-free></td><td data-share></td><td><details class="platform-picker"><summary>Platforms</summary><div class="platform-options">'+platforms+'</div></details></td></tr>';
  }).join('');
- return '<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Available per day</th><th>Planned links</th><th>Assigned platforms</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+ return '<div class="roster-filter"><label>Find member<input type="search" data-roster-search placeholder="Name or email"></label><label>Show<select data-roster-filter><option value="">All members</option><option value="selected">Selected</option><option value="0">Full capacity</option><option value="1">Shared capacity</option><option value="2">Unavailable</option></select></label></div><div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Available per day</th><th>Planned links</th><th>Assigned platforms</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function projectCard(project){
  const checks=memberRows(project);
@@ -245,23 +249,30 @@ function monthlyProgress(project){
  const percent=target?Math.min(100,Math.round(100*approved/target)):0;
  return '<div class="monthly-progress"><div class="task-top"><span>'+label+' &middot; '+(project.duration_target!=null?'Full project duration':monthLabel())+'</span><strong>'+percent+'%</strong></div><progress value="'+percent+'" max="100" aria-label="'+label+'"></progress><p>'+approved+' of '+target+' required links approved</p></div>';
 }
-function platformProgress(project){
- const tasks=state.tasks.filter(task=>task.campaign===project.id && task.member===state.user.id && !task.urgent_deadline &&
+function platformProgress(project,member=state.user.id){
+ const tasks=state.tasks.filter(task=>task.campaign===project.id && task.member===member && !task.urgent_deadline &&
   (project.duration_target!=null ? task.due>=project.start_date && task.due<=project.end_date : task.due.startsWith(state.today.slice(0,7))));
  const limits=project.portalLimits||{};
  const platforms=[...new Set([...Object.keys(limits),...tasks.map(task=>task.portal)])].sort();
- if(!platforms.length)return '';
+ if(!platforms.length)return empty('No platform assignments.');
  const weighted=project.platform_plan && project.monthlyTarget!=null && Object.keys(limits).length>0;
  const weight=Object.values(limits).reduce((sum,n)=>sum+Number(n),0);
  const cards=platforms.map(portal=>{
   const assigned=tasks.filter(task=>task.portal===portal);
+  const protectedCount=t=>['Approved','Submitted','Changes requested'].includes(t.status);
+  const fixed=assigned.filter(protectedCount).length;
   const numerator=project.personal.target*(limits[portal]||0);
-  return {portal,approved:assigned.filter(task=>task.status==='Approved').length,
-   target:weighted?Math.floor(numerator/weight):assigned.length,remainder:weighted?numerator%weight:0};
+  return {portal,fixed,approved:assigned.filter(task=>task.status==='Approved').length,
+   target:weighted?Math.floor(numerator/weight):project.roster&&!project.roster.includes(member)?fixed:assigned.length,remainder:weighted?numerator%weight:0};
  });
  if(weighted){
   const leftover=project.personal.target-cards.reduce((sum,card)=>sum+card.target,0);
   [...cards].sort((a,b)=>b.remainder-a.remainder).slice(0,leftover).forEach(card=>card.target++);
+  let excess=0;
+  for(const card of cards){excess+=Math.max(0,card.fixed-card.target);card.target=Math.max(card.fixed,card.target);}
+  for(const card of [...cards].sort((a,b)=>(b.target-b.fixed)-(a.target-a.fixed))){
+   const take=Math.min(excess,card.target-card.fixed);card.target-=take;excess-=take;
+  }
  }
  return '<section class="member-platforms"><h3>Platform targets</h3>'+
  (weighted?'<p>Planned split of your project share, based on daily platform limits.</p>':'')+
@@ -382,12 +393,17 @@ app.addEventListener('input',event=>{
   const free=member.daily_capacity==null?Infinity:Math.max(0,member.daily_capacity-booked);
   const monthly=availableFor(member,from,until,project?.id);
   const existing=box.hasAttribute('data-existing');
-  box.disabled=existing||!member.active||!monthly||!free;
+  box.disabled=!existing&&(!member.active||!monthly||!free);
   if(box.disabled&&!existing)box.checked=false;
   box.dataset.capacity=monthly;
   row.querySelector('[data-free]').textContent=!member.active?'Inactive':!monthly?'Fully allocated':Number.isFinite(free)?free+' / '+member.daily_capacity:'No daily cap';
   row.dataset.daily=free;
+  row.querySelector('.platform-picker').hidden=!box.checked;
+  row.querySelector('.platform-picker summary').textContent=Array.from(row.querySelectorAll('[data-member-platform]:checked')).filter(el=>enabled.has(el.dataset.memberPlatform)).map(el=>el.dataset.memberPlatform).join(', ')||'Choose platforms';
   row.dataset.rank=!member.active||!monthly||!free?2:bookings.length?1:0;
+  const filter=form.querySelector('[data-roster-filter]').value;
+  const query=form.querySelector('[data-roster-search]').value.trim().toLowerCase();
+  row.hidden=!(member.name+' '+member.email).toLowerCase().includes(query)||(filter==='selected'?!box.checked:filter!==''&&filter!==row.dataset.rank);
   for(const el of row.querySelectorAll('[data-member-platform]')){
    el.parentElement.hidden=!enabled.has(el.dataset.memberPlatform);
    el.disabled=!box.checked||el.parentElement.hidden;
@@ -408,9 +424,18 @@ app.addEventListener('input',event=>{
   const work=project?state.tasks.filter(t=>t.campaign===project.id&&t.member===id&&!t.urgent_deadline&&['Approved','Submitted','Changes requested'].includes(t.status)):[];
   const old=project?.memberPlans?.[id]?.target;
   const finished=old!=null&&work.filter(t=>t.status==='Approved').length>=old;
-  return {id,row,count:Math.max(days,work.length),cap:finished?work.length:Math.min(Number(box.dataset.capacity),days*Math.min(Number(row.dataset.daily),platformCap))};
+  const remaining=date=>{
+   if(date<=from)return days;
+   const elapsed=inclusiveDays(from,date)-1,span=inclusiveDays(from,until)-1;
+   return elapsed>span||days===1?0:days-1-Math.floor((elapsed-1)*(days-1)/span);
+  };
+  const personalDays=remaining(project?.memberPlans?.[id]?project.memberPlans[id].joined||from:state.today);
+  const dailyCap=Math.min(Number(row.dataset.daily),platformCap);
+  return {id,row,count:Math.max(personalDays,work.length),cap:finished?work.length:Math.min(Number(box.dataset.capacity),personalDays*dailyCap,work.length+remaining(state.today)*dailyCap)};
  }).sort((a,b)=>a.id-b.id);
- let left=target-shares.reduce((sum,r)=>sum+r.count,0);
+ const retained=project?state.tasks.filter(t=>t.campaign===project.id&&!t.urgent_deadline&&t.status==='Approved'&&!shares.some(r=>r.id===t.member)).length:0;
+ const activeTarget=target-retained;
+ let left=activeTarget-shares.reduce((sum,r)=>sum+r.count,0);
  const feasible=shares.length&&left>=0&&shares.every(r=>r.count<=r.cap)&&shares.reduce((sum,r)=>sum+r.cap,0)>=target;
  if(feasible)while(left){
   const open=shares.filter(r=>r.count<r.cap);
@@ -646,7 +671,8 @@ app.addEventListener('submit',async event=>{
  const fields=new FormData(form);
  const data=Object.fromEntries(fields);
  if(action==='editProject'||action==='campaigns'){
-  data.members=fields.getAll('members');
+  data.members=Array.from(form.querySelectorAll('[name=members]:checked:not([data-existing])'),el=>el.value);
+  data.removeMembers=Array.from(form.querySelectorAll('[data-existing]:not(:checked)'),el=>el.value);
   data.memberPlatforms={};
   for(const box of form.querySelectorAll('[name=members]:checked')){
    data.memberPlatforms[box.value]=Array.from(box.closest('tr').querySelectorAll('[data-member-platform]:checked:enabled'),el=>el.dataset.memberPlatform);
