@@ -64,8 +64,9 @@ await db.transaction(async ()=>{
    if(!columns.some(column=>column.name===name))await db.exec('ALTER TABLE '+table+' ADD COLUMN '+name+' '+type);
   }
  }
+ await ensureColumns('project_members',{platforms:'TEXT',allocation:'INTEGER'});
  await ensureColumns('tasks',{urgent_deadline:'TEXT'});
- await ensureColumns('users',{monthly_capacity:'INTEGER NOT NULL DEFAULT 800',email:'TEXT',firebase_uid:'TEXT',active:'INTEGER NOT NULL DEFAULT 1'});
+ await ensureColumns('users',{monthly_capacity:'INTEGER NOT NULL DEFAULT 800',daily_capacity:'INTEGER',email:'TEXT',firebase_uid:'TEXT',active:'INTEGER NOT NULL DEFAULT 1'});
  await ensureColumns('campaigns',{start_date:'TEXT',end_date:'TEXT',duration_target:'INTEGER',working_days:'INTEGER',platform_plan:'INTEGER NOT NULL DEFAULT 0',daily_limit:'INTEGER',demo:'INTEGER NOT NULL DEFAULT 0'});
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL');
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_firebase_uid ON users(firebase_uid) WHERE firebase_uid IS NOT NULL');
@@ -148,18 +149,18 @@ function json(res, status, result) {
 async function reservations(){
  const month=indiaDay().slice(0,7);
  const rows=await all(`WITH roster AS (
-  SELECT campaign,member,ROW_NUMBER() OVER(PARTITION BY campaign ORDER BY member) AS pos,
+  SELECT campaign,member,allocation,ROW_NUMBER() OVER(PARTITION BY campaign ORDER BY member) AS pos,
   COUNT(*) OVER(PARTITION BY campaign) AS size FROM project_members
  ), work AS (
   SELECT campaign,member,COUNT(*) AS assigned FROM tasks WHERE due>=? AND due<=? GROUP BY campaign,member
- ) SELECT c.id,c.start_date,c.end_date,c.duration_target,r.member,r.pos,r.size,(SELECT COUNT(*) FROM tasks t WHERE t.campaign=c.id AND t.member=r.member AND t.urgent_deadline IS NULL AND t.status='Approved') AS approved,CASE WHEN c.duration_target IS NULL THEN m.target ELSE c.duration_target END AS target,w.assigned FROM roster r JOIN campaigns c ON c.id=r.campaign
+ ) SELECT c.id,c.start_date,c.end_date,c.working_days,c.duration_target,r.allocation,r.member,r.pos,r.size,(SELECT COUNT(*) FROM tasks t WHERE t.campaign=c.id AND t.member=r.member AND t.urgent_deadline IS NULL AND t.status='Approved') AS approved,CASE WHEN c.duration_target IS NULL THEN m.target ELSE c.duration_target END AS target,w.assigned FROM roster r JOIN campaigns c ON c.id=r.campaign
  LEFT JOIN monthly_targets m ON m.campaign=r.campaign AND m.month=?
  LEFT JOIN work w ON w.campaign=r.campaign AND w.member=r.member`,month+'-01',month+'-31',month);
  return rows.map(row=>{
-  const share=Math.floor(Number(row.target)/row.size)+Number(row.pos<=Number(row.target)%row.size);
+  const share=row.allocation??(Math.floor(Number(row.target)/row.size)+Number(row.pos<=Number(row.target)%row.size));
   const dated=row.duration_target!=null;
   return {project:row.id,member:row.member,start:dated?row.start_date:month+'-01',end:dated?row.end_date:month+'-31',
-   amount:Math.max(share,Number(row.assigned||0)),finished:dated&&Number(row.approved)>=share};
+   daily:dated?Math.ceil(share/scheduleDays(row)):0,amount:Math.max(share,Number(row.assigned||0)),finished:dated&&Number(row.approved)>=share};
  });
 }
 async function memberAvailability(start=indiaDay(),end=start,exclude=null){
@@ -172,22 +173,97 @@ async function memberAvailability(start=indiaDay(),end=start,exclude=null){
  }));
 }
 async function durationAllocation(campaign,member){
- const project=await get('SELECT start_date,end_date,duration_target FROM campaigns WHERE id=?',campaign);
+ const project=await get('SELECT start_date,end_date,duration_target,working_days FROM campaigns WHERE id=?',campaign);
  if(project?.duration_target==null)return null;
- const roster=await all('SELECT member FROM project_members WHERE campaign=? ORDER BY member',campaign);
+ const roster=await all('SELECT member,allocation,platforms FROM project_members WHERE campaign=? ORDER BY member',campaign);
  const index=roster.findIndex(row=>row.member===member);
  if(index<0)return null;
- const share=Math.floor(project.duration_target/roster.length)+Number(index<project.duration_target%roster.length);
+ const share=roster[index].allocation??(Math.floor(project.duration_target/roster.length)+Number(index<project.duration_target%roster.length));
  const counts=await get("SELECT COUNT(*) AS occupied,COUNT(CASE WHEN status='Approved' THEN 1 END) AS approved FROM tasks WHERE campaign=? AND member=? AND urgent_deadline IS NULL AND status IN ('Submitted','Approved','Changes requested')",campaign,member);
  return {...project,share,occupied:Number(counts.occupied),approved:Number(counts.approved)};
 }
+function scheduleDays(plan){
+ const duration=(Date.parse(plan.end_date)-Date.parse(plan.start_date))/dayMs+1;
+ return plan.working_days??(duration-Math.floor(duration/7)-Math.floor(duration/30));
+}
+async function dailyRemaining(member){
+ const account=await get('SELECT daily_capacity FROM users WHERE id=?',member);
+ if(account.daily_capacity==null)return null;
+ const start=Date.parse(indiaDay())-indiaOffset;
+ const used=await get('SELECT COUNT(*) AS n FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.member=? AND s.created>=? AND s.created<?',member,sqlTime(start),sqlTime(start+dayMs));
+ return Math.max(0,account.daily_capacity-Number(used.n));
+}
+async function scheduledRemaining(project,member,allocation){
+ const today=indiaDay();
+ if(today<allocation.start_date||today>allocation.end_date)return 0;
+ const days=scheduleDays(allocation);
+ const span=Date.parse(allocation.end_date)-Date.parse(allocation.start_date);
+ const elapsed=Date.parse(today)-Date.parse(allocation.start_date);
+ const slots=span?1+Math.floor(elapsed*(days-1)/span):days;
+ const released=Math.floor(allocation.share*slots/days);
+ const history=await all("SELECT MIN(s.created) AS first_submission FROM tasks t JOIN submissions s ON s.task=t.id WHERE t.campaign=? AND t.member=? AND t.urgent_deadline IS NULL AND t.status IN ('Submitted','Approved','Changes requested') GROUP BY t.id",project,member);
+ const dates=new Set(history.map(row=>new Date(Date.parse(row.first_submission.replace(' ','T')+'Z')+indiaOffset).toISOString().slice(0,10)));
+ dates.add(today);
+ const reserved=Math.max(0,Math.min(days,allocation.share)-dates.size);
+ return Math.max(0,Math.min(released,allocation.share-reserved)-allocation.occupied);
+}
+async function allocateRoster(id,selections){
+ const plan=await get('SELECT * FROM campaigns WHERE id=?',id);
+ const roster=await all('SELECT pm.*,u.daily_capacity FROM project_members pm JOIN users u ON u.id=pm.member WHERE campaign=? ORDER BY member',id);
+ const limits=await all('SELECT portal,daily_limit FROM portal_limits WHERE campaign=?',id);
+ const bookings=(await reservations()).filter(r=>r.project!==id&&r.start<=plan.end_date&&r.end>=plan.start_date);
+ const available=await memberAvailability(plan.start_date,plan.end_date,id);
+ const shares=[];
+ for(const row of roster){
+  const pick=selections?.[row.member]??(row.platforms?JSON.parse(row.platforms):limits.map(p=>p.portal));
+  if(!Array.isArray(pick)||!pick.length||pick.some(p=>!limits.some(l=>l.portal===p)))fail('Select at least one enabled project platform for each member.');
+  await run('UPDATE project_members SET platforms=? WHERE campaign=? AND member=?',JSON.stringify([...new Set(pick)]),id,row.member);
+  if(plan.duration_target==null)continue;
+  const own=bookings.filter(b=>b.member===row.member);
+  const booked=Math.max(0,...own.map(b=>own.filter(o=>o.start<=b.start&&o.end>=b.start).reduce((n,o)=>n+o.daily,0)));
+  const daily=Math.min(row.daily_capacity==null?Infinity:Math.max(0,row.daily_capacity-booked),limits.filter(l=>pick.includes(l.portal)).reduce((n,l)=>n+l.daily_limit,0));
+  const days=scheduleDays(plan);
+  const allocation=await durationAllocation(id,row.member);
+  const floor=Math.max(days,allocation.occupied);
+  const completed=row.allocation!=null && allocation.approved>=row.allocation;
+  const cap=completed?allocation.occupied:Math.min(available[row.member],daily*days);
+  if(cap<floor)fail('A selected member has insufficient available capacity on their assigned platforms.',409);
+  shares.push({member:row.member,floor,cap});
+ }
+ if(!shares.length)return;
+ let left=plan.duration_target-shares.reduce((n,r)=>n+r.floor,0);
+ if(left<0||shares.reduce((n,r)=>n+r.cap,0)<plan.duration_target)fail('The roster cannot cover this target within its working days and available limits.',409);
+ while(left){
+  const open=shares.filter(r=>r.floor<r.cap);
+  const part=Math.max(1,Math.floor(left/open.length));
+  for(const r of open){const add=Math.min(part,left,r.cap-r.floor);r.floor+=add;left-=add;}
+ }
+ for(const r of shares)await run('UPDATE project_members SET allocation=? WHERE campaign=? AND member=?',r.floor,id,r.member);
+}
 async function validateDurationStaffing(project){
- const plan=await get('SELECT start_date,end_date,duration_target FROM campaigns WHERE id=?',project);
+ const plan=await get('SELECT start_date,end_date,duration_target,working_days FROM campaigns WHERE id=?',project);
  if(plan?.duration_target==null)return;
+ const days=scheduleDays(plan);
+ const platforms=await get('SELECT SUM(daily_limit) AS capacity FROM portal_limits WHERE campaign=?',project);
  const availability=await memberAvailability(plan.start_date,plan.end_date,project);
- const roster=await all('SELECT member FROM project_members WHERE campaign=? ORDER BY member',project);
+ const roster=await all('SELECT member,allocation,platforms FROM project_members WHERE campaign=? ORDER BY member',project);
  for(const [index,row] of roster.entries()){
-  const share=Math.floor(plan.duration_target/roster.length)+Number(index<plan.duration_target%roster.length);
+  const share=row.allocation??(Math.floor(plan.duration_target/roster.length)+Number(index<plan.duration_target%roster.length));
+  if(share<days)fail('Each member needs at least one link per working day. Adjust the target, roster or working days.',409);
+  if(Math.ceil(share/days)>Number(platforms.capacity))fail('Project platform limits cannot cover the member share over the selected working days.',409);
+  const account=await get('SELECT daily_capacity FROM users WHERE id=?',row.member);
+  if(account.daily_capacity!=null){
+   const overlaps=await all('SELECT c.* FROM campaigns c JOIN project_members m ON m.campaign=c.id WHERE m.member=? AND c.id<>? AND c.duration_target IS NOT NULL AND c.start_date<=? AND c.end_date>=?',row.member,project,plan.end_date,plan.start_date);
+   const loads=[];
+   for(const other of overlaps){
+    const allocation=await durationAllocation(other.id,row.member);
+    loads.push({start:other.start_date,end:other.end_date,pace:Math.ceil(allocation.share/scheduleDays(other))});
+   }
+   for(const date of [plan.start_date,...loads.map(load=>load.start).filter(date=>date>=plan.start_date)]){
+    const booked=loads.filter(load=>load.start<=date&&load.end>=date).reduce((sum,load)=>sum+load.pace,0);
+    if(booked+Math.ceil(share/days)>account.daily_capacity)fail('Planned daily workloads across overlapping projects exceed a selected member daily limit.',409);
+   }
+  }
   if(share>availability[row.member])fail('A member lacks capacity for this share across overlapping projects. Adjust the team or target.',409);
  }
 }
@@ -239,6 +315,11 @@ const mutations = {
  async memberTarget(data){
   const target=Number(data.target);
   if(!Number.isInteger(target)||target<1||target>1000000)fail('Enter a monthly target from 1 to 1,000,000.');
+  if(Object.hasOwn(data,'dailyCapacity')){
+   const limit=data.dailyCapacity===''?null:Number(data.dailyCapacity);
+   if(limit!==null&&(!Number.isSafeInteger(limit)||limit<1||limit>1000000))fail('Enter a positive daily limit.');
+   await run("UPDATE users SET daily_capacity=? WHERE id=? AND role='team'",limit,Number(data.member));
+  }
   const result=await run("UPDATE users SET monthly_capacity=? WHERE id=? AND role='team'",target,Number(data.member));
   if(!result.changes)fail('Team member unavailable.',404);
  },
@@ -254,8 +335,9 @@ const mutations = {
   const project=await get('INSERT INTO campaigns(client,title,brief) VALUES(?,?,?) RETURNING id','',field(data.title,'Project'),field(data.brief,'Brief',3000));
   await savePlatforms(project.id,data.portalLimits);
   await run('UPDATE campaigns SET platform_plan=1,start_date=?,end_date=? WHERE id=?',data.start,data.end,project.id);
-  if(data.members?.length)await mutations.addProjectMembers({campaign:project.id,members:data.members});
+  if(data.members?.length)await mutations.addProjectMembers({campaign:project.id,members:data.members},true);
   await run('UPDATE campaigns SET duration_target=?,working_days=? WHERE id=?',durationTarget(data.target),workingDays(data.workingDays,data.start,data.end),project.id);
+  await allocateRoster(project.id,data.memberPlatforms);
   await validateDurationStaffing(project.id);
  },
  async editProject(data){
@@ -266,7 +348,8 @@ const mutations = {
   else await mutations.monthlyTarget(data);
   await savePlatforms(id,data.portalLimits);
   await run('UPDATE campaigns SET platform_plan=1 WHERE id=?',id);
-  if(data.members?.length)await mutations.addProjectMembers(data);
+  if(data.members?.length)await mutations.addProjectMembers(data,true);
+  await allocateRoster(id,data.memberPlatforms);
   await validateDurationStaffing(id);
  },
  async deleteProject(data){
@@ -294,7 +377,7 @@ const mutations = {
   if(!Number.isSafeInteger(target)||target<1||target>1000000)fail('Enter a monthly target between 1 and 1,000,000 links.');
   await run('INSERT INTO monthly_targets(campaign,month,target) VALUES(?,?,?) ON CONFLICT(campaign,month) DO UPDATE SET target=excluded.target',project.id,month,target);
  },
- async addProjectMembers(data){
+ async addProjectMembers(data,deferAllocation=false){
   const campaign=Number(data.campaign);
   if(!await get('SELECT id FROM campaigns WHERE id=?',campaign))fail('Project unavailable.',404);
   if(!Array.isArray(data.members)||!data.members.length)fail('Select a team member.');
@@ -305,6 +388,11 @@ const mutations = {
    const member=await get("SELECT id FROM users WHERE id=? AND role='team' AND active=1",Number(id));
    if(!member)fail('Select an active team member.');
    await run('INSERT INTO project_members(campaign,member) VALUES(?,?) ON CONFLICT DO NOTHING',campaign,member.id);
+  }
+  
+  if(!deferAllocation){
+   await allocateRoster(campaign,data.memberPlatforms);
+   await validateDurationStaffing(campaign);
   }
  },
  async urgentTask(data){
@@ -351,13 +439,17 @@ const mutations = {
   const task = await get('SELECT * FROM tasks WHERE id=? AND member=?',Number(data.task),user.id);
   if (!task) fail('Task unavailable.',404);
   if (!['Assigned','Changes requested'].includes(task.status)) fail('This task is not open for submissions.',409);
+  if(await dailyRemaining(user.id)===0)fail('Your daily link limit across all projects has been reached.',409);
   const allocation=await durationAllocation(task.campaign,user.id);
   if(allocation && !task.urgent_deadline && task.status==='Assigned'){
    if(indiaDay()<allocation.start_date||indiaDay()>allocation.end_date)fail('This project is outside its submission dates.',409);
    if(allocation.occupied>=allocation.share)fail('You have submitted your full project allocation.',409);
+   if(!await scheduledRemaining(task.campaign,user.id,allocation))fail('Your available project work for today is complete. More links are scheduled across the project duration.',409);
   }
   const cap=await get('SELECT daily_limit FROM portal_limits WHERE campaign=? AND portal=?',task.campaign,task.portal);
   const plan=await get('SELECT platform_plan FROM campaigns WHERE id=?',task.campaign);
+  const membership=await get('SELECT platforms FROM project_members WHERE campaign=? AND member=?',task.campaign,user.id);
+  if(!task.urgent_deadline&&membership?.platforms&&!JSON.parse(membership.platforms).includes(task.portal))fail('This platform is not assigned to you on this project.',403);
   if(!task.urgent_deadline && plan.platform_plan && !cap)fail('This platform is outside the project plan.');
   if(cap && await projectUsage(task.campaign,task.portal,plan.platform_plan?user.id:null)>=cap.daily_limit)fail(task.portal+' has reached its daily portal limit.',409);
   const link = field(data.link,'Live URL',1800);
@@ -507,9 +599,9 @@ const server = createServer(async (req,res) => {
     version:(await get('SELECT version FROM workspace_revision WHERE slot=1')).version,user, portals:Object.keys(portals),
     personalApproved:admin?undefined:Number((await get("SELECT COUNT(*) AS count FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.member=? AND s.status='Approved' AND s.created>=? AND s.created<?",user.id,sqlTime(Date.parse(month+'-01T00:00:00Z')-indiaOffset),sqlTime(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),1)-indiaOffset))).count),
     availability:admin?await memberAvailability():undefined,bookings:admin?await reservations():undefined,
-    members:admin ? await all("SELECT id,name,email,active,monthly_capacity FROM users WHERE role='team' ORDER BY name") : [],
+    members:admin ? await all("SELECT id,name,email,active,monthly_capacity,daily_capacity FROM users WHERE role='team' ORDER BY name") : [],
     drafts:admin?{}:Object.fromEntries((await all('SELECT campaign,contents FROM link_drafts WHERE member=?',user.id)).map(d=>[d.campaign,JSON.parse(d.contents)])),
-    today,
+    dailyRemaining:admin?null:await dailyRemaining(user.id),today,
     campaigns:await Promise.all((admin ? await all('SELECT * FROM campaigns ORDER BY demo DESC,id DESC') :
      await all('SELECT c.* FROM campaigns c WHERE EXISTS(SELECT 1 FROM project_members t WHERE t.campaign=c.id AND t.member=?) ORDER BY c.id DESC',user.id)
     ).map(async project=>{
@@ -519,16 +611,20 @@ const server = createServer(async (req,res) => {
      const goal=duration?{target:project.duration_target}:await get('SELECT target FROM monthly_targets WHERE campaign=? AND month=?',project.id,month);
      const limits=await all('SELECT portal,daily_limit FROM portal_limits WHERE campaign=?',project.id);
      const portalLimits=Object.fromEntries(limits.map(item=>[item.portal,item.daily_limit]));
-     const roster=(await all('SELECT member FROM project_members WHERE campaign=? ORDER BY member',project.id)).map(r=>r.member);
+     const rows=await all('SELECT member,allocation,platforms FROM project_members WHERE campaign=? ORDER BY member',project.id);
+     const roster=rows.map(r=>r.member);
+     const mine=rows.find(r=>r.member===user.id);
+     if(!admin&&mine?.platforms)for(const portal of Object.keys(portalLimits))if(!JSON.parse(mine.platforms).includes(portal))delete portalLimits[portal];
      const remaining={};
      if(project.platform_plan && !admin)for(const [portal,limit] of Object.entries(portalLimits))remaining[portal]=Math.max(0,limit-await projectUsage(project.id,portal,user.id));
      let personal;
      if(!admin){
       const mine=await get("SELECT COUNT(*) AS assigned,COUNT(CASE WHEN status='Approved' THEN 1 END) AS approved FROM tasks WHERE campaign=? AND member=? AND urgent_deadline IS NULL AND due>=? AND due<=?",project.id,user.id,from,to);
       const target=goal?Math.floor(goal.target/roster.length)+Number(roster.indexOf(user.id)<goal.target%roster.length):Number(mine.assigned);
-      personal={target,approved:Number(mine.approved)};
+      personal={target:rows.find(r=>r.member===user.id)?.allocation??target,approved:Number(mine.approved)};
+      if(duration)personal.availableToday=await scheduledRemaining(project.id,user.id,await durationAllocation(project.id,user.id));
      }
-     return {...project,personal,roster:admin?roster:undefined,portalLimits,remaining,monthlyTarget:goal?.target??null,monthlyRequired:Number(goal?.target??counts.total),monthlyApproved:Number(counts.approved)};
+     return {...project,personal,memberPlans:admin?Object.fromEntries(rows.map(r=>[r.member,{target:r.allocation,platforms:r.platforms?JSON.parse(r.platforms):null}])):undefined,roster:admin?roster:undefined,portalLimits,remaining,monthlyTarget:goal?.target??null,monthlyRequired:Number(goal?.target??counts.total),monthlyApproved:Number(counts.approved)};
     })),
     tasks:await all('SELECT t.*,c.client,c.title AS "campaignTitle",c.brief,u.name FROM tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY t.id DESC',...scope),
     submissions:await all('SELECT s.*, '+(admin?'EXISTS(SELECT 1 FROM submissions d WHERE d.canonical=s.canonical AND d.task<>s.task)':'FALSE')+' AS duplicate FROM submissions s JOIN tasks t ON t.id=s.task '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope)
