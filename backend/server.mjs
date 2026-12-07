@@ -316,13 +316,16 @@ const mutations = {
   await mutations.submit({task:task.id,link:data.link},user);
  },
  async editLink(data,user) {
-  const submission=await get('SELECT s.id,s.status,t.portal FROM submissions s JOIN tasks t ON t.id=s.task WHERE s.id=? AND t.member=?',Number(data.submission),user.id);
+  const submission=await get('SELECT s.id,s.task,s.status,t.status AS task_status,t.portal FROM submissions s JOIN tasks t ON t.id=s.task WHERE s.id=? AND t.member=?',Number(data.submission),user.id);
   if(!submission)fail('Submission unavailable.',404);
-  if(submission.status!=='Submitted')fail('Only links awaiting review can be edited.',409);
+  if(!['Submitted','Changes requested'].includes(submission.status)||submission.task_status!==submission.status)fail('This submission is no longer editable.',409);
+  const latest=await get('SELECT id FROM submissions WHERE task=? ORDER BY id DESC LIMIT 1',submission.task);
+  if(latest.id!==submission.id)fail('A newer submission already exists for this assignment.',409);
   const link=field(data.link,'Live URL',1800);
   const canonical=canonicalize(link,submission.portal);
   await checkDuplicate(canonical,submission.id);
-  await run('UPDATE submissions SET link=?,canonical=? WHERE id=?',link,canonical,submission.id);
+  await run("UPDATE submissions SET link=?,canonical=?,status='Submitted',feedback='' WHERE id=?",link,canonical,submission.id);
+  if(submission.status==='Changes requested')await run("UPDATE tasks SET status='Submitted' WHERE id=?",submission.task);
  },
  async saveDraft(data,user){
   const project=Number(data.project);

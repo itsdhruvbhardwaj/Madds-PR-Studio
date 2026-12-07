@@ -369,13 +369,17 @@ function projectSubmissions(){
  const capacity=project.platform_plan?Math.min(20,Object.values(project.remaining).reduce((a,b)=>a+b,0)):Math.min(20,[...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).length);
  const entry=capacity||state.drafts[project.id]?.length?linkEditor(project,portals,capacity):empty('No platforms currently have an open assignment for you in this project.');
  const submissions=state.submissions.filter(item=>tasks.has(item.task));
+ const latestByTask=new Map();
+ for(const item of submissions)latestByTask.set(item.task,Math.max(latestByTask.get(item.task)??0,item.id));
  const offset=historyPage*10;
  const rows=submissions.slice(offset,offset+10).map(item=>{
-  const edit=item.status==='Submitted'?'<details><summary>Edit link</summary>'+form('editLink','<input type="hidden" name="submission" value="'+item.id+'">'+input('Published link','link','type="url" maxlength="1800" value="'+escape(item.link)+'"'),'Save link')+'</details>':'';
-  return '<tr><td>'+escape(tasks.get(item.task).portal)+'</td><td><a target="_blank" rel="noopener noreferrer" href="'+escape(item.link)+'">Open link</a></td><td>'+badge(item.status)+(item.feedback?'<p>'+escape(item.feedback)+'</p>':'')+'</td><td>'+edit+'</td></tr>';
+  const revision=item.status==='Changes requested';
+  const editable=(revision||item.status==='Submitted')&&latestByTask.get(item.task)===item.id&&tasks.get(item.task).status===item.status;
+  const edit=editable?'<details><summary>'+(revision?'Edit and resubmit':'Edit link')+'</summary>'+form('editLink','<input type="hidden" name="submission" value="'+item.id+'">'+input('Published link','link','type="url" maxlength="1800" value="'+escape(item.link)+'"'),revision?'Resubmit for review':'Save link')+'</details>':'';
+  return '<tr><td>'+escape(tasks.get(item.task).portal)+'</td><td><a target="_blank" rel="noopener noreferrer" href="'+escape(item.link)+'">Open link</a></td><td>'+badge(item.status)+'</td><td>'+ (item.feedback?escape(item.feedback):'&mdash;')+'</td><td>'+edit+'</td></tr>';
  }).join('');
  const pages=submissions.length>10?'<div class="entry-actions"><button class="secondary" data-page="-1" '+(!historyPage?'disabled':'')+'>Previous</button><button class="secondary" data-page="1" '+(offset+10>=submissions.length?'disabled':'')+'>Next</button></div>':'';
- return panel('Submit a link',picker+monthlyProgress(project)+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
+ return panel('Submit a link',picker+monthlyProgress(project)+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Reviewer feedback</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
 }
 const navigationPaths={
  Overview:'M3 10l9-7 9 7 M5 9v12h5v-7h4v7h5V9',
