@@ -231,11 +231,27 @@ function campaigns(){
  const choices=memberRows(null);
  const platformFields=platformInputs({});
  const dates='<div class="project-dates">'+input('Start date','start','type="date" min="'+state.today+'" value="'+state.today+'"')+input('End date','end','type="date" min="'+state.today+'"')+'</div><output class="duration" aria-live="polite">Select an end date to see the duration.</output>';
- const fields=input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000)+dates+workingDaysField()+input('Required links for project duration','target','type="number" min="1" max="1000000"')+'<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><fieldset><legend>Required platforms</legend>'+platformFields+'</fieldset><fieldset><legend>Available members</legend>'+(choices||empty('No active members with available capacity this month.'))+'</fieldset>'+paceControls;
- const create='<details class="panel create-project"><summary>Create project</summary>'+form('campaigns',fields,'Create project')+'</details>';
- return create+'<div class="project-list project-board">'+state.campaigns.map(projectCard).join('')+'</div>';
+ const brief='<section class="setup-section"><h3>Project details</h3>'+input('Project name','title','maxlength="160"')+textarea('Project brief','brief',3000)+'</section>';
+ const schedule='<section class="setup-section"><h3>Schedule and target</h3>'+dates+'<div class="project-dates">'+workingDaysField()+input('Required links','target','type="number" min="1" max="1000000"')+'</div></section>';
+ const platforms='<section class="setup-section"><h3>Platforms and daily limits</h3><div class="setup-platforms">'+platformFields+'</div></section>';
+ const team='<section class="setup-section setup-team"><h3>Assign members</h3>'+choices+'</section>';
+ const fields='<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><div class="setup-grid"><div>'+brief+schedule+'</div><div>'+platforms+team+'</div></div>';
+ const create='<details class="panel create-project project-setup"><summary>Create project</summary><form data-action="campaigns">'+fields+'<div class="setup-footer">'+paceControls+'<button type="submit">Create project</button></div></form></details>';
+ const search='<label class="project-search">Find a project<input type="search" data-project-search placeholder="Search by project name"></label>';
+ const board=state.campaigns.map(project=>{
+  const meta=projectDates(project);
+  return '<details class="project-record" data-record="'+escape(project.title.toLowerCase())+'"><summary><span><strong>'+escape(project.title)+'</strong>'+meta+'</span><span class="record-count">'+project.monthlyApproved+' / '+project.monthlyRequired+' approved</span></summary>'+projectCard(project)+'</details>';
+ }).join('');
+ return create+'<section class="project-catalog">'+search+'<div class="project-records">'+board+'</div><p data-empty-projects '+(board?'hidden':'')+'>No projects found.</p></section>';
 
 }
+app.addEventListener('input',event=>{
+ if(!event.target.matches('[data-project-search]'))return;
+ const catalog=event.target.closest('.project-catalog');
+ const term=event.target.value.trim().toLowerCase();
+ for(const record of catalog.querySelectorAll('[data-record]'))record.hidden=!record.dataset.record.includes(term);
+ catalog.querySelector('[data-empty-projects]').hidden=Boolean(catalog.querySelector('[data-record]:not([hidden])'));
+});
 function assignments(){
  const groups=new Map();
  for(const task of state.tasks){
