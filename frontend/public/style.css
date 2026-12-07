@@ -172,3 +172,14 @@ tr[data-staff][hidden],.platform-picker[hidden],.platform-picker label[hidden] {
 .project-record .project-card>h2 {display:none}
 @media(max-width:1000px){.setup-grid{grid-template-columns:1fr}}
 @media(max-width:540px){.setup-section{padding:.75rem}.setup-section .project-dates{grid-template-columns:1fr}.setup-footer>button[type=submit]{width:100%}.project-record>summary{flex-wrap:wrap;gap:.5rem}}
+
+.submission-limits {margin:1rem 0;padding:.85rem 1rem;border:1px solid #e3ddeb;border-radius:.75rem;background:#fbfaff}
+.submission-limits h3 {margin:0;font-size:1rem}
+.submission-limits h3 small {color:#685a76;font-weight:500}
+.submission-limits p {margin:.35rem 0;font-size:.88rem}
+.submission-limits ul {display:flex;flex-wrap:wrap;gap:.4rem;padding:0;margin:.7rem 0;list-style:none}
+.quota-pill {display:inline-flex;align-items:center;gap:.45rem;padding:.35rem .65rem;border:1px solid #c4ddd6;border-radius:2rem;background:#f0faf5;color:#205448;font-size:.85rem;font-variant-numeric:tabular-nums}
+.quota-pill span {border-left:1px solid currentColor;padding-left:.45rem}
+.quota-full {color:#755710;background:#fff9e8;border-color:#e5d19b}
+
+.salary-amount {font-size:2rem;font-variant-numeric:tabular-nums;color:#55319c}

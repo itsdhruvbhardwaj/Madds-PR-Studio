@@ -83,6 +83,28 @@ const dayMs = 86400000;
 const indiaOffset = 330*60000;
 const sqlTime = ms=>new Date(ms).toISOString().slice(0,19).replace('T',' ');
 const indiaDay = ()=>new Date(Date.now()+indiaOffset).toISOString().slice(0,10);
+// Keep monthly earnings when a completed project is later deleted.
+await db.transaction(async()=>{
+ await db.exec("CREATE TABLE IF NOT EXISTS salary_months(member INTEGER NOT NULL REFERENCES users(id),month TEXT NOT NULL,approved INTEGER NOT NULL,PRIMARY KEY(member,month))");
+ if(await get("SELECT name FROM studio_settings WHERE name='salary_history_initialized'"))return;
+ const history=await all("SELECT t.member,s.created FROM submissions s JOIN tasks t ON t.id=s.task WHERE s.status='Approved'");
+ const totals=new Map();
+ for(const row of history){
+  const month=new Date(Date.parse(row.created.replace(' ','T')+'Z')+indiaOffset).toISOString().slice(0,7);
+  const key=row.member+'/'+month;
+  totals.set(key,(totals.get(key)||0)+1);
+ }
+ for(const [key,count] of totals){
+  const [member,month]=key.split('/');
+  await run('INSERT INTO salary_months(member,month,approved) VALUES(?,?,?)',Number(member),month,count);
+ }
+ await run("INSERT INTO studio_settings(name) VALUES('salary_history_initialized')");
+});
+function monthlySalary(month,approved){
+ const count=Number(approved);
+ const payable=Math.min(count,1000);
+ return {month,approved:count,payable,amount:payable*5};
+}
 async function projectUsage(id,portal,member) {
  const start=Date.parse(indiaDay()+'T00:00:00Z')-indiaOffset;
  const row=await get('SELECT COUNT(*) AS used FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.campaign=? AND s.created>=? AND s.created<?'+(portal?' AND t.portal=?':'')+(member?' AND t.member=?':''),id,sqlTime(start),sqlTime(start+dayMs),...(portal?[portal]:[]),...(member?[member]:[]));
@@ -201,9 +223,12 @@ function memberWindow(plan,joined){
 async function dailyRemaining(member){
  const account=await get('SELECT daily_capacity FROM users WHERE id=?',member);
  if(account.daily_capacity==null)return null;
+ return Math.max(0,account.daily_capacity-await dailySubmitted(member));
+}
+async function dailySubmitted(member){
  const start=Date.parse(indiaDay())-indiaOffset;
  const used=await get('SELECT COUNT(*) AS n FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.member=? AND s.created>=? AND s.created<?',member,sqlTime(start),sqlTime(start+dayMs));
- return Math.max(0,account.daily_capacity-Number(used.n));
+ return Number(used.n);
 }
 async function scheduledRemaining(project,member,allocation){
  const today=indiaDay();
@@ -540,6 +565,10 @@ const mutations = {
   const feedback = data.status === 'Approved' ? '' : field(data.feedback,'Feedback',1500);
   await run('UPDATE submissions SET status=?,feedback=? WHERE id=?',data.status,feedback,submission.id);
   await run('UPDATE tasks SET status=? WHERE id=?',data.status,submission.task);
+  if(data.status==='Approved'){
+   const task=await get('SELECT member FROM tasks WHERE id=?',submission.task);
+   await run('INSERT INTO salary_months(member,month,approved) VALUES(?,?,1) ON CONFLICT(member,month) DO UPDATE SET approved=salary_months.approved+1',task.member,indiaDay().slice(0,7));
+  }
  },
 };
 const files = {
@@ -593,7 +622,7 @@ const server = createServer(async (req,res) => {
     return json(res,200,{ok:true});
    }
   }
-  const findSessionUser=()=>get('SELECT u.id,u.name,u.role,u.email,u.monthly_capacity FROM users u JOIN oauth_sessions s ON s."user"=u.id WHERE s.token=? AND s.expires>? AND u.active=1 AND u.role=?',sessionHash(token),Date.now(),role);
+  const findSessionUser=()=>get('SELECT u.id,u.name,u.role,u.email,u.monthly_capacity,u.daily_capacity FROM users u JOIN oauth_sessions s ON s."user"=u.id WHERE s.token=? AND s.expires>? AND u.active=1 AND u.role=?',sessionHash(token),Date.now(),role);
   const user=await findSessionUser();
   if(!user?.email || (user.role==='admin')!==admins.has(user.email))fail('Sign in to continue.',401);
   if(req.method==='GET' && path==='/api/revision')return json(res,200,{...(await get('SELECT version FROM workspace_revision WHERE slot=1')),today:indiaDay()});
@@ -619,13 +648,15 @@ const server = createServer(async (req,res) => {
    const today=indiaDay();
    const month=today.slice(0,7);
    const scope = admin ? [] : [user.id];
+   const submittedToday=admin?null:await dailySubmitted(user.id);
    return json(res,200,{
     version:(await get('SELECT version FROM workspace_revision WHERE slot=1')).version,user, portals:Object.keys(portals),
+    salary:admin?undefined:(await all('SELECT month,approved FROM salary_months WHERE member=? ORDER BY month DESC',user.id)).map(row=>monthlySalary(row.month,row.approved)),
     personalApproved:admin?undefined:Number((await get("SELECT COUNT(*) AS count FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.member=? AND s.status='Approved' AND s.created>=? AND s.created<?",user.id,sqlTime(Date.parse(month+'-01T00:00:00Z')-indiaOffset),sqlTime(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),1)-indiaOffset))).count),
     availability:admin?await memberAvailability():undefined,bookings:admin?await reservations():undefined,
     members:admin ? await all("SELECT id,name,email,active,monthly_capacity,daily_capacity FROM users WHERE role='team' ORDER BY name") : [],
     drafts:admin?{}:Object.fromEntries((await all('SELECT campaign,contents FROM link_drafts WHERE member=?',user.id)).map(d=>[d.campaign,JSON.parse(d.contents)])),
-    dailyRemaining:admin?null:await dailyRemaining(user.id),today,
+    submittedToday,dailyRemaining:admin||user.daily_capacity==null?null:Math.max(0,user.daily_capacity-submittedToday),today,
     campaigns:await Promise.all((admin ? await all('SELECT * FROM campaigns ORDER BY demo DESC,id DESC') :
      await all('SELECT c.* FROM campaigns c WHERE EXISTS(SELECT 1 FROM project_members t WHERE t.campaign=c.id AND t.member=?) ORDER BY c.id DESC',user.id)
     ).map(async project=>{
@@ -639,8 +670,11 @@ const server = createServer(async (req,res) => {
      const roster=rows.map(r=>r.member);
      const mine=rows.find(r=>r.member===user.id);
      if(!admin&&mine?.platforms)for(const portal of Object.keys(portalLimits))if(!JSON.parse(mine.platforms).includes(portal))delete portalLimits[portal];
-     const remaining={};
-     if(project.platform_plan && !admin)for(const [portal,limit] of Object.entries(portalLimits))remaining[portal]=Math.max(0,limit-await projectUsage(project.id,portal,user.id));
+     const remaining={},usedToday={};
+     if(!admin)for(const [portal,limit] of Object.entries(portalLimits)){
+      usedToday[portal]=await projectUsage(project.id,portal,project.platform_plan?user.id:null);
+      remaining[portal]=Math.max(0,limit-usedToday[portal]);
+     }
      let personal;
      if(!admin){
       const mine=await get("SELECT COUNT(*) AS assigned,COUNT(CASE WHEN status='Approved' THEN 1 END) AS approved FROM tasks WHERE campaign=? AND member=? AND urgent_deadline IS NULL AND due>=? AND due<=?",project.id,user.id,from,to);
@@ -648,7 +682,7 @@ const server = createServer(async (req,res) => {
       personal={target:rows.find(r=>r.member===user.id)?.allocation??target,approved:Number(mine.approved)};
       if(duration)personal.availableToday=await scheduledRemaining(project.id,user.id,await durationAllocation(project.id,user.id));
      }
-     return {...project,personal,memberPlans:admin?Object.fromEntries(rows.map(r=>[r.member,{target:r.allocation,joined:r.joined_on,platforms:r.platforms?JSON.parse(r.platforms):null}])):undefined,roster:admin?roster:undefined,portalLimits,remaining,monthlyTarget:goal?.target??null,monthlyRequired:Number(goal?.target??counts.total),monthlyApproved:Number(counts.approved)};
+     return {...project,personal,memberPlans:admin?Object.fromEntries(rows.map(r=>[r.member,{target:r.allocation,joined:r.joined_on,platforms:r.platforms?JSON.parse(r.platforms):null}])):undefined,roster:admin?roster:undefined,portalLimits,remaining,usedToday,monthlyTarget:goal?.target??null,monthlyRequired:Number(goal?.target??counts.total),monthlyApproved:Number(counts.approved)};
     })),
     tasks:await all('SELECT t.*,c.client,c.title AS "campaignTitle",c.brief,u.name FROM tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY t.id DESC',...scope),
     submissions:await all('SELECT s.*, '+(admin?'EXISTS(SELECT 1 FROM submissions d WHERE d.canonical=s.canonical AND d.task<>s.task)':'FALSE')+' AS duplicate FROM submissions s JOIN tasks t ON t.id=s.task '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope)

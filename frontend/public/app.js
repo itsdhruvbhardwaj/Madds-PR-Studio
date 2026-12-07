@@ -498,11 +498,22 @@ app.addEventListener('toggle',event=>{
   field?.dispatchEvent(new Event('input',{bubbles:true}));
  }
 },true);
+function submissionLimits(project){
+ const limit=state.user.daily_capacity;
+ const total=limit==null?state.submittedToday+' submitted &middot; No daily cap':state.submittedToday+' / '+limit+' submitted';
+ const badges=Object.entries(project.portalLimits).map(([portal,max])=>{
+  const left=project.remaining[portal];
+  return '<li class="quota-pill'+(left===0?' quota-full':'')+'"><strong>'+escape(portal)+'</strong> '+project.usedToday[portal]+' / '+max+' <span>'+(left===0?'Limit reached':left+' left')+'</span></li>';
+ }).join('');
+ return '<section class="submission-limits" aria-label="Daily submission limits"><h3>Submission limits today <small>IST</small></h3><p>Across your projects &middot; '+total+'</p>'+
+ (badges?'<ul aria-label="'+(project.platform_plan?'Your platform limits':'Shared project platform limits')+'">'+badges+'</ul>':'')+
+ (project.personal?.availableToday!=null?'<p>Available by project schedule today &middot; '+project.personal.availableToday+'</p>':'')+'</section>';
+}
 function linkEditor(project,portals,capacity){
  const date=escape(state.today.split('-').reverse().join('/'));
  const saved=state.drafts[project.id]??[];
  const drafts=saved.length?saved:[{link:'',portal:''}];
- const row=drafts.map((draft,index)=>'<tr><td>'+date+'</td><td><span class="row-number">'+(index+1)+'</span></td><td><input required type="url" name="link" maxlength="1800" aria-label="Published link" placeholder="https://" value="'+escape(draft.link)+'"></td><td><select required name="portal" aria-label="Platform"><option value="">Select platform</option>'+portals.map(p=>'<option '+(p===draft.portal?'selected':'')+' value="'+escape(p)+'">'+escape(p)+'</option>').join('')+'</select></td><td><button type="button" class="secondary" data-remove '+(drafts.length===1?'hidden':'')+' aria-label="Remove row">&times;</button></td></tr>').join('');
+ const row=drafts.map((draft,index)=>'<tr><td>'+date+'</td><td><span class="row-number">'+(index+1)+'</span></td><td><input required type="url" name="link" maxlength="1800" aria-label="Published link" placeholder="https://" value="'+escape(draft.link)+'"></td><td><select required name="portal" aria-label="Platform"><option value="">Select platform</option>'+portals.map(p=>'<option '+(p===draft.portal?'selected':'')+' value="'+escape(p)+'">'+escape(p)+(project.portalLimits[p]!=null?' ('+project.usedToday[p]+'/'+project.portalLimits[p]+' submitted)':'')+'</option>').join('')+'</select></td><td><button type="button" class="secondary" data-remove '+(drafts.length===1?'hidden':'')+' aria-label="Remove row">&times;</button></td></tr>').join('');
  return '<form data-action="submitBatch" data-capacity="'+capacity+'"><input type="hidden" name="project" value="'+project.id+'"><div class="table-scroll"><table class="workspace-table link-editor"><thead><tr><th>Date</th><th>Sr.</th><th>Link</th><th>Platform</th><th></th></tr></thead><tbody>'+row+'</tbody></table></div><div class="entry-actions"><button type="button" class="secondary" data-add '+(capacity<=drafts.length?'disabled':'')+'>+ Add row</button><button type="submit">'+(drafts.length===1?'Submit link':'Submit '+drafts.length+' links')+'</button></div></form>';
 }
 function updateLinkRows(button){
@@ -546,9 +557,20 @@ function projectSubmissions(){
   return '<tr><td>'+escape(tasks.get(item.task).portal)+'</td><td><a target="_blank" rel="noopener noreferrer" href="'+escape(item.link)+'">Open link</a></td><td>'+badge(item.status)+'</td><td>'+ (item.feedback?escape(item.feedback):'&mdash;')+'</td><td>'+edit+'</td></tr>';
  }).join('');
  const pages=submissions.length>10?'<div class="entry-actions"><button class="secondary" data-page="-1" '+(!historyPage?'disabled':'')+'>Previous</button><button class="secondary" data-page="1" '+(offset+10>=submissions.length?'disabled':'')+'>Next</button></div>':'';
- return panel('Submit a link',picker+projectDates(project)+monthlyProgress(project)+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Reviewer feedback</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
+ return panel('Submit a link',picker+projectDates(project)+monthlyProgress(project)+submissionLimits(project)+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Reviewer feedback</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
+}
+function salary(){
+ const month=state.today.slice(0,7);
+ const current=state.salary.find(row=>row.month===month)||{approved:0,payable:0,amount:0};
+ const money=value=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(value);
+ const label=value=>new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(value+'-01T00:00:00Z'));
+ const past=state.salary.filter(row=>row.month<month);
+ const summary='<strong class="salary-amount">'+money(current.amount)+'</strong><p>'+current.approved+' approved links &middot; '+current.payable+' payable at '+money(5)+' each</p><p>Monthly maximum '+money(5000)+' for 1,000 approved links. The calendar month closes at midnight IST after its final day.</p>';
+ const history=past.map(row=>'<tr><th scope="row">'+label(row.month)+'</th><td>'+row.approved+'</td><td>'+row.payable+'</td><td>'+money(row.amount)+'</td></tr>').join('');
+ return panel(label(month)+' earnings to date',summary)+panel('Previous months',history?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Month</th><th>Approved links</th><th>Payable links</th><th>Salary</th></tr></thead><tbody>'+history+'</tbody></table></div>':empty('No previous monthly earnings.'));
 }
 const navigationPaths={
+ Salary:'M3 7h18v13H3z M3 7V5l14-2v4 M16 12h5v4h-5z',
  Overview:'M3 10l9-7 9 7 M5 9v12h5v-7h4v7h5V9',
  Projects:'M3 6h7l2 3h9v11H3z',
  Assignments:'M8 5H5v16h14V5h-3 M9 3h6v4H9z M8 12h8 M8 16h6',
@@ -563,7 +585,7 @@ function navigationIcon(item){
 }
 function render() {
  const admin=state.user.role==='admin';
- const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',state.tasks.filter(t=>t.urgent_deadline).map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(t.urgent_deadline.replace('T',' '))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Review queue':reviewQueue,'Team':team} : {'My Projects':myProjects,'My monthly progress':()=>panel('All projects',monthlyProgress({progressLabel:'Your monthly target',monthlyApproved:state.personalApproved,monthlyRequired:state.user.monthly_capacity})),'Submissions':projectSubmissions,'Urgent tasks':urgentTasks};
+ const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',state.tasks.filter(t=>t.urgent_deadline).map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(t.urgent_deadline.replace('T',' '))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Review queue':reviewQueue,'Team':team} : {'My Projects':myProjects,'My monthly progress':()=>panel('All projects',monthlyProgress({progressLabel:'Your monthly target',monthlyApproved:state.personalApproved,monthlyRequired:state.user.monthly_capacity})),'Submissions':projectSubmissions,'Urgent tasks':urgentTasks,'Salary':salary};
  const items=Object.keys(views);
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';
