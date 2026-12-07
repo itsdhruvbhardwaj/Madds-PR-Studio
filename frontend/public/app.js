@@ -140,7 +140,7 @@ function monthLabel(){
 }
 function memberProgress(project,selected=''){
  const month=state.today.slice(0,7);
- const tasks=state.tasks.filter(t=>!t.urgent_deadline && t.campaign===project.id && t.due.startsWith(month));
+ const tasks=state.tasks.filter(t=>!t.urgent_deadline && t.campaign===project.id && (project.duration_target!=null||t.due.startsWith(month)));
  const rows=project.roster.map((id,index)=>{
   if(selected && String(id)!==selected)return '';
   const member=state.members.find(m=>m.id===id);
@@ -149,7 +149,7 @@ function memberProgress(project,selected=''){
   const approved=assigned.filter(t=>t.status==='Approved').length;
   return '<tr><th scope="row">'+escape(member?.name)+'</th><td>'+approved+'</td><td>'+target+'</td><td>'+(target?Math.round(100*approved/target)+'%':'&mdash;')+'</td></tr>';
  }).join('');
- return '<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Approved</th><th>Monthly target</th><th>Progress</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+ return '<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Approved</th><th>Target</th><th>Progress</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function projectTeam(project){
  const members=state.members.filter(m=>project.roster.includes(m.id));
@@ -175,10 +175,16 @@ function urgentTasks(){
  }).join('');
  return projects||empty('No urgent requests for your projects.');
 }
+function availableFor(member,start,end,exclude){
+ const own=state.bookings.filter(row=>row.member===member.id&&row.project!==exclude&&row.start<=end&&row.end>=start);
+ if(own.some(row=>row.finished))return 0;
+ const peak=Math.max(0,...own.map(row=>own.filter(other=>other.start<=row.start&&other.end>=row.start).reduce((sum,item)=>sum+item.amount,0)));
+ return Math.max(0,member.monthly_capacity-peak);
+}
 function projectCard(project){
- const available=state.members.filter(m=>m.active&&(state.availability[m.id]??800)>0&&!project.roster.includes(m.id));
+ const available=state.members.filter(m=>m.active&&availableFor(m,project.start_date||state.today,project.end_date||state.today,project.id)>0&&!project.roster.includes(m.id));
  const checks=available.map(m=>'<label class="platform-option"><input type="checkbox" name="members" value="'+m.id+'">'+escape(m.name)+'</label>').join('');
- const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label>Required links for '+monthLabel()+'<input name="target" type="number" min="1" max="1000000" placeholder="Use assignments due this month" value="'+escape(project.monthlyTarget??'')+'"></label><fieldset><legend>Platforms and daily limits</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset><legend>Add members</legend>'+(checks||empty('No additional members available.'))+'</fieldset>';
+ const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label>'+ (project.duration_target!=null?'Required links for project duration':'Required links for '+monthLabel())+'<input name="target" type="number" min="1" max="1000000" placeholder="Use assignments due this month" value="'+escape(project.monthlyTarget??'')+'"></label><fieldset><legend>Platforms and daily limits</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset><legend>Add members</legend>'+(checks||empty('No additional members available.'))+'</fieldset>';
  const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields,'Save project changes')+'</details>'+urgentTaskForm(project)+'</div>';
  return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(project.start_date)+' to '+escape(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+monthlyProgress(project)+projectTeam(project)+'<button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'<details class="delete-project"><summary>Delete project</summary><p>This permanently deletes the project, assignments, drafts and submitted links.</p>'+form('deleteProject','<input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"'),'Delete project permanently')+'</details></section>';
 }
@@ -192,11 +198,11 @@ function platformInputs(limits){
  }).join('');
 }
 function campaigns(){
- const members=state.members.filter(m=>m.active&&(state.availability[m.id]??800)>0);
- const choices=members.map(m=>'<label class="platform-option"><input type="checkbox" name="members" value="'+m.id+'">'+escape(m.name)+' ('+(state.availability[m.id]??800)+' available)</label>').join('');
+ const members=state.members.filter(m=>m.active);
+ const choices=members.map(m=>'<label class="platform-option"><input type="checkbox" name="members" value="'+m.id+'">'+escape(m.name)+' <span data-free></span></label>').join('');
  const platformFields=platformInputs({});
  const dates='<div class="project-dates">'+input('Start date','start','type="date" min="'+state.today+'" value="'+state.today+'"')+input('End date','end','type="date" min="'+state.today+'"')+'</div><output class="duration" aria-live="polite">Select an end date to see the duration.</output>';
- const fields=input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000)+dates+input('Required links for '+monthLabel(),'target','type="number" min="1" max="1000000"')+'<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><fieldset><legend>Required platforms</legend>'+platformFields+'</fieldset><fieldset><legend>Available members</legend>'+(choices||empty('No active members with available capacity this month.'))+'</fieldset><output class="staffing">Select platforms to calculate staffing for the remaining calendar days.</output>';
+ const fields=input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000)+dates+input('Required links for project duration','target','type="number" min="1" max="1000000"')+'<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><fieldset><legend>Required platforms</legend>'+platformFields+'</fieldset><fieldset><legend>Available members</legend>'+(choices||empty('No active members with available capacity this month.'))+'</fieldset><output class="staffing">Choose dates and platforms to calculate staffing.</output><button type="button" class="secondary" data-apply-pace hidden>Apply suggested daily limits</button>';
  const create='<details class="panel create-project"><summary>Create project</summary>'+form('campaigns',fields,'Create project')+'</details>';
  return create+'<div class="project-list project-board">'+state.campaigns.map(projectCard).join('')+'</div>';
 
@@ -225,12 +231,37 @@ function monthlyProgress(project){
  const target=project.personal?.target??project.monthlyRequired;
  const label=project.progressLabel??(project.personal?'Your project share':'Project progress');
  const percent=target?Math.min(100,Math.round(100*approved/target)):0;
- return '<div class="monthly-progress"><div class="task-top"><span>'+label+' &middot; '+monthLabel()+'</span><strong>'+percent+'%</strong></div><progress value="'+percent+'" max="100" aria-label="'+label+'"></progress><p>'+approved+' of '+target+' required links approved</p></div>';
+ return '<div class="monthly-progress"><div class="task-top"><span>'+label+' &middot; '+(project.duration_target!=null?'Full project duration':monthLabel())+'</span><strong>'+percent+'%</strong></div><progress value="'+percent+'" max="100" aria-label="'+label+'"></progress><p>'+approved+' of '+target+' required links approved</p></div>';
+}
+function platformProgress(project){
+ const tasks=state.tasks.filter(task=>task.campaign===project.id && task.member===state.user.id && !task.urgent_deadline &&
+  (project.duration_target!=null ? task.due>=project.start_date && task.due<=project.end_date : task.due.startsWith(state.today.slice(0,7))));
+ const limits=project.portalLimits||{};
+ const platforms=[...new Set([...Object.keys(limits),...tasks.map(task=>task.portal)])].sort();
+ if(!platforms.length)return '';
+ const weighted=project.platform_plan && project.monthlyTarget!=null && Object.keys(limits).length>0;
+ const weight=Object.values(limits).reduce((sum,n)=>sum+Number(n),0);
+ const cards=platforms.map(portal=>{
+  const assigned=tasks.filter(task=>task.portal===portal);
+  const numerator=project.personal.target*(limits[portal]||0);
+  return {portal,approved:assigned.filter(task=>task.status==='Approved').length,
+   target:weighted?Math.floor(numerator/weight):assigned.length,remainder:weighted?numerator%weight:0};
+ });
+ if(weighted){
+  const leftover=project.personal.target-cards.reduce((sum,card)=>sum+card.target,0);
+  [...cards].sort((a,b)=>b.remainder-a.remainder).slice(0,leftover).forEach(card=>card.target++);
+ }
+ return '<section class="member-platforms"><h3>Platform targets</h3>'+
+ (weighted?'<p>Planned split of your project share, based on daily platform limits.</p>':'')+
+ '<div class="platform-grid">'+cards.map(({portal,target,approved})=>{
+  const percent=target?Math.min(100,Math.round(100*approved/target)):0;
+  return '<div class="platform-tile"><strong>'+escape(portal)+'</strong><span>'+(target?percent+'%':'&mdash;')+'</span><div><b>'+approved+'</b> / '+target+' approved</div><progress aria-label="'+escape(portal)+' progress" value="'+percent+'" max="100"></progress></div>';
+ }).join('')+'</div></section>';
 }
 function myProjects(){
  if(!state.campaigns.length)return panel('Assigned projects',empty('Projects appear here after an admin assigns you work.'));
  return '<div class="member-projects">'+state.campaigns.map(project=>{
-  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+monthlyProgress(project)+'<button data-project="'+project.id+'">'+(state.drafts[project.id]?.length?'Resume draft':'Submit a link')+'</button></article>';
+  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+monthlyProgress(project)+platformProgress(project)+'<button data-project="'+project.id+'">'+(state.drafts[project.id]?.length?'Resume draft':'Submit a link')+'</button></article>';
  }).join('')+'</div>';
 }
 let teamSearch='';
@@ -249,7 +280,7 @@ function directoryRows(){
   return '<tr><th scope="row">'+escape(m.name)+'</th><td>'+escape(m.email||'Email pending')+'</td><td>'+(m.active?'Active':'Revoked')+'</td><td>'+m.monthly_capacity+'</td><td><details><summary>Manage</summary>'+target+access+'</details></td></tr>';
  }).join('');
  const pages=matches.length>size?'<div class="review-pages"><span>'+ (start+1)+'&ndash;'+Math.min(start+size,matches.length)+' of '+matches.length+'</span><button class="secondary" data-team-page="-1" '+(!start?'disabled':'')+'>Previous</button><button class="secondary" data-team-page="1" '+(start+size>=matches.length?'disabled':'')+'>Next</button></div>':'';
- return '<div class="table-scroll"><table class="workspace-table team-directory"><thead><tr><th>Name</th><th>Google email</th><th>Access</th><th>Monthly target</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages;
+ return '<div class="table-scroll"><table class="workspace-table team-directory"><thead><tr><th>Name</th><th>Google email</th><th>Access</th><th>Target</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages;
 }
 function team(){
  const existing=state.members.filter(member=>!member.email);
@@ -293,6 +324,15 @@ function queueDraft(project,rows){
  clearTimeout(draftTimer);
  draftTimer=setTimeout(flushDraft,450);
 }
+app.addEventListener('click',event=>{
+ const button=event.target.closest('[data-apply-pace]');
+ if(!button)return;
+ const limits=Array.from(button.form.querySelectorAll('[data-plan-limit]:enabled'));
+ const total=Number(button.dataset.total);
+ // Split catch-up capacity evenly. Admins can adjust the platform mix afterwards.
+ limits.forEach((input,index)=>{input.value=Math.floor(total/limits.length)+Number(index<total%limits.length);});
+ limits[0]?.dispatchEvent(new Event('input',{bubbles:true}));
+});
 function captureDraft(form){
  const rows=Array.from(form.querySelector('tbody').rows,row=>({link:row.querySelector('input').value,portal:row.querySelector('select').value}));
  queueDraft(projectId,rows.length===1&&!rows[0].link&&!rows[0].portal?[]:rows);
@@ -311,21 +351,33 @@ app.addEventListener('input',event=>{
  end.min=start.value||state.today;
  const duration=start.validity.valid && end.validity.valid?inclusiveDays(start.value,end.value):0;
  form.querySelector('.duration').textContent=duration?'Duration: '+duration+(duration===1?' calendar day':' calendar days'):'Choose a valid start and end date.';
- const [year,month]=state.today.split('-').map(Number);
- const monthEnd=new Date(Date.UTC(year,month,0)).toISOString().slice(0,10);
- const days=duration?inclusiveDays(start.value,end.value<monthEnd?end.value:monthEnd):0;
- const perMember=Math.min(800,days*daily);
+ const weeklyOff=Math.floor(duration/7);
+ const leave=Math.floor(duration/30);
+ const days=duration-weeklyOff-leave;
  const boxes=Array.from(form.querySelectorAll('[name=members]'));
- const slots=box=>Math.min(days*daily,state.availability[box.value]??800);
- const selected=boxes.filter(box=>box.checked).reduce((n,box)=>n+slots(box),0);
- let gap=Math.max(0,target-selected),additional=0;
- for(const free of boxes.filter(box=>!box.checked).map(slots).sort((a,b)=>b-a)){
-  if(!gap||!free)break;
-  gap=Math.max(0,gap-free);additional++;
+ for(const box of boxes){
+  const member=state.members.find(m=>m.id===Number(box.value));
+  const free=availableFor(member,start.value||state.today,end.value||start.value||state.today);
+  box.disabled=free===0;
+  if(box.disabled)box.checked=false;
+  box.closest('label').querySelector('[data-free]').textContent='('+free+' available)';
+  box.dataset.capacity=free;
  }
- form.querySelector('.staffing').textContent=duration && !days?'There are no scheduled days in the current target month.':target&&perMember?
-  daily+' links per member/day over '+days+' scheduled days this month. Minimum team: '+Math.ceil(target/perMember)+'. Selected capacity: '+selected+' links. Additional members needed: '+(additional+Math.ceil(gap/perMember))+(gap?' (includes '+Math.ceil(gap/perMember)+' more at full availability).':'.'):
-  'Enter a target and select platforms with positive daily limits.';
+ const selected=boxes.filter(box=>box.checked);
+
+ const output=form.querySelector('.staffing');
+ const apply=form.querySelector('[data-apply-pace]');
+ apply.hidden=true;
+ if(!days||!target||!daily){output.textContent='Choose dates, a target and platform limits to plan the workload.';return;}
+ const share=selected.length?Math.ceil(target/selected.length):0;
+ const pace=Math.ceil(share/days);
+ const suggested=Math.ceil(pace*1.25);
+ const limits=Array.from(form.querySelectorAll('[data-plan-limit]:enabled'));
+ const proposed=Math.max(limits.length,suggested);
+ apply.hidden=!share||proposed>1000*limits.length;
+ apply.dataset.total=proposed;
+ const short=selected.sort((a,b)=>Number(a.value)-Number(b.value)).filter((box,index)=>Number(box.dataset.capacity)<Math.floor(target/selected.length)+Number(index<target%selected.length)).length;
+ output.textContent=(short?'Selected members have insufficient capacity for the proposed split. ':'')+days+' flexible workdays ('+weeklyOff+' weekly days off and '+leave+' paid leave). At the selected platform limits, each member can submit up to '+daily+' links per day. '+(share?'Largest member share: '+share+' links. Planned pace: '+pace+'/workday. Suggested combined daily limit: '+proposed+' for catch-up. Earliest finish at current limits: '+Math.ceil(share/daily)+' working days. '+(pace>daily?'Increase the limits or add members to meet the deadline.':''):'Select members to calculate their pace.');
 
 });
 app.addEventListener('input',event=>{

@@ -13,14 +13,14 @@ export async function projectWorkbook(project, today, goal, tasks, submissions) 
   return ws;
  }
  const month = today.slice(0,7);
- const monthly = tasks.filter(t => !t.urgent_deadline && t.due.startsWith(month));
+ const monthly = tasks.filter(t => !t.urgent_deadline && (project.duration_target!=null||t.due.startsWith(month)));
  const approved = monthly.filter(t => t.status==='Approved').length;
- const target = goal?.target ?? monthly.length;
+ const target = project.duration_target ?? goal?.target ?? monthly.length;
  const summary = sheet('Project progress',[['Metric',42],['Value',70]]);
- summary.addRows([['Project',project.title],['Reporting date (IST)',today],['Target month',month],
-  ['Project start',project.start_date],['Project end',project.end_date],['Monthly required links',target],
-  ['Approved regular assignments due this month',approved],['Remaining to target',Math.max(0,target-approved)],
-  ['Monthly target completion',target?approved/target:null],['Submission records (all dates)',submissions.length]]);
+ summary.addRows([['Project',project.title],['Reporting date (IST)',today],['Target period',project.duration_target!=null?'Full project duration':month],
+  ['Project start',project.start_date],['Project end',project.end_date],['Required links',target],
+  ['Approved regular assignments in period',approved],['Remaining to target',Math.max(0,target-approved)],
+  ['Target completion',target?approved/target:null],['Submission records (all dates)',submissions.length]]);
  summary.getCell('B10').numFmt='0.0%';
  const breakdown = sheet('Platforms',[['Platform (all dates)',28],['Submission records',22],['Approved',16],['Awaiting review',20],['Changes requested',22],['Rejected',16]]);
  const platforms = new Map();
