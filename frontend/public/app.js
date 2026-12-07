@@ -205,6 +205,13 @@ function projectCard(project){
  const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields+paceControls,'Save project changes')+'</details>'+urgentTaskForm(project)+'</div>';
  return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(project.start_date)+' to '+escape(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+monthlyProgress(project)+projectTeam(project)+'<button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'<div class="delete-project"><button type="button" class="delete-trigger" data-delete-dialog aria-haspopup="dialog">Delete project</button><dialog class="delete-dialog" aria-labelledby="delete-title-'+project.id+'"><h2 id="delete-title-'+project.id+'">Delete '+escape(project.title)+'?</h2><p>This permanently deletes this project and its assignments, drafts and submitted links.</p><form data-action="deleteProject"><input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"')+'<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="confirm-delete" disabled>Delete permanently</button></div></form></dialog></div></section>';
 }
+function projectDates(project){
+ const {start_date:start,end_date:end}=project;
+ if(!start||!end)return '<p>Project dates have not been set.</p>';
+ const format=new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+ const days=inclusiveDays(start,end);
+ return '<p>Project duration &middot; '+format.format(new Date(start))+' to '+format.format(new Date(end))+' &middot; '+days+' calendar '+(days===1?'day':'days')+'</p>';
+}
 function inclusiveDays(start,end){
  return Math.max(0,(Date.parse(end)-Date.parse(start))/86400000+1)||0;
 }
@@ -284,7 +291,7 @@ function platformProgress(project,member=state.user.id){
 function myProjects(){
  if(!state.campaigns.length)return panel('Assigned projects',empty('Projects appear here after an admin assigns you work.'));
  return '<div class="member-projects">'+state.campaigns.map(project=>{
-  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+monthlyProgress(project)+platformProgress(project)+'<button data-project="'+project.id+'">'+(state.drafts[project.id]?.length?'Resume draft':'Submit a link')+'</button></article>';
+  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+projectDates(project)+monthlyProgress(project)+platformProgress(project)+'<button data-project="'+project.id+'">'+(state.drafts[project.id]?.length?'Resume draft':'Submit a link')+'</button></article>';
  }).join('')+'</div>';
 }
 let teamSearch='';
@@ -509,7 +516,7 @@ function projectSubmissions(){
   return '<tr><td>'+escape(tasks.get(item.task).portal)+'</td><td><a target="_blank" rel="noopener noreferrer" href="'+escape(item.link)+'">Open link</a></td><td>'+badge(item.status)+'</td><td>'+ (item.feedback?escape(item.feedback):'&mdash;')+'</td><td>'+edit+'</td></tr>';
  }).join('');
  const pages=submissions.length>10?'<div class="entry-actions"><button class="secondary" data-page="-1" '+(!historyPage?'disabled':'')+'>Previous</button><button class="secondary" data-page="1" '+(offset+10>=submissions.length?'disabled':'')+'>Next</button></div>':'';
- return panel('Submit a link',picker+monthlyProgress(project)+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Reviewer feedback</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
+ return panel('Submit a link',picker+projectDates(project)+monthlyProgress(project)+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Reviewer feedback</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
 }
 const navigationPaths={
  Overview:'M3 10l9-7 9 7 M5 9v12h5v-7h4v7h5V9',
