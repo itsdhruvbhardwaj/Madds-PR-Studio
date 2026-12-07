@@ -120,3 +120,13 @@ body.team-theme{
 .platform-tile div,.platform-tile progress { grid-column: 1 / -1; }
 .platform-tile b { font-size: 1.35rem; }
 .platform-tile progress { width: 100%; height: .45rem; accent-color: #6740be; }
+
+button.delete-trigger { background: white; color: #9d2828; border: 1px solid #cd9393; }
+button.delete-trigger:hover { background: #fff0f0; }
+.delete-dialog { width: min(28rem, 90vw); box-sizing: border-box; padding: 1.5rem; border: 1px solid #ded8e7; border-radius: 1rem; color: #241e30; }
+.delete-dialog::backdrop { background: rgb(24 16 37 / 52%); }
+.delete-dialog h2 { margin-top: 0; overflow-wrap: anywhere; }
+.dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; }
+button.confirm-delete { background: #a32929; color: white; }
+.delete-error { color: #982828; }
+.delete-error:empty { display: none; }

@@ -181,12 +181,17 @@ function availableFor(member,start,end,exclude){
  const peak=Math.max(0,...own.map(row=>own.filter(other=>other.start<=row.start&&other.end>=row.start).reduce((sum,item)=>sum+item.amount,0)));
  return Math.max(0,member.monthly_capacity-peak);
 }
+function workingDaysField(value='',max=''){
+ return '<label>Working days<input type="number" name="workingDays" min="1" '+(max?'max="'+max+'"':'')+' value="'+(value??'')+'" placeholder="Use suggested workdays"></label>';
+}
+const paceControls='<output class="staffing" aria-live="polite">Choose dates and platforms to calculate staffing.</output><button type="button" class="secondary" data-apply-pace hidden>Apply suggested daily limits</button>';
 function projectCard(project){
  const available=state.members.filter(m=>m.active&&availableFor(m,project.start_date||state.today,project.end_date||state.today,project.id)>0&&!project.roster.includes(m.id));
  const checks=available.map(m=>'<label class="platform-option"><input type="checkbox" name="members" value="'+m.id+'">'+escape(m.name)+'</label>').join('');
- const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label>'+ (project.duration_target!=null?'Required links for project duration':'Required links for '+monthLabel())+'<input name="target" type="number" min="1" max="1000000" placeholder="Use assignments due this month" value="'+escape(project.monthlyTarget??'')+'"></label><fieldset><legend>Platforms and daily limits</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset><legend>Add members</legend>'+(checks||empty('No additional members available.'))+'</fieldset>';
- const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields,'Save project changes')+'</details>'+urgentTaskForm(project)+'</div>';
- return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(project.start_date)+' to '+escape(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+monthlyProgress(project)+projectTeam(project)+'<button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'<details class="delete-project"><summary>Delete project</summary><p>This permanently deletes the project, assignments, drafts and submitted links.</p>'+form('deleteProject','<input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"'),'Delete project permanently')+'</details></section>';
+ const duration=inclusiveDays(project.start_date,project.end_date)||new Date(Date.UTC(Number(state.today.slice(0,4)),Number(state.today.slice(5,7)),0)).getUTCDate();
+ const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label>'+ (project.duration_target!=null?'Required links for project duration':'Required links for '+monthLabel())+'<input name="target" type="number" min="1" max="1000000" placeholder="Use assignments due this month" value="'+escape(project.monthlyTarget??'')+'"></label>'+workingDaysField(project.working_days,duration)+'<fieldset><legend>Platforms and daily limits</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset><legend>Add members</legend>'+(checks||empty('No additional members available.'))+'</fieldset>';
+ const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields+paceControls,'Save project changes')+'</details>'+urgentTaskForm(project)+'</div>';
+ return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(project.start_date)+' to '+escape(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+monthlyProgress(project)+projectTeam(project)+'<button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'<div class="delete-project"><button type="button" class="delete-trigger" data-delete-dialog aria-haspopup="dialog">Delete project</button><dialog class="delete-dialog" aria-labelledby="delete-title-'+project.id+'"><h2 id="delete-title-'+project.id+'">Delete '+escape(project.title)+'?</h2><p>This permanently deletes this project and its assignments, drafts and submitted links.</p><form data-action="deleteProject"><input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"')+'<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="confirm-delete" disabled>Delete permanently</button></div></form></dialog></div></section>';
 }
 function inclusiveDays(start,end){
  return Math.max(0,(Date.parse(end)-Date.parse(start))/86400000+1)||0;
@@ -202,7 +207,7 @@ function campaigns(){
  const choices=members.map(m=>'<label class="platform-option"><input type="checkbox" name="members" value="'+m.id+'">'+escape(m.name)+' <span data-free></span></label>').join('');
  const platformFields=platformInputs({});
  const dates='<div class="project-dates">'+input('Start date','start','type="date" min="'+state.today+'" value="'+state.today+'"')+input('End date','end','type="date" min="'+state.today+'"')+'</div><output class="duration" aria-live="polite">Select an end date to see the duration.</output>';
- const fields=input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000)+dates+input('Required links for project duration','target','type="number" min="1" max="1000000"')+'<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><fieldset><legend>Required platforms</legend>'+platformFields+'</fieldset><fieldset><legend>Available members</legend>'+(choices||empty('No active members with available capacity this month.'))+'</fieldset><output class="staffing">Choose dates and platforms to calculate staffing.</output><button type="button" class="secondary" data-apply-pace hidden>Apply suggested daily limits</button>';
+ const fields=input('Project name','title','maxlength="160"')+textarea('Brief','brief',3000)+dates+workingDaysField()+input('Required links for project duration','target','type="number" min="1" max="1000000"')+'<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><fieldset><legend>Required platforms</legend>'+platformFields+'</fieldset><fieldset><legend>Available members</legend>'+(choices||empty('No active members with available capacity this month.'))+'</fieldset>'+paceControls;
  const create='<details class="panel create-project"><summary>Create project</summary>'+form('campaigns',fields,'Create project')+'</details>';
  return create+'<div class="project-list project-board">'+state.campaigns.map(projectCard).join('')+'</div>';
 
@@ -343,19 +348,24 @@ app.addEventListener('input',event=>{
   limit.disabled=!event.target.checked;
   limit.parentElement.hidden=limit.disabled;
  }
- const form=event.target.closest('form[data-action="campaigns"]');
+ const form=event.target.closest('form[data-action="campaigns"],form[data-action="editProject"]');
  if(!form)return;
  const target=Number(form.elements.target.value);
  const daily=Array.from(form.querySelectorAll('[data-plan-limit]:enabled')).reduce((sum,input)=>sum+(input.validity.valid?Number(input.value):0),0);
  const start=form.elements.start,end=form.elements.end;
- end.min=start.value||state.today;
- const duration=start.validity.valid && end.validity.valid?inclusiveDays(start.value,end.value):0;
- form.querySelector('.duration').textContent=duration?'Duration: '+duration+(duration===1?' calendar day':' calendar days'):'Choose a valid start and end date.';
- const weeklyOff=Math.floor(duration/7);
- const leave=Math.floor(duration/30);
- const days=duration-weeklyOff-leave;
+ const project=form.elements.campaign?state.campaigns.find(p=>p.id===Number(form.elements.campaign.value)):null;
+ if(start)end.min=start.value||state.today;
+ const field=form.elements.workingDays;
+ const duration=project?Number(field.max):(start.validity.valid&&end.validity.valid?inclusiveDays(start.value,end.value):0);
+ if(duration)field.max=duration;else field.removeAttribute('max');
+ const suggestedDays=duration-Math.floor(duration/7)-Math.floor(duration/30);
+ field.placeholder=duration?String(suggestedDays):'Choose project dates';
+ const days=field.validity.valid?(field.value?Number(field.value):suggestedDays):0;
+ const summary=days?duration+' calendar days: '+days+' working days and '+(duration-days)+' buffer days. ':'Choose working days within the project duration. ';
+ if(!project)form.querySelector('.duration').textContent=summary;
  const boxes=Array.from(form.querySelectorAll('[name=members]'));
  for(const box of boxes){
+  if(project)continue;
   const member=state.members.find(m=>m.id===Number(box.value));
   const free=availableFor(member,start.value||state.today,end.value||start.value||state.today);
   box.disabled=free===0;
@@ -369,21 +379,28 @@ app.addEventListener('input',event=>{
  const apply=form.querySelector('[data-apply-pace]');
  apply.hidden=true;
  if(!days||!target||!daily){output.textContent='Choose dates, a target and platform limits to plan the workload.';return;}
- const share=selected.length?Math.ceil(target/selected.length):0;
+ const count=selected.length+(project?.roster.length||0);
+ const share=count?Math.ceil(target/count):0;
  const pace=Math.ceil(share/days);
  const suggested=Math.ceil(pace*1.25);
  const limits=Array.from(form.querySelectorAll('[data-plan-limit]:enabled'));
  const proposed=Math.max(limits.length,suggested);
  apply.hidden=!share||proposed>1000*limits.length;
  apply.dataset.total=proposed;
- const short=selected.sort((a,b)=>Number(a.value)-Number(b.value)).filter((box,index)=>Number(box.dataset.capacity)<Math.floor(target/selected.length)+Number(index<target%selected.length)).length;
- output.textContent=(short?'Selected members have insufficient capacity for the proposed split. ':'')+days+' flexible workdays ('+weeklyOff+' weekly days off and '+leave+' paid leave). At the selected platform limits, each member can submit up to '+daily+' links per day. '+(share?'Largest member share: '+share+' links. Planned pace: '+pace+'/workday. Suggested combined daily limit: '+proposed+' for catch-up. Earliest finish at current limits: '+Math.ceil(share/daily)+' working days. '+(pace>daily?'Increase the limits or add members to meet the deadline.':''):'Select members to calculate their pace.');
+ const short=!project&&selected.sort((a,b)=>Number(a.value)-Number(b.value)).filter((box,index)=>Number(box.dataset.capacity)<Math.floor(target/selected.length)+Number(index<target%selected.length)).length;
+ output.textContent=(short?'Selected members have insufficient capacity for the proposed split. ':'')+(project?summary:'')+'At the selected platform limits, each member can submit up to '+daily+' links per day. '+(share?'Largest member share: '+share+' links. Planned pace: '+pace+'/workday. Suggested combined daily limit: '+proposed+' for catch-up. Earliest finish at current limits: '+Math.ceil(share/daily)+' working days. '+(pace>daily?'Increase the limits or add members to meet the deadline.':''):'Select members to calculate their pace.');
 
 });
 app.addEventListener('input',event=>{
  const form=event.target.closest('form[data-action="submitBatch"]');
  if(form&&!pending)captureDraft(form);
 });
+app.addEventListener('toggle',event=>{
+ if(event.target.open){
+  const field=event.target.querySelector('form[data-action="editProject"] [name="workingDays"]');
+  field?.dispatchEvent(new Event('input',{bubbles:true}));
+ }
+},true);
 function linkEditor(project,portals,capacity){
  const date=escape(state.today.split('-').reverse().join('/'));
  const saved=state.drafts[project.id]??[];
@@ -462,7 +479,7 @@ function render() {
 }
 let refreshing=false;
 function editingWorkspace(){
- return pending||app.contains(document.activeElement)&&document.activeElement.matches('input,select,textarea')||
+ return pending||!!app.querySelector("dialog[open]")||app.contains(document.activeElement)&&document.activeElement.matches('input,select,textarea')||
   [...app.querySelectorAll('form[data-edited]')].some(form=>form.getClientRects().length>0)||!!app.querySelector('details[open]');
 }
 async function refreshWorkspace(){
@@ -568,6 +585,23 @@ document.addEventListener('change',async event=>{
  if(id==='workspace-project'){projectId=event.target.value;historyPage=0;message('');render();document.querySelector('#workspace-project')?.focus();}
  if(event.target.id==='status-filter'){filter=event.target.value;render();document.querySelector('#status-filter').focus();}
 });
+app.addEventListener('click',event=>{
+ const trigger=event.target.closest('[data-delete-dialog]');
+ if(trigger){
+  const dialog=trigger.nextElementSibling;
+  dialog.querySelector('form').reset();
+  dialog.querySelector('.confirm-delete').disabled=true;
+  dialog.querySelector('.delete-error').textContent='';
+  dialog.showModal();
+ }
+ if(event.target.closest('[data-cancel-delete]'))event.target.closest('dialog').close();
+});
+app.addEventListener('input',event=>{
+ const form=event.target.closest('form[data-action="deleteProject"]');
+ if(!form)return;
+ const project=state.campaigns.find(item=>String(item.id)===form.elements.campaign.value);
+ form.querySelector('.confirm-delete').disabled=form.elements.confirmation.value!==project?.title;
+});
 app.addEventListener('submit',async event=>{
  event.preventDefault();
  if(pending)return;
@@ -590,11 +624,12 @@ app.addEventListener('submit',async event=>{
  try {
   if(action==='submitBatch'){await flushDraft();form.inert=true;}
   await request(action,data);
+  if(action==='deleteProject')form.closest('dialog').close();
   if(action==='submitBatch'){try{localStorage.removeItem(draftKey(data.project));}catch{}}
 
   await load();
   message(action==='submitBatch'?(data.rows.length===1?'Link submitted for review.':data.rows.length+' links submitted for review.'):action==='editLink'?'Link updated.':action==='review'?'Review saved.':action==='members'?'Google access saved.':'Saved.');
- } catch(error){if(error.status===401)await load();message(error.message);}
+ } catch(error){if(error.status===401)await load();if(action==='deleteProject')form.querySelector('.delete-error').textContent=error.message;message(error.message);}
  finally{pending=false;button.disabled=false;form.inert=false;}
 });
 load();

@@ -66,7 +66,7 @@ await db.transaction(async ()=>{
  }
  await ensureColumns('tasks',{urgent_deadline:'TEXT'});
  await ensureColumns('users',{monthly_capacity:'INTEGER NOT NULL DEFAULT 800',email:'TEXT',firebase_uid:'TEXT',active:'INTEGER NOT NULL DEFAULT 1'});
- await ensureColumns('campaigns',{start_date:'TEXT',end_date:'TEXT',duration_target:'INTEGER',platform_plan:'INTEGER NOT NULL DEFAULT 0',daily_limit:'INTEGER',demo:'INTEGER NOT NULL DEFAULT 0'});
+ await ensureColumns('campaigns',{start_date:'TEXT',end_date:'TEXT',duration_target:'INTEGER',working_days:'INTEGER',platform_plan:'INTEGER NOT NULL DEFAULT 0',daily_limit:'INTEGER',demo:'INTEGER NOT NULL DEFAULT 0'});
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL');
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_firebase_uid ON users(firebase_uid) WHERE firebase_uid IS NOT NULL');
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS one_demo_project ON campaigns(demo) WHERE demo=1');
@@ -191,6 +191,15 @@ async function validateDurationStaffing(project){
   if(share>availability[row.member])fail('A member lacks capacity for this share across overlapping projects. Adjust the team or target.',409);
  }
 }
+function workingDays(value,start,end){
+ const today=indiaDay();
+ const duration=start&&end?(Date.parse(end)-Date.parse(start))/dayMs+1:
+  new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7)),0)).getUTCDate();
+ if(value==null||value==='')return null;
+ const days=Number(value);
+ if(!Number.isInteger(days)||days<1||days>duration)fail('Working days must be between 1 and '+duration+'.');
+ return days;
+}
 function durationTarget(value){
  const target=Number(value);
  if(!Number.isSafeInteger(target)||target<1||target>1000000)fail('Enter a project target between 1 and 1,000,000 links.');
@@ -246,12 +255,13 @@ const mutations = {
   await savePlatforms(project.id,data.portalLimits);
   await run('UPDATE campaigns SET platform_plan=1,start_date=?,end_date=? WHERE id=?',data.start,data.end,project.id);
   if(data.members?.length)await mutations.addProjectMembers({campaign:project.id,members:data.members});
-  await run('UPDATE campaigns SET duration_target=? WHERE id=?',durationTarget(data.target),project.id);
+  await run('UPDATE campaigns SET duration_target=?,working_days=? WHERE id=?',durationTarget(data.target),workingDays(data.workingDays,data.start,data.end),project.id);
   await validateDurationStaffing(project.id);
  },
  async editProject(data){
   const id=Number(data.campaign);
-  const project=await get('SELECT duration_target FROM campaigns WHERE id=?',id);
+  const project=await get('SELECT duration_target,start_date,end_date FROM campaigns WHERE id=?',id);
+  if(project && Object.hasOwn(data,'workingDays'))await run('UPDATE campaigns SET working_days=? WHERE id=?',workingDays(data.workingDays,project.start_date,project.end_date),id);
   if(project?.duration_target!=null)await run('UPDATE campaigns SET duration_target=? WHERE id=?',durationTarget(data.target),id);
   else await mutations.monthlyTarget(data);
   await savePlatforms(id,data.portalLimits);
