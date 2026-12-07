@@ -199,10 +199,16 @@ function memberRows(project){
  return '<div class="roster-filter"><label>Find member<input type="search" data-roster-search placeholder="Name or email"></label><label>Show<select data-roster-filter><option value="">All members</option><option value="selected">Selected</option><option value="0">Full capacity</option><option value="1">Shared capacity</option><option value="2">Unavailable</option></select></label></div><div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Available per day</th><th>Planned links</th><th>Assigned platforms</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function projectCard(project){
- const checks=memberRows(project);
+ const fixed=!project.start_date||project.start_date<=state.today;
+ const checks=fixed?project.roster.map(id=>{
+  const member=state.members.find(m=>m.id===id);
+  const assigned=project.memberPlans?.[id]?.platforms??Object.keys(project.portalLimits);
+  const choices=state.portals.map(portal=>'<label class="platform-option" '+(project.portalLimits[portal]?'':'hidden')+'><input type="checkbox" data-member-platform="'+escape(portal)+'" '+(assigned.includes(portal)?'checked ':'')+(project.portalLimits[portal]?'':'disabled')+'>'+escape(portal)+'</label>').join('');
+  return '<details class="platform-picker" data-fixed-member="'+id+'"><summary>'+escape(member?.name||'Team member')+'</summary><div class="platform-options">'+choices+'</div></details>';
+ }).join(''):memberRows(project);
  const duration=inclusiveDays(project.start_date,project.end_date)||new Date(Date.UTC(Number(state.today.slice(0,4)),Number(state.today.slice(5,7)),0)).getUTCDate();
- const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label>'+ (project.duration_target!=null?'Required links for project duration':'Required links for '+monthLabel())+'<input name="target" type="number" min="1" max="1000000" placeholder="Use assignments due this month" value="'+escape(project.monthlyTarget??'')+'"></label>'+workingDaysField(project.working_days,duration)+'<fieldset><legend>Platforms and daily limits</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset><legend>Project members</legend>'+(checks||empty('No additional members available.'))+'</fieldset>';
- const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields+paceControls,'Save project changes')+'</details>'+urgentTaskForm(project)+'</div>';
+ const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label>'+ (project.duration_target!=null?'Required links for project duration':'Required links for '+monthLabel())+'<input name="target" type="number" min="1" max="1000000" placeholder="Use assignments due this month" value="'+escape(project.monthlyTarget??'')+'"></label>'+workingDaysField(project.working_days,duration)+'<fieldset><legend>Platforms and daily limits</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset><legend>'+(fixed?'Platforms by team member':'Project members')+'</legend>'+(checks||empty('No assigned members.'))+'</fieldset>';
+ const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields+(fixed?'':paceControls),'Save project changes')+'</details>'+urgentTaskForm(project)+'</div>';
  return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(project.start_date)+' to '+escape(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+monthlyProgress(project)+projectTeam(project)+'<button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'<div class="delete-project"><button type="button" class="delete-trigger" data-delete-dialog aria-haspopup="dialog">Delete project</button><dialog class="delete-dialog" aria-labelledby="delete-title-'+project.id+'"><h2 id="delete-title-'+project.id+'">Delete '+escape(project.title)+'?</h2><p>This permanently deletes this project and its assignments, drafts and submitted links.</p><form data-action="deleteProject"><input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"')+'<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="confirm-delete" disabled>Delete permanently</button></div></form></dialog></div></section>';
 }
 function projectDates(project){
@@ -375,6 +381,14 @@ app.addEventListener('input',event=>{
  }
  const form=event.target.closest('form[data-action="campaigns"],form[data-action="editProject"]');
  if(!form)return;
+ if(!form.querySelector('.staffing')){
+  const enabled=new Set(Array.from(form.querySelectorAll('[data-plan-limit]:enabled'),el=>el.dataset.planLimit));
+  for(const el of form.querySelectorAll('[data-member-platform]')){
+   el.disabled=!enabled.has(el.dataset.memberPlatform);
+   el.parentElement.hidden=el.disabled;
+  }
+  return;
+ }
  const target=Number(form.elements.target.value);
  const daily=Array.from(form.querySelectorAll('[data-plan-limit]:enabled')).reduce((sum,input)=>sum+(input.validity.valid?Number(input.value):0),0);
  const start=form.elements.start,end=form.elements.end;
@@ -681,6 +695,9 @@ app.addEventListener('submit',async event=>{
   data.members=Array.from(form.querySelectorAll('[name=members]:checked:not([data-existing])'),el=>el.value);
   data.removeMembers=Array.from(form.querySelectorAll('[data-existing]:not(:checked)'),el=>el.value);
   data.memberPlatforms={};
+  for(const row of form.querySelectorAll('[data-fixed-member]')){
+   data.memberPlatforms[row.dataset.fixedMember]=Array.from(row.querySelectorAll('[data-member-platform]:checked:enabled'),el=>el.dataset.memberPlatform);
+  }
   for(const box of form.querySelectorAll('[name=members]:checked')){
    data.memberPlatforms[box.value]=Array.from(box.closest('tr').querySelectorAll('[data-member-platform]:checked:enabled'),el=>el.dataset.memberPlatform);
   }

@@ -219,6 +219,19 @@ async function scheduledRemaining(project,member,allocation){
  const reserved=Math.max(0,Math.min(days,allocation.share)-dates.size);
  return Math.max(0,Math.min(released,allocation.share-reserved)-allocation.occupied);
 }
+async function addProjectMembers(data){
+  const campaign=Number(data.campaign);
+  if(!await get('SELECT id FROM campaigns WHERE id=?',campaign))fail('Project unavailable.',404);
+  if(!Array.isArray(data.members)||!data.members.length)fail('Select a team member.');
+  const dates=await get('SELECT start_date,end_date FROM campaigns WHERE id=?',campaign);
+  const available=await memberAvailability(dates.start_date||indiaDay(),dates.end_date||indiaDay(),campaign);
+  for(const id of new Set(data.members)){
+   if(available[id]===0)fail('A selected member is fully allocated this month. Refresh to see current capacity.',409);
+   const member=await get("SELECT id FROM users WHERE id=? AND role='team' AND active=1",Number(id));
+   if(!member)fail('Select an active team member.');
+   await run('INSERT INTO project_members(campaign,member,joined_on) VALUES(?,?,?) ON CONFLICT DO NOTHING',campaign,member.id,indiaDay());
+  }
+}
 async function allocateRoster(id,selections){
  const plan=await get('SELECT * FROM campaigns WHERE id=?',id);
  const roster=await all('SELECT pm.*,u.daily_capacity FROM project_members pm JOIN users u ON u.id=pm.member WHERE campaign=? ORDER BY member',id);
@@ -354,7 +367,7 @@ const mutations = {
   const project=await get('INSERT INTO campaigns(client,title,brief) VALUES(?,?,?) RETURNING id','',field(data.title,'Project'),field(data.brief,'Brief',3000));
   await savePlatforms(project.id,data.portalLimits);
   await run('UPDATE campaigns SET platform_plan=1,start_date=?,end_date=? WHERE id=?',data.start,data.end,project.id);
-  if(data.members?.length)await mutations.addProjectMembers({campaign:project.id,members:data.members},true);
+  if(data.members?.length)await addProjectMembers({campaign:project.id,members:data.members});
   await run('UPDATE campaigns SET duration_target=?,working_days=? WHERE id=?',durationTarget(data.target),workingDays(data.workingDays,data.start,data.end),project.id);
   await allocateRoster(project.id,data.memberPlatforms);
   await validateDurationStaffing(project.id);
@@ -362,6 +375,10 @@ const mutations = {
  async editProject(data){
   const id=Number(data.campaign);
   const project=await get('SELECT duration_target,start_date,end_date FROM campaigns WHERE id=?',id);
+  if(!project)fail('Project unavailable.',404);
+  if((!project.start_date||project.start_date<=indiaDay())&&(data.members?.length||data.removeMembers?.length)){
+   fail('The project has started. Its team is fixed.',409);
+  }
   if(project && Object.hasOwn(data,'workingDays'))await run('UPDATE campaigns SET working_days=? WHERE id=?',workingDays(data.workingDays,project.start_date,project.end_date),id);
   if(project?.duration_target!=null)await run('UPDATE campaigns SET duration_target=? WHERE id=?',durationTarget(data.target),id);
   else await mutations.monthlyTarget(data);
@@ -372,7 +389,7 @@ const mutations = {
    if(pending)fail('Finish reviewing this member’s pending links before removing them.',409);
    await run('DELETE FROM project_members WHERE campaign=? AND member=?',id,Number(member));
   }
-  if(data.members?.length)await mutations.addProjectMembers(data,true);
+  if(data.members?.length)await addProjectMembers(data);
   await allocateRoster(id,data.memberPlatforms);
   await validateDurationStaffing(id);
  },
@@ -400,24 +417,6 @@ const mutations = {
   const target=Number(data.target);
   if(!Number.isSafeInteger(target)||target<1||target>1000000)fail('Enter a monthly target between 1 and 1,000,000 links.');
   await run('INSERT INTO monthly_targets(campaign,month,target) VALUES(?,?,?) ON CONFLICT(campaign,month) DO UPDATE SET target=excluded.target',project.id,month,target);
- },
- async addProjectMembers(data,deferAllocation=false){
-  const campaign=Number(data.campaign);
-  if(!await get('SELECT id FROM campaigns WHERE id=?',campaign))fail('Project unavailable.',404);
-  if(!Array.isArray(data.members)||!data.members.length)fail('Select a team member.');
-  const dates=await get('SELECT start_date,end_date FROM campaigns WHERE id=?',campaign);
-  const available=await memberAvailability(dates.start_date||indiaDay(),dates.end_date||indiaDay(),campaign);
-  for(const id of new Set(data.members)){
-   if(available[id]===0)fail('A selected member is fully allocated this month. Refresh to see current capacity.',409);
-   const member=await get("SELECT id FROM users WHERE id=? AND role='team' AND active=1",Number(id));
-   if(!member)fail('Select an active team member.');
-   await run('INSERT INTO project_members(campaign,member,joined_on) VALUES(?,?,?) ON CONFLICT DO NOTHING',campaign,member.id,indiaDay());
-  }
-  
-  if(!deferAllocation){
-   await allocateRoster(campaign,data.memberPlatforms);
-   await validateDurationStaffing(campaign);
-  }
  },
  async urgentTask(data){
   const project=Number(data.campaign);
