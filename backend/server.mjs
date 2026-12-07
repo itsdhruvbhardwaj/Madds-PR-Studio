@@ -10,6 +10,8 @@ const schema = `
  CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY, client TEXT NOT NULL, title TEXT NOT NULL, brief TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS link_drafts(member INTEGER NOT NULL REFERENCES users(id), campaign INTEGER NOT NULL REFERENCES campaigns(id), contents TEXT NOT NULL, PRIMARY KEY(member,campaign));
  CREATE TABLE IF NOT EXISTS project_members(campaign INTEGER NOT NULL REFERENCES campaigns(id), member INTEGER NOT NULL REFERENCES users(id), PRIMARY KEY(campaign,member));
+ CREATE TABLE IF NOT EXISTS workspace_revision(slot INTEGER PRIMARY KEY, version INTEGER NOT NULL);
+ INSERT INTO workspace_revision(slot,version) VALUES(1,0) ON CONFLICT DO NOTHING;
  CREATE TABLE IF NOT EXISTS studio_settings(name TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS monthly_targets(campaign INTEGER NOT NULL REFERENCES campaigns(id), month TEXT NOT NULL, target INTEGER NOT NULL CHECK(target>0), PRIMARY KEY(campaign,month));
  CREATE TABLE IF NOT EXISTS portal_limits(campaign INTEGER NOT NULL REFERENCES campaigns(id), portal TEXT NOT NULL, daily_limit INTEGER NOT NULL CHECK(daily_limit BETWEEN 1 AND 1000), PRIMARY KEY(campaign,portal));
@@ -415,6 +417,7 @@ const server = createServer(async (req,res) => {
   const findSessionUser=()=>get('SELECT u.id,u.name,u.role,u.email,u.monthly_capacity FROM users u JOIN oauth_sessions s ON s."user"=u.id WHERE s.token=? AND s.expires>? AND u.active=1 AND u.role=?',sessionHash(token),Date.now(),role);
   const user=await findSessionUser();
   if(!user?.email || (user.role==='admin')!==admins.has(user.email))fail('Sign in to continue.',401);
+  if(req.method==='GET' && path==='/api/revision')return json(res,200,{...(await get('SELECT version FROM workspace_revision WHERE slot=1')),today:indiaDay()});
   const admin = user.role === 'admin';
   if(req.method==='GET' && path==='/api/project-report'){
    if(!admin)fail('Admin access required.',403);
@@ -438,7 +441,7 @@ const server = createServer(async (req,res) => {
    const month=today.slice(0,7);
    const scope = admin ? [] : [user.id];
    return json(res,200,{
-    user, portals:Object.keys(portals),
+    version:(await get('SELECT version FROM workspace_revision WHERE slot=1')).version,user, portals:Object.keys(portals),
     personalApproved:admin?undefined:Number((await get("SELECT COUNT(*) AS count FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.member=? AND s.status='Approved' AND s.created>=? AND s.created<?",user.id,sqlTime(Date.parse(month+'-01T00:00:00Z')-indiaOffset),sqlTime(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),1)-indiaOffset))).count),
     availability:admin?await memberAvailability():undefined,
     members:admin ? await all("SELECT id,name,email,active,monthly_capacity FROM users WHERE role='team' ORDER BY name") : [],
@@ -478,7 +481,9 @@ const server = createServer(async (req,res) => {
   const result = await db.transaction(async ()=>{
    const current=await findSessionUser();
    if(!current)fail('Your session ended. Sign in again.',401);
-   return mutations[action](data,current);
+   const value=await mutations[action](data,current);
+   if(action!=='saveDraft')await run('UPDATE workspace_revision SET version=version+1 WHERE slot=1');
+   return value;
   });
   return json(res,200,result ?? {ok:true});
  } catch (error) {

@@ -233,15 +233,31 @@ function myProjects(){
   return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+monthlyProgress(project)+'<button data-project="'+project.id+'">'+(state.drafts[project.id]?.length?'Resume draft':'Submit a link')+'</button></article>';
  }).join('')+'</div>';
 }
-function team(){
- const members=state.members.map(member=>{
-  const action=member.active?'Revoke access':'Restore access';
-  return '<li class="team-account"><div><strong>'+escape(member.name)+'</strong><p>'+escape(member.email??'Google email pending')+' · '+(member.active?'Active':'Access revoked')+'</p>'+form('memberTarget','<input type="hidden" name="member" value="'+member.id+'">'+input('Overall monthly target','target','type="number" min="1" max="1000000" value="'+member.monthly_capacity+'"'),'Save target')+'</div>'+form('memberAccess','<input type="hidden" name="member" value="'+member.id+'"><input type="hidden" name="active" value="'+(!member.active)+'">',action)+'</li>';
+let teamSearch='';
+let teamPage=0;
+function directoryRows(){
+ const query=teamSearch.trim().toLowerCase();
+ const matches=state.members.filter(m=>[m.name,m.email].some(v=>v?.toLowerCase().includes(query)));
+ if(!matches.length)return empty(query?'No matching members.':'No team members yet.');
+ const size=5;
+ teamPage=Math.min(teamPage,Math.ceil(matches.length/size)-1);
+ const start=teamPage*size;
+ const rows=matches.slice(start,start+size).map(m=>{
+  const id='<input type="hidden" name="member" value="'+m.id+'">';
+  const target=form('memberTarget',id+input('Monthly target','target','type="number" min="1" max="1000000" value="'+m.monthly_capacity+'"'),'Save target');
+  const access=form('memberAccess',id+'<input type="hidden" name="active" value="'+(!m.active)+'">',m.active?'Revoke access':'Restore access');
+  return '<tr><th scope="row">'+escape(m.name)+'</th><td>'+escape(m.email||'Email pending')+'</td><td>'+(m.active?'Active':'Revoked')+'</td><td>'+m.monthly_capacity+'</td><td><details><summary>Manage</summary>'+target+access+'</details></td></tr>';
  }).join('');
+ const pages=matches.length>size?'<div class="review-pages"><span>'+ (start+1)+'&ndash;'+Math.min(start+size,matches.length)+' of '+matches.length+'</span><button class="secondary" data-team-page="-1" '+(!start?'disabled':'')+'>Previous</button><button class="secondary" data-team-page="1" '+(start+size>=matches.length?'disabled':'')+'>Next</button></div>':'';
+ return '<div class="table-scroll"><table class="workspace-table team-directory"><thead><tr><th>Name</th><th>Google email</th><th>Access</th><th>Monthly target</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages;
+}
+function team(){
  const existing=state.members.filter(member=>!member.email);
  const email=input('Google email','email','type="email" maxlength="254"');
  const link=existing.length ? '<h2>Link existing team member</h2>'+form('members',select('Team member','member',options(existing,m=>m.id,m=>m.name))+email,'Link Google account') : '';
- return '<div class="columns">'+panel('Add team member',form('members',input('Name','name','maxlength="60"')+email,'Grant team access')+link)+panel('Team members',members?'<ul>'+members+'</ul>':empty('No team members yet.'))+'</div>';
+ const add='<details class="panel create-project"><summary>Add team member</summary>'+form('members',input('Name','name','maxlength="60"')+email,'Grant team access')+link+'</details>';
+ return add+panel('Team directory','<label class="filter">Search members<input id="team-search" type="search" placeholder="Name or email" value="'+escape(teamSearch)+'"></label><div id="team-results">'+directoryRows()+'</div>');
+
 }
 function overview(){
  const stages=['Assigned','Submitted','Changes requested','Approved','Rejected'];
@@ -388,6 +404,37 @@ function render() {
  const statusFilter=document.querySelector('#status-filter');
  if(statusFilter) statusFilter.value=filter;
 }
+let refreshing=false;
+function editingWorkspace(){
+ return pending||app.contains(document.activeElement)&&document.activeElement.matches('input,select,textarea')||
+  [...app.querySelectorAll('form[data-edited]')].some(form=>form.getClientRects().length>0)||!!app.querySelector('details[open]');
+}
+async function refreshWorkspace(){
+ if(!state||refreshing||document.hidden||editingWorkspace())return;
+ const previous=state;
+ refreshing=true;
+ try{
+  const update=await request('revision');
+  if(update.version===previous.version && update.today===previous.today)return;
+  if(previous!==state||editingWorkspace())return;
+  const latest=await request('state');
+  if(previous!==state||document.hidden||editingWorkspace())return;
+  state=latest;
+  if(projectId&&!state.campaigns.some(p=>String(p.id)===projectId))projectId='';
+  render();
+ }catch(error){if(error.status===401 && state===previous)await login();}
+ finally{refreshing=false;}
+}
+app.addEventListener('input',event=>{
+ if(event.target.form)event.target.form.dataset.edited='true';
+ if(event.target.id==='team-search'){
+  teamSearch=event.target.value;teamPage=0;
+  document.querySelector('#team-results').innerHTML=directoryRows();
+ }
+});
+document.addEventListener('visibilitychange',refreshWorkspace);
+window.addEventListener('focus',refreshWorkspace);
+setInterval(refreshWorkspace,10000);
 async function load() {
  if(!selectedRole){landing();return;}
  try {
@@ -408,6 +455,7 @@ async function load() {
 document.addEventListener('click',async event=>{
  const target=event.target.closest('button');
  if (!target) return;
+ if(target.dataset.teamPage){teamPage+=Number(target.dataset.teamPage);document.querySelector('#team-results').innerHTML=directoryRows();return;}
  if(target.dataset.report){
   target.disabled=true;
   try{
