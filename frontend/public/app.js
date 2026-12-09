@@ -191,7 +191,7 @@ function memberProgress(project,selected=''){
    const taskIds=new Set(tasks.map(task=>task.id));
    const proofs=(state.engagementSubmissions||[]).filter(item=>taskIds.has(item.task));
    const approved=proofs.filter(item=>item.status==='Approved').length;
-   const breakdown=engagementProjectProgress(project,id);
+   const breakdown=Object.keys(project.portalLimits).map(portal=>escape(portal)+': '+projectApproved(project,id,portal)).join('<br>');
    return '<tr><th scope="row">'+escape(member?.name||'Team member')+'</th><td>'+tasks.length+'</td><td>'+new Set(proofs.map(item=>item.task)).size+'</td><td>'+proofs.length+'</td><td>'+approved+'</td><td><details><summary>By platform</summary>'+breakdown+'</details></td></tr>';
   }).join('');
   return '<div class="table-scroll"><table class="workspace-table task-progress-table"><thead><tr><th>Member</th><th>Assigned posts</th><th>Posts submitted</th><th>Total proof submissions</th><th>Approved proofs</th><th>Platform progress</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
@@ -207,7 +207,7 @@ function memberProgress(project,selected=''){
   const approved=assigned.filter(t=>t.status==='Approved').length;
   const allow=project.memberPlans?.[id]?.platforms??Object.keys(project.portalLimits);
   const limits=Object.fromEntries(Object.entries(project.portalLimits).filter(([name])=>allow.includes(name)&&(project.roster||[]).includes(id)));
-  const breakdown=platformProgress({...project,portalLimits:limits,personal:{target}},id);
+  const breakdown=Object.keys(project.portalLimits).map(portal=>escape(portal)+': '+projectApproved(project,id,portal)).join('<br>');
   return '<tr><th scope="row">'+escape(member?.name)+(project.roster.includes(id)?'':' (former member)')+'</th><td>'+approved+'</td><td>'+target+'</td><td>'+(target?Math.round(100*approved/target)+'%' :'&mdash;')+'</td><td><details><summary>By platform</summary>'+breakdown+'</details></td></tr>';
  }).join('');
  return '<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Approved</th><th>Target</th><th>Progress</th><th>Platforms</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
@@ -240,11 +240,11 @@ function engagementTaskCard(task){
  const history=submissions.length?'<details class="submission-history"><summary><strong>Submission history</strong><span class="history-count">'+submissions.length+'</span><span class="history-hint">'+submissions.filter(x=>x.status==='Approved').length+' approved</span></summary><div class="proof-list">'+records+'</div></details>':'<p class="no-proof">No submissions yet. Submit the required proof below.</p>';
  const project=state.campaigns.find(item=>item.id===task.campaign);
  const remaining=Math.min(project?.remaining?.[task.portal]??Infinity,state.dailyRemaining??Infinity,project?.personal?.availableToday??Infinity);
- const canSubmit=remaining>0;
+ const canSubmit=!project?.stopped&&remaining>0;
  const limitMessage=project?.remaining?.[task.portal]===0?task.portal+' daily project limit reached.':state.dailyRemaining===0?'Your daily limit across all projects has been reached.':'Your available project submission limit for today has been reached.';
- const submissionForm=canSubmit?form('submitEngagement','<input type="hidden" name="task" value="'+task.id+'">'+engagementProofFields(task),submissions.length?'Submit proof':'Submit first proof'):'<p class="task-limit-message">'+limitMessage+' You can submit again when the limit resets.</p>';
+ const submissionForm=canSubmit?form('submitEngagement','<input type="hidden" name="task" value="'+task.id+'">'+engagementProofFields(task),submissions.length?'Submit proof':'Submit first proof'):'<p class="task-limit-message">'+(project?.stopped?'This campaign is stopped.':limitMessage+' You can submit again when the limit resets.')+'</p>';
  const submit=submissions.length?(canSubmit?'<details class="engagement-another"><summary><span aria-hidden="true">+</span> Submit another for this post</summary>'+submissionForm+'</details>':submissionForm):'<div class="first-proof">'+submissionForm+'</div>';
- return '<article class="task engagement-task platform-card-'+platformKey(task.portal)+' platform-'+platformKey(task.portal)+'"><div class="engagement-task-heading"><div>'+platformChip(task.portal)+'<span class="due-label">Due '+escape(task.due)+'</span></div>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><a class="target-post-link" href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer">Open target post <span aria-hidden="true">&nearr;</span></a><div class="task-proof-area">'+history+submit+'</div></article>';
+ return '<article class="task engagement-task platform-card-'+platformKey(task.portal)+' platform-'+platformKey(task.portal)+'"><div class="engagement-task-heading"><div>'+platformChip(task.portal)+'<span class="due-label">Due '+escape(task.due)+'</span></div>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><a class="target-post-link" href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer">Open target post <span aria-hidden="true">&nearr;</span></a><div class="task-proof-area">'+submit+(submissions.length?history:'')+'</div></article>';
 }
 function urgentTasks(){
  const urgent=state.tasks.filter(task=>task.urgent_deadline).sort((a,b)=>a.urgent_deadline.localeCompare(b.urgent_deadline));
@@ -296,8 +296,15 @@ function engagementTaskForm(project){
  const fields='<input type="hidden" name="campaign" value="'+project.id+'">'+input('Task name','title','maxlength="160"')+select('Platform','portal',options(['Instagram','YouTube'],p=>p,p=>p))+input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" required')+select('Required submission proof','submissionMode',options([['link','Link only'],['screenshot','Screenshot only'],['both','Link and screenshot']],x=>x[0],x=>x[1]))+input('Due date','due','type="date" min="'+taskMin+'" max="'+escape(project.end_date||'')+'" value="'+taskMin+'"')+'<fieldset><legend>Assign to project members</legend><div class="engagement-members">'+(members||empty('Add members to this project first.'))+'</div></fieldset>';
  return '<details class="engagement-create"><summary>Create post task</summary><p>Choose which proof team members must provide. Their task form will show only the required fields.</p>'+form('engagementTask',fields,'Assign task')+'</details>';
 }
+function projectApproved(project,member,portal){
+ const assigned=rows=>new Set(rows.filter(t=>t.campaign===project.id&&(!portal||t.portal===portal)&&(member==null||t.member===member)).map(t=>t.id));
+ const count=(tasks,submissions)=>submissions.filter(s=>s.status==='Approved'&&tasks.has(s.task)).length;
+ const links=count(assigned(state.tasks),state.submissions);
+ const proofs=count(assigned(state.engagementTasks||[]),state.engagementSubmissions||[]);
+ return links+' approved links &middot; '+proofs+' approved task submissions';
+}
 function projectCard(project){
- const fixed=!project.start_date||project.start_date<=state.today;
+ const fixed=!project.taskBased&&(!project.start_date||project.start_date<=state.today);
  const checks=fixed?project.roster.map(id=>{
   const member=state.members.find(m=>m.id===id);
   const assigned=project.memberPlans?.[id]?.platforms??Object.keys(project.portalLimits);
@@ -306,8 +313,8 @@ function projectCard(project){
  }).join(''):memberRows(project);
  const duration=inclusiveDays(project.start_date,project.end_date)||new Date(Date.UTC(Number(state.today.slice(0,4)),Number(state.today.slice(5,7)),0)).getUTCDate();
  const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label class="task-mode-toggle"><input type="checkbox" name="taskBased" value="true" '+(project.taskBased?'checked':'')+'> Task-based project (create post tasks instead of link targets)</label><label data-target-field '+(project.taskBased?'hidden':'')+'>'+ (project.duration_target!=null?'Required links for project duration':'Required links for '+monthLabel())+'<input name="target" type="number" min="1" max="1000000" placeholder="Required link target" value="'+escape(project.monthlyTarget??'')+'" required '+(project.taskBased?'disabled':'')+'></label>'+workingDaysField(project.working_days,duration)+'<fieldset><legend>Platforms and daily limits</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset><legend>'+(fixed?'Platforms by team member':'Project members')+'</legend>'+(checks||empty('No assigned members.'))+'</fieldset>';
- const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields+(fixed?'':paceControls),'Save project changes')+'</details>'+urgentTaskForm(project)+(project.taskBased?engagementTaskForm(project):'')+'</div>';
- return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(project.start_date)+' to '+escape(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+monthlyProgress(project)+projectTeam(project)+'<button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'<div class="delete-project"><button type="button" class="delete-trigger" data-delete-dialog aria-haspopup="dialog">Delete project</button><dialog class="delete-dialog" aria-labelledby="delete-title-'+project.id+'"><h2 id="delete-title-'+project.id+'">Delete '+escape(project.title)+'?</h2><p>This permanently deletes this project and its assignments, drafts and submitted links.</p><form data-action="deleteProject"><input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"')+'<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="confirm-delete" disabled>Delete permanently</button></div></form></dialog></div></section>';
+ const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields+(fixed?'':paceControls),'Save project changes')+'</details>'+urgentTaskForm(project)+(project.taskBased?form('campaignStatus','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="stop" value="'+(project.stopped?'0':'1')+'">',project.stopped?'Resume campaign':'Stop campaign')+(project.stopped?'':engagementTaskForm(project)):'')+'</div>';
+ return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(project.start_date)+' to '+escape(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+projectTeam(project)+'<button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'<div class="delete-project"><button type="button" class="delete-trigger" data-delete-dialog aria-haspopup="dialog">Delete project</button><dialog class="delete-dialog" aria-labelledby="delete-title-'+project.id+'"><h2 id="delete-title-'+project.id+'">Delete '+escape(project.title)+'?</h2><p>This permanently deletes this project and its assignments, drafts and submitted links.</p><form data-action="deleteProject"><input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"')+'<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="confirm-delete" disabled>Delete permanently</button></div></form></dialog></div></section>';
 }
 function projectDates(project){
  const {start_date:start,end_date:end}=project;
@@ -330,7 +337,7 @@ function campaigns(){
  const platformFields=platformInputs({});
  const dates='<div class="project-dates">'+input('Start date','start','type="date" min="'+state.today+'" value="'+state.today+'"')+input('End date','end','type="date" min="'+state.today+'"')+'</div><output class="duration" aria-live="polite">Select an end date to see the duration.</output>';
  const brief='<section class="setup-section"><h3>Project details</h3>'+input('Project name','title','maxlength="160"')+textarea('Project brief','brief',3000)+'</section>';
- const schedule='<section class="setup-section"><h3>Schedule and target</h3>'+dates+'<div class="project-dates">'+workingDaysField()+'<label class="task-mode-toggle"><input type="checkbox" name="taskBased" value="true"> Task-based project (assign post tasks instead of link targets)</label><label data-target-field>Required links<input name="target" type="number" min="1" max="1000000" placeholder="Set a required link target" required></label>'+'</div></section>';
+ const schedule='<section class="setup-section"><h3>Schedule and target</h3>'+dates+'<div class="project-dates">'+workingDaysField()+'<label class="task-mode-toggle"><input type="checkbox" name="taskBased" value="true" checked> Task-based project (assign post tasks instead of link targets)</label><label data-target-field hidden>Required links<input name="target" type="number" min="1" max="1000000" placeholder="Set a required link target" disabled></label>'+'</div></section>';
  const platforms='<section class="setup-section"><h3>Platforms and daily limits</h3><div class="setup-platforms">'+platformFields+'</div></section>';
  const team='<section class="setup-section setup-team"><h3>Assign members</h3>'+choices+'</section>';
  const fields='<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><div class="setup-grid"><div>'+brief+schedule+'</div><div>'+platforms+team+'</div></div>';
@@ -338,7 +345,7 @@ function campaigns(){
  const search='<label class="project-search">Find a project<input type="search" data-project-search placeholder="Search by project name"></label>';
  const board=state.campaigns.map(project=>{
   const meta=projectDates(project);
-  return '<details class="project-record" data-record="'+escape(project.title.toLowerCase())+'"><summary><span><strong>'+escape(project.title)+'</strong>'+meta+'</span><span class="record-count">'+(project.duration_target==null&&project.monthlyTarget==null&&project.monthlyRequired===0?'Task based':project.monthlyApproved+' / '+project.monthlyRequired+' approved')+'</span></summary>'+projectCard(project)+'</details>';
+  return '<details class="project-record" data-record="'+escape(project.title.toLowerCase())+'"><summary><span><strong>'+escape(project.title)+'</strong>'+meta+'</span><span class="record-count">'+(project.stopped?'Stopped &middot; ':'')+projectApproved(project)+'</span></summary>'+projectCard(project)+'</details>';
  }).join('');
  return create+'<section class="project-catalog">'+search+'<div class="project-records">'+board+'</div><p data-empty-projects '+(board?'hidden':'')+'>No projects found.</p></section>';
 
@@ -412,12 +419,12 @@ function platformProgress(project,member=state.user.id){
 }
 function teamMonthlyProgress(){
  if(!state.campaigns.length)return panel('Project progress',empty('Project progress appears here after an admin assigns you work.'));
- return state.campaigns.map(project=>panel(escape(project.title),projectDates(project)+(project.taskBased?engagementProjectProgress(project,state.user.id):monthlyProgress(project)+platformProgress(project)))).join('');
+ return state.campaigns.map(project=>panel(escape(project.title),projectDates(project)+'<p>'+projectApproved(project,state.user.id)+'</p>')).join('');
 }
 function myProjects(){
  if(!state.campaigns.length)return panel('Assigned projects',empty('Projects appear here after an admin assigns you work.'));
  return '<div class="member-projects">'+state.campaigns.map(project=>{
-  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+projectDates(project)+(project.taskBased?engagementProjectProgress(project,state.user.id):monthlyProgress(project)+platformProgress(project))+'<button data-project="'+project.id+'">'+(project.taskBased?'Open project tasks':state.drafts[project.id]?.length?'Resume draft':'Submit a link')+'</button></article>';
+  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+projectDates(project)+'<p>'+projectApproved(project,state.user.id)+'</p>'+'<button data-project="'+project.id+'">'+(project.taskBased?'Open project tasks':state.drafts[project.id]?.length?'Resume draft':'Submit a link')+'</button></article>';
  }).join('')+'</div>';
 }
 let teamSearch='';
@@ -691,14 +698,13 @@ function projectSubmissions(){
  return panel('Submit a link',picker+projectDates(project)+monthlyProgress(project)+submissionLimits(project)+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Reviewer feedback</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
 }
 function salary(){
- const month=state.today.slice(0,7);
- const current=state.salary.find(row=>row.month===month)||{approved:0,payable:0,amount:0};
- const money=value=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(value);
- const label=value=>new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(value+'-01T00:00:00Z'));
- const past=state.salary.filter(row=>row.month<month);
- const summary='<strong class="salary-amount">'+money(current.amount)+'</strong><p>'+current.approved+' approved links &middot; '+current.payable+' payable at '+money(5)+' each</p><p>Monthly maximum '+money(5000)+' for 1,000 approved links. The calendar month closes at midnight IST after its final day.</p>';
- const history=past.map(row=>'<tr><th scope="row">'+label(row.month)+'</th><td>'+row.approved+'</td><td>'+row.payable+'</td><td>'+money(row.amount)+'</td></tr>').join('');
- return panel(label(month)+' earnings to date',summary)+panel('Previous months',history?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Month</th><th>Approved links</th><th>Payable links</th><th>Salary</th></tr></thead><tbody>'+history+'</tbody></table></div>':empty('No previous monthly earnings.'));
+ const money=value=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(value);
+ const approved=state.salary.reduce((sum,row)=>sum+row.approved,0);
+ const total=state.salary.reduce((sum,row)=>sum+row.amount,0);
+ const threshold=total>=200?'Withdrawal threshold reached.':money(200-total)+' more to reach the withdrawal threshold.';
+ const summary='<strong class="salary-amount">'+money(total)+'</strong><p>'+approved+' approved submissions at '+money(2.5)+' each</p><p>Minimum withdrawal: '+money(200)+' &middot; '+threshold+'</p>';
+ const rows=state.salary.map(row=>'<tr><th>'+escape(row.month)+'</th><td>'+row.approved+'</td><td>'+money(row.amount)+'</td></tr>').join('');
+ return panel('Total earnings',summary)+panel('Monthly earnings',rows?'<table class="workspace-table"><thead><tr><th>Month</th><th>Approved submissions</th><th>Earnings</th></tr></thead><tbody>'+rows+'</tbody></table>':empty('No approved submissions yet.'));
 }
 const navigationPaths={
  Salary:'M3 7h18v13H3z M3 7V5l14-2v4 M16 12h5v4h-5z',

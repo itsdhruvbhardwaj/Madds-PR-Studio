@@ -75,7 +75,7 @@ await db.transaction(async ()=>{
  await ensureColumns('engagement_tasks',{submission_mode:"TEXT NOT NULL DEFAULT 'legacy'"});
  await ensureColumns('engagement_submissions',{link:'TEXT'});
  await ensureColumns('users',{monthly_capacity:'INTEGER NOT NULL DEFAULT 800',daily_capacity:'INTEGER',email:'TEXT',firebase_uid:'TEXT',active:'INTEGER NOT NULL DEFAULT 1'});
- await ensureColumns('campaigns',{start_date:'TEXT',end_date:'TEXT',duration_target:'INTEGER',working_days:'INTEGER',platform_plan:'INTEGER NOT NULL DEFAULT 0',daily_limit:'INTEGER',demo:'INTEGER NOT NULL DEFAULT 0',task_based:'INTEGER NOT NULL DEFAULT 0'});
+ await ensureColumns('campaigns',{stopped:'INTEGER NOT NULL DEFAULT 0',start_date:'TEXT',end_date:'TEXT',duration_target:'INTEGER',working_days:'INTEGER',platform_plan:'INTEGER NOT NULL DEFAULT 0',daily_limit:'INTEGER',demo:'INTEGER NOT NULL DEFAULT 0',task_based:'INTEGER NOT NULL DEFAULT 0'});
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL');
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_firebase_uid ON users(firebase_uid) WHERE firebase_uid IS NOT NULL');
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS one_demo_project ON campaigns(demo) WHERE demo=1');
@@ -108,10 +108,23 @@ await db.transaction(async()=>{
  }
  await run("INSERT INTO studio_settings(name) VALUES('salary_history_initialized')");
 });
+async function creditApproved(member,month){
+ await run('INSERT INTO salary_months(member,month,approved) VALUES(?,?,1) ON CONFLICT(member,month) DO UPDATE SET approved=salary_months.approved+1',member,month);
+}
+await db.transaction(async()=>{
+ if(await get("SELECT name FROM studio_settings WHERE name='task_salary_backfilled'"))return;
+ const proofs=await all("SELECT t.member,s.created FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE s.status='Approved'");
+ for(const proof of proofs){
+  const month=new Date(Date.parse(proof.created.replace(' ','T')+'Z')+indiaOffset).toISOString().slice(0,7);
+  await creditApproved(proof.member,month);
+ }
+ await run("INSERT INTO studio_settings(name) VALUES('task_salary_backfilled')");
+});
 function monthlySalary(month,approved){
- const count=Number(approved);
- const payable=Math.min(count,1000);
- return {month,approved:count,payable,amount:payable*5};
+ return {month,approved:Number(approved),amount:Number(approved)*2.5};
+}
+async function requireRunning(id){
+ if((await get('SELECT stopped FROM campaigns WHERE id=?',id))?.stopped)fail('This campaign has stopped accepting work.',409);
 }
 async function projectUsage(id,portal,member) {
  const start=Date.parse(indiaDay()+'T00:00:00Z')-indiaOffset;
@@ -462,11 +475,14 @@ const mutations = {
   await allocateRoster(project.id,data.memberPlatforms);
   await validateDurationStaffing(project.id);
  },
+ async campaignStatus(data){
+  await run('UPDATE campaigns SET stopped=? WHERE id=? AND task_based=1',data.stop==='1'?1:0,Number(data.campaign));
+ },
  async editProject(data){
   const id=Number(data.campaign);
   const project=await get('SELECT duration_target,start_date,end_date,task_based FROM campaigns WHERE id=?',id);
   if(!project)fail('Project unavailable.',404);
-  if((!project.start_date||project.start_date<=indiaDay())&&(data.members?.length||data.removeMembers?.length)){
+  if(!(project.task_based&&(data.taskBased===true||data.taskBased==='true'))&&(!project.start_date||project.start_date<=indiaDay())&&(data.members?.length||data.removeMembers?.length)){
    fail('The project has started. Its team is fixed.',409);
   }
   if(project && Object.hasOwn(data,'workingDays'))await run('UPDATE campaigns SET working_days=? WHERE id=?',workingDays(data.workingDays,project.start_date,project.end_date),id);
@@ -495,6 +511,7 @@ const mutations = {
  },
  async engagementTask(data){
   const project=Number(data.campaign);
+  await requireRunning(project);
   const campaign=await get('SELECT id,start_date,end_date,duration_target,task_based FROM campaigns WHERE id=?',project);
   if(!campaign)fail('Project unavailable.',404);
   if(!campaign.task_based)fail('Mark this project as task-based before creating post tasks.');
@@ -522,6 +539,7 @@ const mutations = {
  async submitEngagement(data,user){
   const task=await get('SELECT * FROM engagement_tasks WHERE id=? AND member=?',Number(data.task),user.id);
   if(!task)fail('Task unavailable.',404);
+  await requireRunning(task.campaign);
   if(!['Assigned','Changes requested','Submitted','Approved','Rejected'].includes(task.status))fail('This task is not open for submissions.',409);
   const assignment=await get('SELECT platforms FROM project_members WHERE campaign=? AND member=?',task.campaign,user.id);
   const platform=await get('SELECT daily_limit FROM portal_limits WHERE campaign=? AND portal=?',task.campaign,task.portal);
@@ -548,6 +566,10 @@ const mutations = {
   if(!['Approved','Changes requested','Rejected'].includes(data.status))fail('Choose a review decision.');
   const feedback=data.status==='Approved'?'':field(data.feedback,'Feedback',1500);
   await run('UPDATE engagement_submissions SET status=?,feedback=? WHERE id=?',data.status,feedback,submission.id);
+  if(data.status==='Approved'){
+   const task=await get('SELECT member FROM engagement_tasks WHERE id=?',submission.task);
+   await creditApproved(task.member,indiaDay().slice(0,7));
+  }
   const latest=await get('SELECT status FROM engagement_submissions WHERE task=? ORDER BY id DESC LIMIT 1',submission.task);
   if(latest)await run('UPDATE engagement_tasks SET status=? WHERE id=?',latest.status,submission.task);
  }, async deleteProject(data){
@@ -579,6 +601,7 @@ const mutations = {
  },
  async urgentTask(data){
   const project=Number(data.campaign);
+  await requireRunning(project);
   const members=await all('SELECT p.member FROM project_members p JOIN users u ON u.id=p.member WHERE p.campaign=? AND u.active=1',project);
   if(!members.length)fail('Add an active project member first.');
   const title=field(data.title,'Client instructions',1500);
@@ -620,6 +643,7 @@ const mutations = {
  async submit(data,user) {
   const task = await get('SELECT * FROM tasks WHERE id=? AND member=?',Number(data.task),user.id);
   if (!task) fail('Task unavailable.',404);
+  await requireRunning(task.campaign);
   if (!['Assigned','Changes requested'].includes(task.status)) fail('This task is not open for submissions.',409);
   if(await dailyRemaining(user.id)===0)fail('Your daily link limit across all projects has been reached.',409);
   const allocation=await durationAllocation(task.campaign,user.id);
@@ -701,7 +725,7 @@ const mutations = {
   await run('UPDATE tasks SET status=? WHERE id=?',data.status,submission.task);
   if(data.status==='Approved'){
    const task=await get('SELECT member FROM tasks WHERE id=?',submission.task);
-   await run('INSERT INTO salary_months(member,month,approved) VALUES(?,?,1) ON CONFLICT(member,month) DO UPDATE SET approved=salary_months.approved+1',task.member,indiaDay().slice(0,7));
+   await creditApproved(task.member,indiaDay().slice(0,7));
   }
  },
 };
