@@ -183,3 +183,19 @@ tr[data-staff][hidden],.platform-picker[hidden],.platform-picker label[hidden] {
 .quota-full {color:#755710;background:#fff9e8;border-color:#e5d19b}
 
 .salary-amount {font-size:2rem;font-variant-numeric:tabular-nums;color:#55319c}
+
+.engagement-create{margin-top:.7rem;border-top:1px solid var(--line);padding-top:.75rem}
+.engagement-create>summary{cursor:pointer;color:var(--gold);font-weight:700}
+.engagement-create>p{font-size:.9rem;margin:.55rem 0}
+.engagement-create form{max-width:38rem;margin:.7rem 0}
+.engagement-members{display:flex;flex-wrap:wrap;gap:.7rem 1rem}
+.engagement-members label{display:flex;align-items:center;gap:.35rem;font-weight:500}
+.engagement-members input{width:1rem;min-height:0}
+.evidence-preview{display:block;width:min(15rem,100%);max-height:12rem;object-fit:contain;object-position:left center;border:1px solid var(--line);border-radius:.55rem;margin:.4rem 0;background:#111}
+.engagement-submission{display:grid;justify-items:start;gap:.4rem;padding:.65rem 0}
+.engagement-review td{vertical-align:top}
+.engagement-review td:last-child form{min-width:10rem}
+.engagement-review td:last-child form button{padding:.4rem .65rem}
+.engagement-create input[type=date]{max-width:15rem}
+.team-theme .engagement-create input,.team-theme .engagement-create textarea,.team-theme .engagement-create select{background:white;color:#20253a}
+@media(max-width:740px){.engagement-review td{min-width:8rem}}
