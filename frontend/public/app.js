@@ -35,7 +35,10 @@ function form(action, body, label) {
 }
 function panel(title, body) { return '<section class="panel"><h2>'+title+'</h2>'+body+'</section>'; }
 function empty(text){return '<p class="empty">'+text+'</p>'}
-function badge(status){return '<span class="badge '+status.toLowerCase().replaceAll(' ','-')+'">'+escape(status)+'</span>'}
+function statusKey(status){return status.toLowerCase().replaceAll(' ','-')}
+function badge(status){const key=statusKey(status);return '<span class="badge status-badge status-'+key+' '+key+'">'+escape(status)+'</span>'}
+function platformKey(platform){return ({'Instagram':'instagram','YouTube':'youtube','Reddit':'reddit','Quora':'quora','X / Twitter':'twitter','Medium':'medium','Pinterest':'pinterest','LinkedIn':'linkedin','Shiksha':'shiksha','CollegeDekho':'collegedekho','Careers360':'careers360','Bluesky':'bluesky','WordPress':'wordpress','Blogger':'blogger','Substack':'substack','Other':'other'})[platform]||'other'}
+function platformChip(platform){return '<span class="platform-chip platform-'+platformKey(platform)+'">'+escape(platform)+'</span>'}
 function landing() {
  const adminIcon='<path d="M12 22s7-3 7-9V6l-7-3-7 3v7c0 6 7 9 7 9Z"/><path d="m9 12 2 2 4-4"/>';
  const teamIcon='<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4v3h6V4M9 12h6m-6 4h6"/>';
@@ -99,7 +102,7 @@ function history(task,admin){
 }
 function taskCard(task,admin) {
  const submit=!admin&&['Assigned','Changes requested'].includes(task.status) ? form('submit','<input type="hidden" name="task" value="'+task.id+'">'+input('Live URL','link','type="url" maxlength="1800" placeholder="https://"'),'Submit link'):'';
- return '<article class="task"><div class="task-top"><span>'+escape(task.campaignTitle)+'</span>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+escape(task.portal)+' · Due '+escape(task.due)+(admin?' · '+escape(task.name):'')+'</p><details><summary>Campaign brief</summary><p>'+escape(task.brief)+'</p></details>'+history(task,admin)+submit+'</article>';
+ return '<article class="task platform-task platform-card-'+platformKey(task.portal)+' platform-'+platformKey(task.portal)+'"><div class="task-top"><span>'+escape(task.campaignTitle)+'</span>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+platformChip(task.portal)+' <span class="due-label">Due '+escape(task.due)+'</span>'+(admin?' <span class="task-assignee">'+escape(task.name)+'</span>':'')+'</p><details><summary>Campaign brief</summary><p>'+escape(task.brief)+'</p></details>'+history(task,admin)+submit+'</article>';
 }
 const reviewFilters={project:'',platform:'',from:'',until:''};
 let reviewPage=0;
@@ -153,25 +156,57 @@ function engagementReviewQueue(projectId){
   const link=(mode==='link'||mode==='both')&&s.evidence?'<a href="'+escape(s.evidence)+'" target="_blank" rel="noopener noreferrer">Open submitted link</a>':'';
   const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+s.id+'&portal=admin" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
   const decision=form('reviewEngagement','<input type="hidden" name="submission" value="'+s.id+'"><select required name="status" aria-label="Review decision"><option value="">Choose decision</option>'+options(['Approved','Changes requested','Rejected'],x=>x,x=>x)+'</select><input hidden disabled name="feedback" maxlength="1500" aria-label="Feedback" placeholder="Required feedback">','Save');
-  return '<tr><td>'+escape(s.title)+'</td><td>'+escape(s.name)+'</td><td>'+escape(s.portal)+'</td><td><a href="'+escape(s.target_url)+'" target="_blank" rel="noopener noreferrer">Open post</a></td><td>'+link+' '+image+(s.duplicate?' <span class="warning">Duplicate evidence</span>':'')+'</td><td>'+decision+'</td></tr>';
+  return '<tr><td>'+escape(s.title)+'</td><td>'+escape(s.name)+'</td><td>'+platformChip(s.portal)+'</td><td><a href="'+escape(s.target_url)+'" target="_blank" rel="noopener noreferrer">Open post</a></td><td>'+link+' '+image+(s.duplicate?' <span class="warning">Duplicate evidence</span>':'')+'</td><td>'+decision+'</td></tr>';
  }).join('');
  return '<section class="panel">'+filters+(rows?'<div class="table-scroll"><table class="workspace-table review-table engagement-review"><thead><tr><th>Task</th><th>Member</th><th>Platform</th><th>Target post</th><th>Proof</th><th>Decision</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty(tasks.length?'No pending task submissions match these filters.':'No tasks have been created for this project.'))+'</section>';
 }
 function monthLabel(){
  return new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(state.today+'T00:00:00Z'));
 }
+function engagementProjectProgress(project,member=null){
+ const tasks=(state.engagementTasks||[]).filter(task=>task.campaign===project.id&&(member==null||String(task.member)===String(member)));
+ const ids=new Set(tasks.map(task=>task.id));
+ const submissions=(state.engagementSubmissions||[]).filter(item=>ids.has(item.task));
+ const approvedTasks=new Set(submissions.filter(item=>item.status==='Approved').map(item=>item.task));
+ const approvedProofs=submissions.filter(item=>item.status==='Approved').length;
+ const percent=tasks.length?Math.round(100*approvedTasks.size/tasks.length):0;
+ const platforms=[...new Set([...tasks.map(task=>task.portal),...(member==null?Object.keys(project.portalLimits||{}):[])])].sort();
+ const tiles=platforms.map(portal=>{
+  const assigned=tasks.filter(task=>task.portal===portal),taskIds=new Set(assigned.map(task=>task.id));
+  const proofRows=submissions.filter(item=>taskIds.has(item.task));
+  const done=new Set(proofRows.filter(item=>item.status==='Approved').map(item=>item.task)).size;
+  const submitted=new Set(proofRows.map(item=>item.task)).size;
+  const ratio=assigned.length?Math.round(100*done/assigned.length):0;
+  return '<div class="platform-tile platform-'+platformKey(portal)+'"><strong>'+platformChip(portal)+'</strong><span>'+ratio+'%</span><div><b>'+done+'</b> / '+assigned.length+' posts approved <small>'+proofRows.length+' proof submissions</small></div><progress aria-label="'+escape(portal)+' task progress" value="'+ratio+'" max="100"></progress></div>';
+ }).join('');
+ return '<section class="engagement-progress"><div class="engagement-progress-summary"><div><span>Assigned post tasks</span><strong>'+tasks.length+'</strong></div><div><span>Submitted proofs</span><strong>'+submissions.length+'</strong></div><div><span>Approved proofs</span><strong>'+approvedProofs+'</strong></div><div><span>Approved task progress</span><strong>'+percent+'%</strong></div></div>'+(tiles?'<div class="platform-grid">'+tiles+'</div>':empty('No post tasks have been assigned yet.'))+'<small class="task-progress-note">Counts are for this project'+(member==null?' and all assigned members.':'.')+' Repeat submissions are included in proof totals.</small></section>';
+}
 function memberProgress(project,selected=''){
+ if(project.taskBased){
+  const ids=[...new Set([...(project.roster||[]),...(state.engagementTasks||[]).filter(task=>task.campaign===project.id).map(task=>task.member)])];
+  const rows=ids.map(id=>{
+   if(selected&&String(id)!==selected)return '';
+   const member=state.members.find(person=>String(person.id)===String(id));
+   const tasks=(state.engagementTasks||[]).filter(task=>task.campaign===project.id&&String(task.member)===String(id));
+   const taskIds=new Set(tasks.map(task=>task.id));
+   const proofs=(state.engagementSubmissions||[]).filter(item=>taskIds.has(item.task));
+   const approved=proofs.filter(item=>item.status==='Approved').length;
+   const breakdown=engagementProjectProgress(project,id);
+   return '<tr><th scope="row">'+escape(member?.name||'Team member')+'</th><td>'+tasks.length+'</td><td>'+new Set(proofs.map(item=>item.task)).size+'</td><td>'+proofs.length+'</td><td>'+approved+'</td><td><details><summary>By platform</summary>'+breakdown+'</details></td></tr>';
+  }).join('');
+  return '<div class="table-scroll"><table class="workspace-table task-progress-table"><thead><tr><th>Member</th><th>Assigned posts</th><th>Posts submitted</th><th>Total proof submissions</th><th>Approved proofs</th><th>Platform progress</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+ }
  const month=state.today.slice(0,7);
  const tasks=state.tasks.filter(t=>!t.urgent_deadline && t.campaign===project.id && (project.duration_target!=null||t.due.startsWith(month)));
- const ids=[...new Set([...project.roster,...tasks.filter(t=>t.status==='Approved').map(t=>t.member)])];
+ const ids=[...new Set([...(project.roster||[]),...tasks.filter(t=>t.status==='Approved').map(t=>t.member)])];
  const rows=ids.map((id,index)=>{
   if(selected && String(id)!==selected)return '';
   const member=state.members.find(m=>m.id===id);
   const assigned=tasks.filter(t=>t.member===id);
-  const target=!project.roster.includes(id)?assigned.filter(t=>t.status==='Approved').length:project.memberPlans?.[id]?.target??(project.monthlyTarget==null?assigned.length:Math.floor(project.monthlyTarget/project.roster.length)+Number(index<project.monthlyTarget%project.roster.length));
+  const target=!(project.roster||[]).includes(id)?assigned.filter(t=>t.status==='Approved').length:project.memberPlans?.[id]?.target??(project.monthlyTarget==null?assigned.length:Math.floor(project.monthlyTarget/project.roster.length)+Number(index<project.monthlyTarget%project.roster.length));
   const approved=assigned.filter(t=>t.status==='Approved').length;
   const allow=project.memberPlans?.[id]?.platforms??Object.keys(project.portalLimits);
-  const limits=Object.fromEntries(Object.entries(project.portalLimits).filter(([name])=>allow.includes(name)&&project.roster.includes(id)));
+  const limits=Object.fromEntries(Object.entries(project.portalLimits).filter(([name])=>allow.includes(name)&&(project.roster||[]).includes(id)));
   const breakdown=platformProgress({...project,portalLimits:limits,personal:{target}},id);
   return '<tr><th scope="row">'+escape(member?.name)+(project.roster.includes(id)?'':' (former member)')+'</th><td>'+approved+'</td><td>'+target+'</td><td>'+(target?Math.round(100*approved/target)+'%' :'&mdash;')+'</td><td><details><summary>By platform</summary>'+breakdown+'</details></td></tr>';
  }).join('');
@@ -180,7 +215,7 @@ function memberProgress(project,selected=''){
 function projectTeam(project){
  const members=state.members.filter(m=>project.roster.includes(m.id));
  const selector='<label>Member progress<select data-member-filter="'+project.id+'"><option value="">All project members</option>'+options(members,m=>m.id,m=>m.name)+'</select></label>';
- return '<section class="project-team">'+((members.length||state.tasks.some(t=>t.campaign===project.id&&t.status==='Approved'))?selector+'<div data-member-results>'+memberProgress(project)+'</div>':empty('No members assigned to this project.'))+'</section>';
+ return '<section class="project-team">'+((members.length||state.tasks.some(t=>t.campaign===project.id&&t.status==='Approved')||(state.engagementTasks||[]).some(t=>t.campaign===project.id))?selector+'<div data-member-results>'+memberProgress(project)+'</div>':empty('No members assigned to this project.'))+'</section>';
 }
 function urgentTaskForm(project){
  const fields='<input type="hidden" name="campaign" value="'+project.id+'">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Deadline (India time)','deadline','type="datetime-local"');
@@ -196,15 +231,20 @@ function engagementProofFields(task,prior=null){
 }
 function engagementTaskCard(task){
  const submissions=(state.engagementSubmissions||[]).filter(item=>item.task===task.id).sort((a,b)=>a.id-b.id);
- const evidence=submissions.map(item=>{
-  const mode=engagementMode(item),links=(mode==='link'||mode==='both')&&item.evidence?'<a target="_blank" rel="noopener noreferrer" href="'+escape(item.evidence)+'">Open submitted comment link</a>':'',image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+item.id+'&portal=team" target="_blank" rel="noopener noreferrer">View screenshot proof</a>':'';
+ const records=submissions.map((item,index)=>{
+  const mode=engagementMode(item),links=(mode==='link'||mode==='both')&&item.evidence?'<a target="_blank" rel="noopener noreferrer" href="'+escape(item.evidence)+'">Open submitted link</a>':'',image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+item.id+'&portal=team" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
   const editable=['Submitted','Changes requested'].includes(item.status);
-  const edit=editable?'<details class="engagement-edit"><summary>Edit this submission</summary>'+form('editEngagement','<input type="hidden" name="submission" value="'+item.id+'">'+engagementProofFields(task,item),'Save and resubmit')+'</details>':'';
-  return '<div class="engagement-submission"><div class="task-top">'+badge(item.status)+'<small>Submission #'+item.id+'</small></div><div class="engagement-proof-links">'+links+image+'</div>'+(item.duplicate?'<span class="warning">Duplicate evidence</span>':'')+(item.feedback?'<p><strong>Feedback:</strong> '+escape(item.feedback)+'</p>':'')+edit+'</div>';
+  const edit=editable?'<details class="engagement-edit"><summary>Edit submission</summary>'+form('editEngagement','<input type="hidden" name="submission" value="'+item.id+'">'+engagementProofFields(task,item),'Save and resubmit')+'</details>':'';
+  return '<article class="proof-row status-row-'+statusKey(item.status)+'"><div class="proof-row-heading"><span class="proof-number">#'+(index+1)+'</span>'+badge(item.status)+'<span class="proof-id">Submission '+item.id+'</span></div><div class="engagement-proof-links">'+links+image+'</div>'+(item.duplicate?'<span class="warning">Possible duplicate proof</span>':'')+(item.feedback?'<p class="proof-feedback"><strong>Admin feedback:</strong> '+escape(item.feedback)+'</p>':'')+edit+'</article>';
  }).join('');
- const submissionForm=form('submitEngagement','<input type="hidden" name="task" value="'+task.id+'">'+engagementProofFields(task),submissions.length?'Submit another proof':'Submit proof');
- const submit=submissions.length?'<details class="engagement-another"><summary>Submit another for this post</summary>'+submissionForm+'</details>':submissionForm;
- return '<article class="task engagement-task"><div class="task-top"><strong>'+escape(task.campaignTitle)+'</strong>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+escape(task.portal)+' &middot; Due '+escape(task.due)+'</p><p><a href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer">Open target post</a></p>'+(evidence||'<p class="muted">No proof submitted yet.</p>')+submit+'</article>';
+ const history=submissions.length?'<details class="submission-history"><summary><strong>Submission history</strong><span class="history-count">'+submissions.length+'</span><span class="history-hint">'+submissions.filter(x=>x.status==='Approved').length+' approved</span></summary><div class="proof-list">'+records+'</div></details>':'<p class="no-proof">No submissions yet. Submit the required proof below.</p>';
+ const project=state.campaigns.find(item=>item.id===task.campaign);
+ const remaining=Math.min(project?.remaining?.[task.portal]??Infinity,state.dailyRemaining??Infinity,project?.personal?.availableToday??Infinity);
+ const canSubmit=remaining>0;
+ const limitMessage=project?.remaining?.[task.portal]===0?task.portal+' daily project limit reached.':state.dailyRemaining===0?'Your daily limit across all projects has been reached.':'Your available project submission limit for today has been reached.';
+ const submissionForm=canSubmit?form('submitEngagement','<input type="hidden" name="task" value="'+task.id+'">'+engagementProofFields(task),submissions.length?'Submit proof':'Submit first proof'):'<p class="task-limit-message">'+limitMessage+' You can submit again when the limit resets.</p>';
+ const submit=submissions.length?(canSubmit?'<details class="engagement-another"><summary><span aria-hidden="true">+</span> Submit another for this post</summary>'+submissionForm+'</details>':submissionForm):'<div class="first-proof">'+submissionForm+'</div>';
+ return '<article class="task engagement-task platform-card-'+platformKey(task.portal)+' platform-'+platformKey(task.portal)+'"><div class="engagement-task-heading"><div>'+platformChip(task.portal)+'<span class="due-label">Due '+escape(task.due)+'</span></div>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><a class="target-post-link" href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer">Open target post <span aria-hidden="true">&nearr;</span></a><div class="task-proof-area">'+history+submit+'</div></article>';
 }
 function urgentTasks(){
  const urgent=state.tasks.filter(task=>task.urgent_deadline).sort((a,b)=>a.urgent_deadline.localeCompare(b.urgent_deadline));
@@ -330,6 +370,7 @@ function assignments(){
  return '<section class="panel">'+selector+(rows?'<div class="table-scroll"><table class="workspace-table allocation"><thead><tr><th>Project and instructions</th><th>Team member</th><th>Due date</th><th>Platform and status</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No matching assignments.'))+'</section>';
 }
 function monthlyProgress(project){
+ if(project.taskBased)return engagementProjectProgress(project);
  if(project.duration_target==null&&project.monthlyTarget==null&&project.monthlyRequired===0)return '';
  const approved=project.personal?.approved??project.monthlyApproved;
  const target=project.personal?.target??project.monthlyRequired;
@@ -366,13 +407,17 @@ function platformProgress(project,member=state.user.id){
  (weighted?'<p>Planned split of your project share, based on daily platform limits.</p>':'')+
  '<div class="platform-grid">'+cards.map(({portal,target,approved})=>{
   const percent=target?Math.min(100,Math.round(100*approved/target)):0;
-  return '<div class="platform-tile"><strong>'+escape(portal)+'</strong><span>'+(target?percent+'%':'&mdash;')+'</span><div><b>'+approved+'</b> / '+target+' approved</div><progress aria-label="'+escape(portal)+' progress" value="'+percent+'" max="100"></progress></div>';
+  return '<div class="platform-tile platform-'+platformKey(portal)+'"><strong>'+platformChip(portal)+'</strong><span>'+(target?percent+'%':'&mdash;')+'</span><div><b>'+approved+'</b> / '+target+' approved</div><progress aria-label="'+escape(portal)+' progress" value="'+percent+'" max="100"></progress></div>';
  }).join('')+'</div></section>';
+}
+function teamMonthlyProgress(){
+ if(!state.campaigns.length)return panel('Project progress',empty('Project progress appears here after an admin assigns you work.'));
+ return state.campaigns.map(project=>panel(escape(project.title),projectDates(project)+(project.taskBased?engagementProjectProgress(project,state.user.id):monthlyProgress(project)+platformProgress(project)))).join('');
 }
 function myProjects(){
  if(!state.campaigns.length)return panel('Assigned projects',empty('Projects appear here after an admin assigns you work.'));
  return '<div class="member-projects">'+state.campaigns.map(project=>{
-  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+projectDates(project)+monthlyProgress(project)+platformProgress(project)+'<button data-project="'+project.id+'">'+(state.drafts[project.id]?.length?'Resume draft':'Submit a link')+'</button></article>';
+  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+projectDates(project)+(project.taskBased?engagementProjectProgress(project,state.user.id):monthlyProgress(project)+platformProgress(project))+'<button data-project="'+project.id+'">'+(project.taskBased?'Open project tasks':state.drafts[project.id]?.length?'Resume draft':'Submit a link')+'</button></article>';
  }).join('')+'</div>';
 }
 let teamSearch='';
@@ -573,19 +618,19 @@ app.addEventListener('toggle',event=>{
   field?.dispatchEvent(new Event('input',{bubbles:true}));
  }
 },true);
-function submissionLimits(project){
+function submissionLimits(project,proofLabel='links'){
  const limit=state.user.daily_capacity;
  const total=limit==null?state.submittedToday+' submitted &middot; No daily cap':state.submittedToday+' / '+limit+' submitted';
  const badges=Object.entries(project.portalLimits).map(([portal,max])=>{
   const left=project.remaining[portal];
-  return '<li class="quota-pill'+(left===0?' quota-full':'')+'"><strong>'+escape(portal)+'</strong> '+project.usedToday[portal]+' / '+max+' <span>'+(left===0?'Limit reached':left+' left')+'</span></li>';
+  return '<li class="quota-pill platform-'+platformKey(portal)+(left===0?' quota-full':'')+'"><strong>'+platformChip(portal)+'</strong> '+project.usedToday[portal]+' / '+max+' <span>'+(left===0?'Limit reached':left+' left')+'</span></li>';
  }).join('');
  const scheduled=project.personal?.availableToday;
  const platformTotal=Object.values(project.portalLimits).reduce((sum,max)=>sum+max,0);
  const platformLeft=Object.values(project.remaining).reduce((sum,left)=>sum+left,0);
  const available=Math.min(platformLeft,state.dailyRemaining??Infinity,scheduled??Infinity);
- const allowance=project.platform_plan?'<p><strong>'+available+' more '+(available===1?'link':'links')+' available today</strong> &middot; Combined platform limit: '+platformTotal+(scheduled!=null?' &middot; Project schedule allows '+scheduled+' more':'')+'</p>':'';
- return '<section class="submission-limits" aria-label="Daily submission limits"><h3>Submission limits today <small>IST</small></h3><p>Across your projects &middot; '+total+'</p>'+(badges?'<ul aria-label="'+(project.platform_plan?'Your platform limits':'Shared project platform limits')+'">'+badges+'</ul>':'')+allowance+'</section>';
+ const allowance=(project.platform_plan||project.taskBased)?'<p><strong>'+available+' more '+(available===1?proofLabel.replace(/s$/,''):proofLabel)+' available today</strong> &middot; Combined platform limit: '+platformTotal+(scheduled!=null?' &middot; Project schedule allows '+scheduled+' more':'')+'</p>':'';
+ return '<section class="submission-limits" aria-label="Daily submission limits"><h3>Submission limits today <small>IST</small></h3><p>Across your projects &middot; '+total+'</p>'+(badges?'<ul aria-label="'+(project.platform_plan||project.taskBased?'Your platform limits':'Shared project platform limits')+'">'+badges+'</ul>':'')+allowance+'</section>';
 }
 function linkEditor(project,portals,capacity){
  const date=escape(state.today.split('-').reverse().join('/'));
@@ -621,7 +666,8 @@ function projectSubmissions(){
  if(!project)return panel('Submit a link',picker+empty(state.campaigns.length?'Choose a project to start.':'You have no assigned projects.'));
  if(project.taskBased){
   const tasks=(state.engagementTasks||[]).filter(task=>task.campaign===project.id);
-  return panel('Project tasks',picker+projectDates(project)+(tasks.length?tasks.map(engagementTaskCard).join(''):empty('Currently no task for this project.')));
+  const context='<div class="task-project-summary"><span>SELECTED PROJECT</span><strong>'+escape(project.title)+'</strong>'+projectDates(project)+'</div>';
+  return panel('Tasks for this project',picker+context+submissionLimits(project,'proofs')+engagementProjectProgress(project,state.user.id)+(tasks.length?'<div class="engagement-task-grid">'+tasks.map(engagementTaskCard).join('')+'</div>':empty('Currently no task for this project.')));
  }
  const tasks=new Map(state.tasks.filter(task=>task.campaign===project.id && !task.urgent_deadline).map(task=>[task.id,task]));
  const portals=project.platform_plan?Object.keys(project.remaining).filter(p=>project.remaining[p]>0):[...new Set([...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).map(task=>task.portal))].sort();
@@ -667,7 +713,7 @@ function navigationIcon(item){
 }
 function render() {
  const admin=state.user.role==='admin';
- const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',state.tasks.filter(t=>t.urgent_deadline).map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(t.urgent_deadline.replace('T',' '))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Review queue':reviewQueue,'Team':team} : {'My Projects':myProjects,'My monthly progress':()=>panel('All projects',monthlyProgress({progressLabel:'Your monthly target',monthlyApproved:state.personalApproved,monthlyRequired:state.user.monthly_capacity})),'Submissions':projectSubmissions,'Urgent tasks':urgentTasks,'Salary':salary};
+ const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',state.tasks.filter(t=>t.urgent_deadline).map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(t.urgent_deadline.replace('T',' '))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Review queue':reviewQueue,'Team':team} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Urgent tasks':urgentTasks,'Salary':salary};
  const items=Object.keys(views);
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';

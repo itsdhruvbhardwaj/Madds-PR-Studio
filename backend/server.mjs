@@ -807,6 +807,7 @@ const server = createServer(async (req,res) => {
      await all('SELECT c.* FROM campaigns c WHERE EXISTS(SELECT 1 FROM project_members t WHERE t.campaign=c.id AND t.member=?) ORDER BY c.id DESC',user.id)
     ).map(async project=>{
      const duration=project.duration_target!=null;
+     const taskBased=Boolean(project.task_based)||Boolean(await get('SELECT id FROM engagement_tasks WHERE campaign=? LIMIT 1',project.id));
      const from=duration?project.start_date:month+'-01',to=duration?project.end_date:month+'-31';
      const counts=await get("SELECT COUNT(*) AS total,COUNT(CASE WHEN status='Approved' THEN 1 END) AS approved FROM tasks WHERE campaign=? AND urgent_deadline IS NULL AND due>=? AND due<=?",project.id,from,to);
      const goal=duration?{target:project.duration_target}:await get('SELECT target FROM monthly_targets WHERE campaign=? AND month=?',project.id,month);
@@ -818,7 +819,7 @@ const server = createServer(async (req,res) => {
      if(!admin&&mine?.platforms)for(const portal of Object.keys(portalLimits))if(!JSON.parse(mine.platforms).includes(portal))delete portalLimits[portal];
      const remaining={},usedToday={};
      if(!admin)for(const [portal,limit] of Object.entries(portalLimits)){
-      usedToday[portal]=await projectUsage(project.id,portal,project.platform_plan?user.id:null);
+      usedToday[portal]=await projectUsage(project.id,portal,(project.platform_plan||taskBased)?user.id:null);
       remaining[portal]=Math.max(0,limit-usedToday[portal]);
      }
      let personal;
@@ -828,7 +829,7 @@ const server = createServer(async (req,res) => {
       personal={target:rows.find(r=>r.member===user.id)?.allocation??target,approved:Number(mine.approved)};
       if(duration)personal.availableToday=await scheduledRemaining(project.id,user.id,await durationAllocation(project.id,user.id));
      }
-     return {...project,taskBased:Boolean(project.task_based)||Boolean(await get('SELECT id FROM engagement_tasks WHERE campaign=? LIMIT 1',project.id)),personal,memberPlans:admin?Object.fromEntries(rows.map(r=>[r.member,{target:r.allocation,joined:r.joined_on,platforms:r.platforms?JSON.parse(r.platforms):null}])):undefined,roster:admin?roster:undefined,portalLimits,remaining,usedToday,monthlyTarget:goal?.target??null,monthlyRequired:Number(goal?.target??counts.total),monthlyApproved:Number(counts.approved)};
+     return {...project,taskBased,personal,memberPlans:admin?Object.fromEntries(rows.map(r=>[r.member,{target:r.allocation,joined:r.joined_on,platforms:r.platforms?JSON.parse(r.platforms):null}])):undefined,roster:admin?roster:undefined,portalLimits,remaining,usedToday,monthlyTarget:goal?.target??null,monthlyRequired:Number(goal?.target??counts.total),monthlyApproved:Number(counts.approved)};
     })),
     tasks:await all('SELECT t.*,c.client,c.title AS "campaignTitle",c.brief,u.name FROM tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY t.id DESC',...scope),
     submissions:await all('SELECT s.*, '+(admin?'EXISTS(SELECT 1 FROM submissions d WHERE d.canonical=s.canonical AND d.task<>s.task)':'FALSE')+' AS duplicate FROM submissions s JOIN tasks t ON t.id=s.task '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope),
