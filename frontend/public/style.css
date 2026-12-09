@@ -199,3 +199,33 @@ tr[data-staff][hidden],.platform-picker[hidden],.platform-picker label[hidden] {
 .engagement-create input[type=date]{max-width:15rem}
 .team-theme .engagement-create input,.team-theme .engagement-create textarea,.team-theme .engagement-create select{background:white;color:#20253a}
 @media(max-width:740px){.engagement-review td{min-width:8rem}}
+/* Team groups */
+.roster-groups{display:grid;gap:.55rem;padding:.75rem .85rem;border:1px solid var(--line);border-radius:.7rem;background:#fcfaff}
+.roster-groups>strong{font-size:.9rem}
+.roster-groups>small,.group-help{font-size:.82rem;color:var(--muted);margin:0}
+.group-options{display:flex;flex-wrap:wrap;gap:.45rem}
+.group-option{display:inline-flex;align-items:center;gap:.4rem;padding:.4rem .65rem;border:1px solid #dfd7eb;border-radius:2rem;background:#fff;font-size:.88rem}
+.group-option input,.group-member-list input{width:1rem;min-height:0;margin:0;accent-color:var(--accent)}
+.group-option span{color:var(--muted);font-size:.78rem}
+.team-group-create,.team-group-item{border:1px solid var(--line);border-radius:.7rem;padding:.7rem .85rem;background:#fcfaff}
+.team-group-create>summary,.team-group-item>summary{cursor:pointer;font-weight:650}
+.team-group-create form,.team-group-item form{margin-top:.75rem}
+.team-group-list{display:grid;gap:.55rem;margin-top:.8rem}
+.team-group-item>summary{display:flex;justify-content:space-between;align-items:center;gap:.75rem}
+.team-group-item>summary span{color:var(--muted);font-size:.85rem;font-weight:500}
+.group-member-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.4rem .8rem;max-height:15rem;overflow:auto}
+.group-member-list label{display:flex;align-items:center;gap:.45rem;font-size:.88rem}
+.group-member-list small{color:var(--muted)}
+.team-group-item form[data-action="deleteTeamGroup"] button{background:#fff;color:#96362e;border:1px solid #d5a7a3}
+
+.engagement-task{margin:.65rem 0;padding:1rem;border:1px solid var(--line);border-radius:1rem;background:var(--panel)}
+.engagement-task>h3{margin:.45rem 0}
+.engagement-task>p{margin:.35rem 0}
+.engagement-task form{display:grid;gap:.65rem;max-width:34rem;margin:.6rem 0}
+.engagement-task form label{display:grid;gap:.3rem}
+.engagement-task input[type=file]{max-width:100%}
+.engagement-task details>summary{cursor:pointer;color:var(--gold);font-weight:700}
+.engagement-proof-links{display:flex;flex-wrap:wrap;gap:.75rem}
+.engagement-edit,.engagement-another{margin-top:.55rem}
+.task-mode-toggle{display:flex;align-items:center;gap:.55rem}
+.task-mode-toggle input{width:auto}

@@ -108,18 +108,19 @@ function reviewSelect(key,label,items,placeholder){
  const choices=items.map(([value,text])=>'<option value="'+escape(value)+'" '+(String(value)===reviewFilters[key]?'selected':'')+'>'+escape(text)+'</option>').join('');
  return '<label>'+label+'<select data-review-filter="'+key+'"><option value="">'+placeholder+'</option>'+choices+'</select></label>';
 }
+const engagementReviewFilters={task:'',member:''};
 function reviewQueue(){
  const project=reviewSelect('project','Project',state.campaigns.map(p=>[p.id,p.title]),'Choose a project');
  if(!reviewFilters.project)return '<section class="panel review-filters">'+project+'</section>';
  const tasks=new Map(state.tasks.filter(t=>String(t.campaign)===reviewFilters.project).map(t=>[t.id,t]));
  const submissions=state.submissions.filter(s=>s.status==='Submitted' && tasks.has(s.task));
- const platforms=[...new Set([...tasks.values()].map(t=>t.portal))].sort();
+ const platforms=[...new Set([...tasks.values()].map(t=>t.portal).concat((state.engagementTasks||[]).filter(t=>String(t.campaign)===reviewFilters.project).map(t=>t.portal)))].sort();
  const platform=reviewSelect('platform','Platform',platforms.map(p=>[p,p]),'All platforms');
  const timeField=(key,label)=>'<label>'+label+' (IST)<input type="datetime-local" data-review-filter="'+key+'" value="'+escape(reviewFilters[key])+'"></label>';
  const filters='<div class="review-filters">'+project+platform+timeField('from','From')+timeField('until','Through')+'</div>';
  const start=reviewFilters.from?Date.parse(reviewFilters.from+':00+05:30'):-Infinity;
  const end=reviewFilters.until?Date.parse(reviewFilters.until+':00+05:30')+59999:Infinity;
- if(start>end)return '<section class="panel">'+filters+empty('Choose an end time after the start time.')+'</section>';
+ if(start>end)return '<section class="panel">'+filters+empty('Choose an end time after the start time.')+'</section>'+engagementReviewQueue(reviewFilters.project);
  const matches=submissions.filter(s=>{
   const time=Date.parse(s.created.replace(' ','T')+'Z');
   return (!reviewFilters.platform||tasks.get(s.task).portal===reviewFilters.platform)&&time>=start&&time<=end;
@@ -133,28 +134,28 @@ function reviewQueue(){
   return '<tr><td>'+escape(formatter.format(new Date(s.created.replace(' ','T')+'Z')))+'</td><td>'+escape(task.name)+'</td><td>'+escape(task.portal)+'</td><td><a target="_blank" rel="noopener noreferrer" href="'+escape(s.link)+'">'+escape(s.link)+'</a>'+(s.duplicate?' <span class="warning">Duplicate</span>':'')+'</td><td>'+decision+'</td></tr>';
  }).join('');
  const nav='<div class="review-pages"><span>'+ (offset+1)+'&ndash;'+Math.min(offset+reviewPageSize,matches.length)+' of '+matches.length+'</span><button class="secondary" data-review-page="-1" '+(!offset?'disabled':'')+'>Previous</button><button class="secondary" data-review-page="1" '+(offset+reviewPageSize>=matches.length?'disabled':'')+'>Next</button></div>';
- return '<section class="panel">'+filters+(rows?'<div class="table-scroll"><table class="workspace-table review-table"><thead><tr><th>Submitted (IST)</th><th>Member</th><th>Platform</th><th>Published link</th><th>Decision</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+nav:empty('No pending links match these filters.'))+'</section>';
+ const linksPanel='<section class="panel">'+filters+(rows?'<div class="table-scroll"><table class="workspace-table review-table"><thead><tr><th>Submitted (IST)</th><th>Member</th><th>Platform</th><th>Published link</th><th>Decision</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+nav:empty('No pending links match these filters.'))+'</section>';
+ return linksPanel+engagementReviewQueue(reviewFilters.project);
 }
-const engagementReviewFilters={project:'',task:'',member:''};
-function engagementReviewQueue(){
- const projects=state.campaigns.map(p=>'<option value="'+p.id+'" '+(String(p.id)===engagementReviewFilters.project?'selected':'')+'>'+escape(p.title)+'</option>').join('');
- const project='<label>Project<select data-engagement-filter="project"><option value="">Choose a project</option>'+projects+'</select></label>';
- if(!engagementReviewFilters.project)return '<section class="panel"><div class="review-filters">'+project+'</div>'+empty('Choose a project to review Instagram and YouTube task submissions.')+'</section>';
- const tasks=state.engagementTasks.filter(t=>String(t.campaign)===engagementReviewFilters.project);
+function engagementReviewQueue(projectId){
+ const tasks=state.engagementTasks.filter(t=>String(t.campaign)===String(projectId));
  const groups=[...new Map(tasks.map(t=>[t.task_key,t])).values()];
- const taskOptions=groups.map(t=>'<option value="'+escape(t.task_key)+'" '+(t.task_key===engagementReviewFilters.task?'selected':'')+'>'+escape(t.title+' &middot; '+t.portal+' &middot; '+t.due)+'</option>').join('');
+ const taskOptions=groups.map(t=>'<option value="'+escape(t.task_key)+'" '+(t.task_key===engagementReviewFilters.task?'selected':'')+'>'+escape(t.title+' · '+t.portal+' · '+t.due)+'</option>').join('');
  const task='<label>Task<select data-engagement-filter="task"><option value="">All project tasks</option>'+taskOptions+'</select></label>';
  const members=[...new Map(tasks.filter(t=>!engagementReviewFilters.task||t.task_key===engagementReviewFilters.task).map(t=>[t.member,t.name])).entries()];
  const memberOptions=members.map(([id,name])=>'<option value="'+id+'" '+(String(id)===engagementReviewFilters.member?'selected':'')+'>'+escape(name)+'</option>').join('');
  const member='<label>Team member<select data-engagement-filter="member"><option value="">All members</option>'+memberOptions+'</select></label>';
- const filters='<div class="review-filters">'+project+task+member+'</div>';
- const matches=(state.engagementSubmissions||[]).filter(s=>s.status==='Submitted'&&String(s.campaign)===engagementReviewFilters.project&&(!engagementReviewFilters.task||s.task_key===engagementReviewFilters.task)&&(!engagementReviewFilters.member||String(s.member)===engagementReviewFilters.member));
+ const filters='<div class="review-filters"><h2>Task submissions</h2>'+task+member+'</div>';
+ const taskStart=reviewFilters.from?Date.parse(reviewFilters.from+':00+05:30'):-Infinity,taskEnd=reviewFilters.until?Date.parse(reviewFilters.until+':00+05:30')+59999:Infinity;
+ const matches=(state.engagementSubmissions||[]).filter(s=>{const time=Date.parse(s.created.replace(' ','T')+'Z');return s.status==='Submitted'&&String(s.campaign)===String(projectId)&&(!reviewFilters.platform||s.portal===reviewFilters.platform)&&time>=taskStart&&time<=taskEnd&&(!engagementReviewFilters.task||s.task_key===engagementReviewFilters.task)&&(!engagementReviewFilters.member||String(s.member)===engagementReviewFilters.member);});
  const rows=matches.map(s=>{
-  const evidence=s.format==='screenshot'?'<a href="/api/engagement-evidence?id='+s.id+'&portal=admin" target="_blank" rel="noopener noreferrer">View Instagram screenshot</a>':'<a href="'+escape(s.evidence)+'" target="_blank" rel="noopener noreferrer">Open submitted comment link</a>';
+  const mode=s.submission_mode==='legacy'?(s.portal==='Instagram'?'screenshot':'link'):s.submission_mode;
+  const link=(mode==='link'||mode==='both')&&s.evidence?'<a href="'+escape(s.evidence)+'" target="_blank" rel="noopener noreferrer">Open submitted link</a>':'';
+  const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+s.id+'&portal=admin" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
   const decision=form('reviewEngagement','<input type="hidden" name="submission" value="'+s.id+'"><select required name="status" aria-label="Review decision"><option value="">Choose decision</option>'+options(['Approved','Changes requested','Rejected'],x=>x,x=>x)+'</select><input hidden disabled name="feedback" maxlength="1500" aria-label="Feedback" placeholder="Required feedback">','Save');
-  return '<tr><td>'+escape(s.title)+'</td><td>'+escape(s.name)+'</td><td>'+escape(s.portal)+'</td><td><a href="'+escape(s.target_url)+'" target="_blank" rel="noopener noreferrer">Open target post</a></td><td>'+evidence+(s.duplicate?' <span class="warning">Duplicate evidence</span>':'')+'</td><td>'+decision+'</td></tr>';
+  return '<tr><td>'+escape(s.title)+'</td><td>'+escape(s.name)+'</td><td>'+escape(s.portal)+'</td><td><a href="'+escape(s.target_url)+'" target="_blank" rel="noopener noreferrer">Open post</a></td><td>'+link+' '+image+(s.duplicate?' <span class="warning">Duplicate evidence</span>':'')+'</td><td>'+decision+'</td></tr>';
  }).join('');
- return '<section class="panel">'+filters+(rows?'<div class="table-scroll"><table class="workspace-table review-table engagement-review"><thead><tr><th>Task</th><th>Member</th><th>Platform</th><th>Target post</th><th>Submission proof</th><th>Decision</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No pending task submissions match these filters.'))+'</section>';
+ return '<section class="panel">'+filters+(rows?'<div class="table-scroll"><table class="workspace-table review-table engagement-review"><thead><tr><th>Task</th><th>Member</th><th>Platform</th><th>Target post</th><th>Proof</th><th>Decision</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty(tasks.length?'No pending task submissions match these filters.':'No tasks have been created for this project.'))+'</section>';
 }
 function monthLabel(){
  return new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(state.today+'T00:00:00Z'));
@@ -185,16 +186,25 @@ function urgentTaskForm(project){
  const fields='<input type="hidden" name="campaign" value="'+project.id+'">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Deadline (India time)','deadline','type="datetime-local"');
  return '<details><summary>Add urgent task</summary><p>Each active member of this project will receive a separate link submission request.</p>'+form('urgentTask',fields,'Assign urgent task')+'</details>';
 }
-function engagementTasks(){
- const tasks=state.engagementTasks||[];
- if(!tasks.length)return empty('No project tasks assigned to you.');
- return tasks.map(task=>{
-  const open=['Assigned','Changes requested'].includes(task.status);
-  const inputField=task.portal==='Instagram'?'<label>Screenshot proof<input type="file" name="evidenceFile" accept="image/png,image/jpeg,image/webp" required><small>PNG, JPG, or WebP. Maximum 2 MB.</small></label>':input('Your YouTube comment link','evidence','type="url" maxlength="1800" placeholder="https://www.youtube.com/"');
-  const entry=open?form('submitEngagement','<input type="hidden" name="task" value="'+task.id+'">'+inputField,'Submit task proof'):'';
-  const evidence=(state.engagementSubmissions||[]).filter(item=>item.task===task.id).map(item=>'<div class="engagement-submission">'+badge(item.status)+(item.format==='screenshot'?'<a href="/api/engagement-evidence?id='+item.id+'&portal=team" target="_blank" rel="noopener noreferrer">View Instagram screenshot</a>':'<a target="_blank" rel="noopener noreferrer" href="'+escape(item.evidence)+'">Open submitted YouTube comment</a>')+(item.duplicate?' <span class="warning">Duplicate evidence</span>':'')+(item.feedback?'<p><strong>Feedback:</strong> '+escape(item.feedback)+'</p>':'')+'</div>').join('');
-  return '<article class="task"><div class="task-top"><strong>'+escape(task.campaignTitle)+'</strong>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+escape(task.portal)+' &middot; Due '+escape(task.due)+'</p><p><a href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer">Open target post</a></p>'+evidence+entry+'</article>';
+function engagementMode(task){return task.submission_mode==='legacy'?(task.portal==='Instagram'?'screenshot':'link'):task.submission_mode;}
+function engagementProofFields(task,prior=null){
+ const mode=engagementMode(task),needsLink=mode==='link'||mode==='both',needsScreenshot=mode==='screenshot'||mode==='both';
+ let fields='';
+ if(needsLink)fields+=input('Published comment link','link','type="url" maxlength="1800" placeholder="https://" '+(prior?'value="'+escape(prior.link||prior.evidence||'')+'"':'required'));
+ if(needsScreenshot)fields+='<label>Screenshot proof<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp" '+(prior?'':'required')+'><small>PNG, JPG, or WebP. Maximum 2 MB.'+(prior?' Leave empty to keep the current screenshot.':'')+'</small></label>';
+ return fields;
+}
+function engagementTaskCard(task){
+ const submissions=(state.engagementSubmissions||[]).filter(item=>item.task===task.id).sort((a,b)=>a.id-b.id);
+ const evidence=submissions.map(item=>{
+  const mode=engagementMode(item),links=(mode==='link'||mode==='both')&&item.evidence?'<a target="_blank" rel="noopener noreferrer" href="'+escape(item.evidence)+'">Open submitted comment link</a>':'',image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+item.id+'&portal=team" target="_blank" rel="noopener noreferrer">View screenshot proof</a>':'';
+  const editable=['Submitted','Changes requested'].includes(item.status);
+  const edit=editable?'<details class="engagement-edit"><summary>Edit this submission</summary>'+form('editEngagement','<input type="hidden" name="submission" value="'+item.id+'">'+engagementProofFields(task,item),'Save and resubmit')+'</details>':'';
+  return '<div class="engagement-submission"><div class="task-top">'+badge(item.status)+'<small>Submission #'+item.id+'</small></div><div class="engagement-proof-links">'+links+image+'</div>'+(item.duplicate?'<span class="warning">Duplicate evidence</span>':'')+(item.feedback?'<p><strong>Feedback:</strong> '+escape(item.feedback)+'</p>':'')+edit+'</div>';
  }).join('');
+ const submissionForm=form('submitEngagement','<input type="hidden" name="task" value="'+task.id+'">'+engagementProofFields(task),submissions.length?'Submit another proof':'Submit proof');
+ const submit=submissions.length?'<details class="engagement-another"><summary>Submit another for this post</summary>'+submissionForm+'</details>':submissionForm;
+ return '<article class="task engagement-task"><div class="task-top"><strong>'+escape(task.campaignTitle)+'</strong>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+escape(task.portal)+' &middot; Due '+escape(task.due)+'</p><p><a href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer">Open target post</a></p>'+(evidence||'<p class="muted">No proof submitted yet.</p>')+submit+'</article>';
 }
 function urgentTasks(){
  const urgent=state.tasks.filter(task=>task.urgent_deadline).sort((a,b)=>a.urgent_deadline.localeCompare(b.urgent_deadline));
@@ -221,20 +231,30 @@ function workingDaysField(value='',max=''){
  return '<label>Working days<input type="number" name="workingDays" min="1" '+(max?'max="'+max+'"':'')+' value="'+(value??'')+'" placeholder="Use suggested workdays"></label>';
 }
 const paceControls='<output class="staffing" aria-live="polite">Choose dates and platforms to calculate staffing.</output><button type="button" class="secondary" data-apply-pace hidden>Apply suggested daily limits</button>';
+function groupPicker(project){
+ const groups=state.teamGroups||[];
+ if(!groups.length)return '<p class="group-help">Create a group in Team Management to assign members together.</p>';
+ const choices=groups.map(group=>{
+  const activeMembers=state.members.filter(member=>member.active&&group.members.includes(member.id));
+  if(!activeMembers.length)return '';
+  return '<label class="group-option"><input type="checkbox" data-team-group data-group-members="'+activeMembers.map(member=>member.id).join(',')+'">'+escape(group.name)+' <span>'+activeMembers.length+' members</span></label>';
+ }).join('');
+ return '<div class="roster-groups"><strong>Assign by group</strong><div class="group-options">'+(choices||'<span>No groups have active members.</span>')+'</div><small>Members without available capacity stay unselected.</small></div>';
+}
 function memberRows(project){
  const rows=state.members.map(m=>{
   const existing=project?.roster.includes(m.id);
   const assigned=project?.memberPlans?.[m.id]?.platforms;
   const platforms=state.portals.map(p=>'<label class="platform-option" '+(project?.portalLimits[p]?'':'hidden')+'><input type="checkbox" data-member-platform="'+escape(p)+'" '+(!assigned||assigned.includes(p)?'checked':'')+'>'+escape(p)+'</label>').join('');
-  return '<tr data-staff="'+m.id+'"><td><label><input type="checkbox" name="members" value="'+m.id+'" '+(existing?'checked data-existing':'')+'>'+escape(m.name)+'</label></td><td data-free></td><td data-share></td><td><details class="platform-picker"><summary>Platforms</summary><div class="platform-options">'+platforms+'</div></details></td></tr>';
+  return '<tr data-staff="'+m.id+'"><td><label><input type="checkbox" name="members" value="'+m.id+'" data-manual="'+(existing?'true':'false')+'" '+(existing?'checked data-existing':'')+'>'+escape(m.name)+'</label></td><td data-free></td><td data-share></td><td><details class="platform-picker"><summary>Platforms</summary><div class="platform-options">'+platforms+'</div></details></td></tr>';
  }).join('');
- return '<div class="roster-filter"><label>Find member<input type="search" data-roster-search placeholder="Name or email"></label><label>Show<select data-roster-filter><option value="">All members</option><option value="selected">Selected</option><option value="0">Full capacity</option><option value="1">Shared capacity</option><option value="2">Unavailable</option></select></label></div><div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Available per day</th><th>Planned links</th><th>Assigned platforms</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+ return groupPicker(project)+'<div class="roster-filter"><label>Find member<input type="search" data-roster-search placeholder="Name or email"></label><label>Show<select data-roster-filter><option value="">All members</option><option value="selected">Selected</option><option value="0">Full capacity</option><option value="1">Shared capacity</option><option value="2">Unavailable</option></select></label></div><div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Available per day</th><th>Planned links</th><th>Assigned platforms</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
 function engagementTaskForm(project){
  const members=(project.roster||[]).map(id=>{const member=state.members.find(item=>item.id===id);return member&&member.active?'<label><input type="checkbox" name="members" value="'+id+'" checked> '+escape(member.name)+'</label>':''}).join('');
  const taskMin=project.start_date>state.today?project.start_date:state.today;
- const fields='<input type="hidden" name="campaign" value="'+project.id+'">'+input('Task name','title','maxlength="160"')+select('Platform','portal',options(['Instagram','YouTube'],p=>p,p=>p))+input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://"')+input('Due date','due','type="date" min="'+taskMin+'" max="'+escape(project.end_date||'')+'" value="'+taskMin+'"')+'<fieldset><legend>Assign to project members</legend><div class="engagement-members">'+(members||empty('Add members to this project first.'))+'</div></fieldset>';
- return '<details class="engagement-create"><summary>Create Instagram / YouTube task</summary><p>Assign a post task to selected project members. Instagram tasks require a screenshot; YouTube tasks require a link to the posted comment.</p>'+form('engagementTask',fields,'Assign task')+'</details>';
+ const fields='<input type="hidden" name="campaign" value="'+project.id+'">'+input('Task name','title','maxlength="160"')+select('Platform','portal',options(['Instagram','YouTube'],p=>p,p=>p))+input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" required')+select('Required submission proof','submissionMode',options([['link','Link only'],['screenshot','Screenshot only'],['both','Link and screenshot']],x=>x[0],x=>x[1]))+input('Due date','due','type="date" min="'+taskMin+'" max="'+escape(project.end_date||'')+'" value="'+taskMin+'"')+'<fieldset><legend>Assign to project members</legend><div class="engagement-members">'+(members||empty('Add members to this project first.'))+'</div></fieldset>';
+ return '<details class="engagement-create"><summary>Create post task</summary><p>Choose which proof team members must provide. Their task form will show only the required fields.</p>'+form('engagementTask',fields,'Assign task')+'</details>';
 }
 function projectCard(project){
  const fixed=!project.start_date||project.start_date<=state.today;
@@ -245,8 +265,8 @@ function projectCard(project){
   return '<details class="platform-picker" data-fixed-member="'+id+'"><summary>'+escape(member?.name||'Team member')+'</summary><div class="platform-options">'+choices+'</div></details>';
  }).join(''):memberRows(project);
  const duration=inclusiveDays(project.start_date,project.end_date)||new Date(Date.UTC(Number(state.today.slice(0,4)),Number(state.today.slice(5,7)),0)).getUTCDate();
- const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label>'+ (project.duration_target!=null?'Required links for project duration':'Required links for '+monthLabel())+'<input name="target" type="number" min="1" max="1000000" placeholder="Use assignments due this month" value="'+escape(project.monthlyTarget??'')+'"></label>'+workingDaysField(project.working_days,duration)+'<fieldset><legend>Platforms and daily limits</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset><legend>'+(fixed?'Platforms by team member':'Project members')+'</legend>'+(checks||empty('No assigned members.'))+'</fieldset>';
- const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields+(fixed?'':paceControls),'Save project changes')+'</details>'+urgentTaskForm(project)+engagementTaskForm(project)+'</div>';
+ const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label class="task-mode-toggle"><input type="checkbox" name="taskBased" value="true" '+(project.taskBased?'checked':'')+'> Task-based project (create post tasks instead of link targets)</label><label data-target-field '+(project.taskBased?'hidden':'')+'>'+ (project.duration_target!=null?'Required links for project duration':'Required links for '+monthLabel())+'<input name="target" type="number" min="1" max="1000000" placeholder="Required link target" value="'+escape(project.monthlyTarget??'')+'" required '+(project.taskBased?'disabled':'')+'></label>'+workingDaysField(project.working_days,duration)+'<fieldset><legend>Platforms and daily limits</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset><legend>'+(fixed?'Platforms by team member':'Project members')+'</legend>'+(checks||empty('No assigned members.'))+'</fieldset>';
+ const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields+(fixed?'':paceControls),'Save project changes')+'</details>'+urgentTaskForm(project)+(project.taskBased?engagementTaskForm(project):'')+'</div>';
  return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(project.start_date)+' to '+escape(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+monthlyProgress(project)+projectTeam(project)+'<button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'<div class="delete-project"><button type="button" class="delete-trigger" data-delete-dialog aria-haspopup="dialog">Delete project</button><dialog class="delete-dialog" aria-labelledby="delete-title-'+project.id+'"><h2 id="delete-title-'+project.id+'">Delete '+escape(project.title)+'?</h2><p>This permanently deletes this project and its assignments, drafts and submitted links.</p><form data-action="deleteProject"><input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"')+'<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="confirm-delete" disabled>Delete permanently</button></div></form></dialog></div></section>';
 }
 function projectDates(project){
@@ -270,7 +290,7 @@ function campaigns(){
  const platformFields=platformInputs({});
  const dates='<div class="project-dates">'+input('Start date','start','type="date" min="'+state.today+'" value="'+state.today+'"')+input('End date','end','type="date" min="'+state.today+'"')+'</div><output class="duration" aria-live="polite">Select an end date to see the duration.</output>';
  const brief='<section class="setup-section"><h3>Project details</h3>'+input('Project name','title','maxlength="160"')+textarea('Project brief','brief',3000)+'</section>';
- const schedule='<section class="setup-section"><h3>Schedule and target</h3>'+dates+'<div class="project-dates">'+workingDaysField()+'<label>Required links (optional)<input name="target" type="number" min="1" max="1000000" placeholder="Leave blank for task-based work"></label>'+'</div></section>';
+ const schedule='<section class="setup-section"><h3>Schedule and target</h3>'+dates+'<div class="project-dates">'+workingDaysField()+'<label class="task-mode-toggle"><input type="checkbox" name="taskBased" value="true"> Task-based project (assign post tasks instead of link targets)</label><label data-target-field>Required links<input name="target" type="number" min="1" max="1000000" placeholder="Set a required link target" required></label>'+'</div></section>';
  const platforms='<section class="setup-section"><h3>Platforms and daily limits</h3><div class="setup-platforms">'+platformFields+'</div></section>';
  const team='<section class="setup-section setup-team"><h3>Assign members</h3>'+choices+'</section>';
  const fields='<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><div class="setup-grid"><div>'+brief+schedule+'</div><div>'+platforms+team+'</div></div>';
@@ -373,12 +393,22 @@ function directoryRows(){
  const pages=matches.length>size?'<div class="review-pages"><span>'+ (start+1)+'&ndash;'+Math.min(start+size,matches.length)+' of '+matches.length+'</span><button class="secondary" data-team-page="-1" '+(!start?'disabled':'')+'>Previous</button><button class="secondary" data-team-page="1" '+(start+size>=matches.length?'disabled':'')+'>Next</button></div>':'';
  return '<div class="table-scroll"><table class="workspace-table team-directory"><thead><tr><th>Name</th><th>Google email</th><th>Access</th><th>Target</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages;
 }
+function teamGroupEditor(group){
+ const selected=new Set(group?.members||[]);
+ const checks=state.members.map(member=>'<label><input type="checkbox" name="members" value="'+member.id+'" '+(selected.has(member.id)?'checked':'')+'> '+escape(member.name)+(member.active?'':' <small>(inactive)</small>')+'</label>').join('');
+ const fields=(group?'<input type="hidden" name="groupId" value="'+group.id+'">':'')+input('Group name','name','maxlength="60" value="'+escape(group?.name||'')+'"')+'<fieldset class="group-member-list"><legend>Choose members</legend>'+(checks||empty('Add team members first.'))+'</fieldset>';
+ return form('teamGroup',fields,group?'Save group':'Create group');
+}
+function teamGroupsPanel(){
+ const groups=(state.teamGroups||[]).map(group=>'<details class="team-group-item"><summary><strong>'+escape(group.name)+'</strong><span>'+group.members.length+' members</span></summary>'+teamGroupEditor(group)+form('deleteTeamGroup','<input type="hidden" name="groupId" value="'+group.id+'">','Delete group')+'</details>').join('');
+ return panel('Team groups','<p>Create groups such as Instagram team or YouTube team. Select a group in project setup to include its available members.</p><details class="team-group-create"><summary>Create a group</summary>'+teamGroupEditor(null)+'</details><div class="team-group-list">'+(groups||empty('No groups yet.'))+'</div>');
+}
 function team(){
  const existing=state.members.filter(member=>!member.email);
  const email=input('Google email','email','type="email" maxlength="254"');
  const link=existing.length ? '<h2>Link existing team member</h2>'+form('members',select('Team member','member',options(existing,m=>m.id,m=>m.name))+email,'Link Google account') : '';
  const add='<details class="panel create-project"><summary>Add team member</summary>'+form('members',input('Name','name','maxlength="60"')+email,'Grant team access')+link+'</details>';
- return add+panel('Team directory','<label class="filter">Search members<input id="team-search" type="search" placeholder="Name or email" value="'+escape(teamSearch)+'"></label><div id="team-results">'+directoryRows()+'</div>');
+ return add+teamGroupsPanel()+panel('Team directory','<label class="filter">Search members<input id="team-search" type="search" placeholder="Name or email" value="'+escape(teamSearch)+'"></label><div id="team-results">'+directoryRows()+'</div>');
 
 }
 function overview(){
@@ -436,6 +466,12 @@ app.addEventListener('input',event=>{
  }
  const form=event.target.closest('form[data-action="campaigns"],form[data-action="editProject"]');
  if(!form)return;
+ if(event.target.matches('[data-team-group]')){
+  const selected=new Set(Array.from(form.querySelectorAll('[data-team-group]:checked')).flatMap(group=>group.dataset.groupMembers.split(',').map(Number)));
+  for(const box of form.querySelectorAll('[name=members]:not([data-existing])'))box.checked=box.dataset.manual==='true'||selected.has(Number(box.value));
+ }else if(event.target.matches('[name=members]:not([data-existing])')){
+  event.target.dataset.manual=String(event.target.checked);
+ }
  if(!form.querySelector('.staffing')){
   const enabled=new Set(Array.from(form.querySelectorAll('[data-plan-limit]:enabled'),el=>el.dataset.planLimit));
   for(const el of form.querySelectorAll('[data-member-platform]')){
@@ -583,6 +619,10 @@ function projectSubmissions(){
  const picker=select('Project','project',options(state.campaigns,p=>p.id,p=>p.title)).replace('name="project"','id="workspace-project" name="project"');
  const project=state.campaigns.find(item=>String(item.id)===projectId);
  if(!project)return panel('Submit a link',picker+empty(state.campaigns.length?'Choose a project to start.':'You have no assigned projects.'));
+ if(project.taskBased){
+  const tasks=(state.engagementTasks||[]).filter(task=>task.campaign===project.id);
+  return panel('Project tasks',picker+projectDates(project)+(tasks.length?tasks.map(engagementTaskCard).join(''):empty('Currently no task for this project.')));
+ }
  const tasks=new Map(state.tasks.filter(task=>task.campaign===project.id && !task.urgent_deadline).map(task=>[task.id,task]));
  const portals=project.platform_plan?Object.keys(project.remaining).filter(p=>project.remaining[p]>0):[...new Set([...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).map(task=>task.portal))].sort();
  const projectCapacity=project.platform_plan?Math.min(20,Object.values(project.remaining).reduce((a,b)=>a+b,0)):Math.min(20,[...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).length);
@@ -627,7 +667,7 @@ function navigationIcon(item){
 }
 function render() {
  const admin=state.user.role==='admin';
- const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',state.tasks.filter(t=>t.urgent_deadline).map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(t.urgent_deadline.replace('T',' '))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Review queue':reviewQueue,'Task review':engagementReviewQueue,'Team':team} : {'My Projects':myProjects,'My monthly progress':()=>panel('All projects',monthlyProgress({progressLabel:'Your monthly target',monthlyApproved:state.personalApproved,monthlyRequired:state.user.monthly_capacity})),'Submissions':projectSubmissions,'Project tasks':()=>panel('Project tasks',engagementTasks()),'Urgent tasks':urgentTasks,'Salary':salary};
+ const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',state.tasks.filter(t=>t.urgent_deadline).map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(t.urgent_deadline.replace('T',' '))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Review queue':reviewQueue,'Team':team} : {'My Projects':myProjects,'My monthly progress':()=>panel('All projects',monthlyProgress({progressLabel:'Your monthly target',monthlyApproved:state.personalApproved,monthlyRequired:state.user.monthly_capacity})),'Submissions':projectSubmissions,'Urgent tasks':urgentTasks,'Salary':salary};
  const items=Object.keys(views);
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';
@@ -713,7 +753,7 @@ document.addEventListener('click',async event=>{
  if(target.dataset.project){projectId=target.dataset.project;historyPage=0;tab='Submissions';message('');render();document.querySelector('#workspace-project')?.focus();return;}
  if(target.dataset.page){historyPage+=Number(target.dataset.page);render();return;}
  if(target.dataset.tab==='Review queue' && tab!=='Review queue'){Object.assign(reviewFilters,{project:'',platform:'',from:'',until:''});reviewPage=0;}
- if(target.dataset.tab==='Task review' && tab!=='Task review')Object.assign(engagementReviewFilters,{project:'',task:'',member:''});
+ if(target.dataset.tab==='Review queue' && tab!=='Review queue')Object.assign(engagementReviewFilters,{task:'',member:''});
  if(target.dataset.tab){tab=target.dataset.tab;filter='All statuses';message('');render();document.querySelector('[aria-current="page"]').focus();}
  if(target.hasAttribute('data-logout')){
   try {await flushDraft();await request('logout',{});tab='Overview';filter='All statuses';message('');login();}
@@ -725,6 +765,7 @@ document.addEventListener('change',async event=>{
   const project=state.campaigns.find(p=>String(p.id)===event.target.dataset.memberFilter);
   event.target.closest('.project-team').querySelector('[data-member-results]').innerHTML=memberProgress(project,event.target.value);
  }
+ if(event.target.matches('input[name="taskBased"]')){const form=event.target.form;const target=form?.querySelector('[data-target-field] input[name="target"]');const wrapper=form?.querySelector('[data-target-field]');if(target){target.disabled=event.target.checked;target.required=!event.target.checked;if(wrapper)wrapper.hidden=event.target.checked;}}
  if(event.target.name==='platforms'){
   const limit=event.target.closest('.portal-setting')?.querySelector('[data-limit]');
   if(!limit)return;
@@ -734,14 +775,13 @@ document.addEventListener('change',async event=>{
  if(event.target.dataset.engagementFilter){
   const key=event.target.dataset.engagementFilter;
   engagementReviewFilters[key]=event.target.value;
-  if(key==='project')Object.assign(engagementReviewFilters,{task:'',member:''});
   if(key==='task')engagementReviewFilters.member='';
   render();app.querySelector('[data-engagement-filter="'+key+'"]')?.focus();return;
  }
  if(event.target.dataset.reviewFilter){
   const key=event.target.dataset.reviewFilter;
   reviewFilters[key]=event.target.value;
-  if(key==='project')Object.assign(reviewFilters,{platform:'',from:'',until:''});
+  if(key==='project'){Object.assign(reviewFilters,{platform:'',from:'',until:''});Object.assign(engagementReviewFilters,{task:'',member:''});}
   reviewPage=0;render();app.querySelector('[data-review-filter="'+key+'"]')?.focus();return;
  }
  if(event.target.matches('form[data-action="review"] select[name="status"],form[data-action="reviewEngagement"] select[name="status"]')){
@@ -779,6 +819,7 @@ app.addEventListener('submit',async event=>{
  const action=form.dataset.action;
  const fields=new FormData(form);
  const data=Object.fromEntries(fields);
+ if(action==='teamGroup')data.members=Array.from(form.querySelectorAll('[name=members]:checked'),el=>el.value);
  if(action==='editProject'||action==='campaigns'){
   data.members=Array.from(form.querySelectorAll('[name=members]:checked:not([data-existing])'),el=>el.value);
   data.removeMembers=Array.from(form.querySelectorAll('[data-existing]:not(:checked)'),el=>el.value);
@@ -790,11 +831,11 @@ app.addEventListener('submit',async event=>{
    data.memberPlatforms[box.value]=Array.from(box.closest('tr').querySelectorAll('[data-member-platform]:checked:enabled'),el=>el.dataset.memberPlatform);
   }
  }
- if(action==='editProject'||action==='campaigns')data.portalLimits=Object.fromEntries(Array.from(form.querySelectorAll('[data-plan-limit]:enabled'),el=>[el.dataset.planLimit,el.value]));
+ if(action==='editProject'||action==='campaigns'){data.portalLimits=Object.fromEntries(Array.from(form.querySelectorAll('[data-plan-limit]:enabled'),el=>[el.dataset.planLimit,el.value]));data.taskBased=Boolean(form.elements.taskBased?.checked);}
  if(action==='memberAccess')data.active=data.active==='true';
  if(action==='submitBatch')data.rows=Array.from(form.querySelector('tbody').rows,row=>({link:row.querySelector('input').value,portal:row.querySelector('select').value}));
  if(action==='engagementTask')data.members=fields.getAll('members');
- if(action==='submitEngagement'&&form.elements.evidenceFile){const file=form.elements.evidenceFile.files[0];if(!file){message('Choose a screenshot first.');return;}if(file.size>2*1024*1024){message('Screenshot must be 2 MB or smaller.');return;}data.evidence=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>resolve('');reader.readAsDataURL(file);});if(!data.evidence){message('Could not read the screenshot.');return;}delete data.evidenceFile;}
+ if(action==='submitEngagement'||action==='editEngagement'){const file=form.elements.screenshotFile?.files?.[0];if(file){if(file.size>2*1024*1024){message('Screenshot must be 2 MB or smaller.');return;}data.screenshot=await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>resolve('');reader.readAsDataURL(file);});if(!data.screenshot){message('Could not read the screenshot.');return;}}delete data.screenshotFile;}
  if(action==='tasks'){
   data.platforms=fields.getAll('platforms');
   data.portalLimits=Object.fromEntries(Array.from(form.querySelectorAll('[data-limit]:enabled'),input=>[input.dataset.limit,input.value]));
@@ -810,7 +851,7 @@ app.addEventListener('submit',async event=>{
   if(action==='submitBatch'){try{localStorage.removeItem(draftKey(data.project));}catch{}}
 
   await load();
-  message(action==='engagementTask'?'Task assigned.':action==='submitEngagement'?'Task evidence submitted for review.':action==='reviewEngagement'?'Task review saved.':action==='submitBatch'?(data.rows.length===1?'Link submitted for review.':data.rows.length+' links submitted for review.'):action==='editLink'?'Link updated.':action==='review'?'Review saved.':action==='members'?'Google access saved.':'Saved.');
+  message(action==='teamGroup'?'Team group saved.':action==='deleteTeamGroup'?'Team group deleted.':action==='engagementTask'?'Task assigned.':action==='submitEngagement'?'Task evidence submitted for review.':action==='editEngagement'?'Task submission updated and sent for review.':action==='reviewEngagement'?'Task review saved.':action==='submitBatch'?(data.rows.length===1?'Link submitted for review.':data.rows.length+' links submitted for review.'):action==='editLink'?'Link updated.':action==='review'?'Review saved.':action==='members'?'Google access saved.':'Saved.');
  } catch(error){if(error.status===401)await load();if(action==='deleteProject')form.querySelector('.delete-error').textContent=error.message;message(error.message);}
  finally{pending=false;button.disabled=false;form.inert=false;}
 });
