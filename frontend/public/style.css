@@ -327,3 +327,39 @@ tr[data-staff][hidden],.platform-picker[hidden],.platform-picker label[hidden] {
 .task-progress-note{color:#70798a;font-size:.76rem}.task-progress-table td{font-variant-numeric:tabular-nums}.task-progress-table td:last-child details{min-width:8rem}
 .task-limit-message{margin:.5rem 0 0;padding:.6rem .7rem;border-radius:.55rem;background:#fff5df;color:#765617;font-size:.84rem}
 @media(max-width:600px){.engagement-progress-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.task-progress-table{min-width:44rem}}
+
+.submission-desk {
+  width: min(100%, 60rem);
+  margin-inline: auto;
+  display: grid;
+  gap: 1rem;
+}
+.submission-desk .desk-context {
+  display: flex;
+  gap: .6rem 2rem;
+  align-items: end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.desk-context label { flex: 1 1 15rem; max-width: 25rem; }
+.desk-context p { margin: 0 0 .5rem; font-size: .86rem; }
+.submission-desk .submission-limits,
+.submission-desk .engagement-task,
+.submission-desk .project-insights {
+  margin: 0;
+  border: 1px solid #dadce8;
+  border-radius: 1rem;
+  background: linear-gradient(120deg, #ffffffef, #faf9ffea);
+  box-shadow: inset 0 1px white, 0 4px 18px #39345a09;
+  backdrop-filter: blur(10px);
+}
+.submission-desk .submission-limits { padding: .85rem 1.1rem; }
+.submission-desk .submission-limits p { margin: .3rem 0; font-size: .85rem; }
+.submission-desk .engagement-task { padding: 1.15rem; }
+.submission-desk .target-post-link { padding: .48rem .8rem; border: 1px solid var(--platform-edge); box-shadow: inset 0 1px white; }
+.submission-desk .submission-history { background: transparent; border: 0; }
+.submission-desk .proof-list { padding: 0; gap: 0; }
+.submission-desk .proof-row { background: transparent; border: 0; border-top: 1px solid #e4e4ec; border-radius: 0; }
+.submission-desk .project-insights { padding: .85rem 1.1rem; }
+.project-insights > summary { cursor: pointer; font-weight: 650; color: #48425f; }
+@media(max-width:600px){.submission-desk .desk-context { display: grid; }.desk-context label { max-width: none; }}

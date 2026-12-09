@@ -666,8 +666,11 @@ function projectSubmissions(){
  if(!project)return panel('Submit a link',picker+empty(state.campaigns.length?'Choose a project to start.':'You have no assigned projects.'));
  if(project.taskBased){
   const tasks=(state.engagementTasks||[]).filter(task=>task.campaign===project.id);
-  const context='<div class="task-project-summary"><span>SELECTED PROJECT</span><strong>'+escape(project.title)+'</strong>'+projectDates(project)+'</div>';
-  return panel('Tasks for this project',picker+context+submissionLimits(project,'proofs')+engagementProjectProgress(project,state.user.id)+(tasks.length?'<div class="engagement-task-grid">'+tasks.map(engagementTaskCard).join('')+'</div>':empty('Currently no task for this project.')));
+  const taskList=tasks.length
+   ? '<div class="engagement-task-grid">'+tasks.map(engagementTaskCard).join('')+'</div>'
+   : empty('Currently no task for this project.');
+  const progress='<details class="project-insights"><summary>Project progress</summary>'+engagementProjectProgress(project,state.user.id)+'</details>';
+  return '<section class="submission-desk"><header class="desk-context">'+picker+projectDates(project)+'</header>'+submissionLimits(project,'proofs')+taskList+progress+'</section>';
  }
  const tasks=new Map(state.tasks.filter(task=>task.campaign===project.id && !task.urgent_deadline).map(task=>[task.id,task]));
  const portals=project.platform_plan?Object.keys(project.remaining).filter(p=>project.remaining[p]>0):[...new Set([...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).map(task=>task.portal))].sort();
