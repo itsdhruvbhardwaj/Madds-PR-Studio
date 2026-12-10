@@ -37,17 +37,22 @@ export async function projectWorkbook(project, today, goal, tasks, submissions, 
  for(const [portal,counts] of [...platforms].sort(([a],[b])=>a.localeCompare(b))){
   breakdown.addRow([portal,[...counts.values()].reduce((a,b)=>a+b,0),...['Approved','Submitted','Changes requested','Rejected'].map(status=>counts.get(status)??0)]);
  }
- const links=sheet('Submitted links',[['Submission ID',18],['Submitted (IST)',24],['Platform',20],['Type',16],['Due date',16],['Review status',24],['Published URL',80]]);
+ const linkColumns=[['Submission ID',18],['Submitted (IST)',24],['Platform',20],['Type',16],['Due date',16],['Review status',24],['Published URL',80]];
+ const linkSheets={Pending:sheet('Links Pending',linkColumns),Approved:sheet('Links Approved',linkColumns),Rejected:sheet('Links Rejected',linkColumns)};
  for(const s of submissions){
   const date=new Date(Date.parse(s.created.replace(' ','T')+'Z')+330*60000);
-  const row=links.addRow([s.id,date.toISOString().slice(0,19).replace('T',' '),s.portal,s.urgent_deadline?'Urgent':'Regular',s.due,s.status,{text:s.link,hyperlink:s.link}]);
+  const group=s.status==='Approved'?'Approved':s.status==='Rejected'?'Rejected':'Pending';
+  const row=linkSheets[group].addRow([s.id,date.toISOString().slice(0,19).replace('T',' '),s.portal,s.urgent_deadline?'Urgent':'Regular',s.due,s.status,{text:s.link,hyperlink:s.link}]);
   row.getCell(7).font={color:{argb:'FF5834A1'},underline:true};
  }
- links.autoFilter={from:'A1',to:'G1'};
+ for(const ws of Object.values(linkSheets))ws.autoFilter={from:'A1',to:'G1'};
  if(project.task_based||posts.length){
-  const ws=sheet('Post tasks',[['Task',32],['Platform',18],['Assigned member',24],['Target post',32],['Due date',16],['Submission ID',18],['Submitted (IST)',24],['Status',20],['Published link',28],['Screenshot proof',30]]);
+  const taskColumns=[['Task',32],['Platform',18],['Assigned member',24],['Target post',32],['Due date',16],['Submission ID',18],['Submitted (IST)',24],['Status',20],['Published link',28],['Screenshot proof',30]];
+  const taskSheets={Pending:sheet('Tasks Pending',taskColumns),Approved:sheet('Tasks Approved',taskColumns),Rejected:sheet('Tasks Rejected',taskColumns)};
   const url=(value,label)=>value?{text:label,hyperlink:value}:null;
   for(const post of posts){
+   const group=post.status==='Approved'?'Approved':post.status==='Rejected'?'Rejected':'Pending';
+   const ws=taskSheets[group];
    const submitted=post.created?new Date(Date.parse(post.created.replace(' ','T')+'Z')+330*60000).toISOString().slice(0,19).replace('T',' '):null;
    const link=post.link||(post.format==='link'?post.evidence:null);
    const row=ws.addRow([post.title,post.portal,post.name,url(post.target_url,'Open target post'),post.due,post.proof_id,submitted,post.status||'Awaiting submission',url(link,'Open published link'),post.cloud_id?url(post.evidence,'View screenshot'):null]);
@@ -59,7 +64,7 @@ export async function projectWorkbook(project, today, goal, tasks, submissions, 
    }
    if(post.evidence?.startsWith('data:image/webp;'))row.getCell(10).value='Legacy WebP: view in the portal';
   }
-  ws.autoFilter={from:'A1',to:'J1'};
+  for(const ws of Object.values(taskSheets))ws.autoFilter={from:'A1',to:'J1'};
  }
  return book.xlsx.writeBuffer();
 }

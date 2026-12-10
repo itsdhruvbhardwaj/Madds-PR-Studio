@@ -1,3 +1,6 @@
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+ navigator.serviceWorker.register('/service-worker.js').catch(() => {});
+}
 const themeToggle = document.querySelector('#theme-toggle');
 function setTheme(theme) {
  document.documentElement.dataset.theme = theme;
@@ -728,7 +731,7 @@ function salary(){
  const fields='<p>'+escape(month)+' &middot; '+count+' approved submissions &middot; '+salaryMoney(amount)+'</p><input type="hidden" name="month" value="'+escape(month)+'">'+select('Bank','bank',options(state.salaryBanks,x=>x,x=>x))+'<label hidden>Other bank name<input disabled name="otherBank" maxlength="100"></label>'+input('Account holder name','holder','maxlength="120"')+input('Account number','accountNumber','inputmode="numeric" pattern="[0-9]{6,24}" maxlength="24"')+input('IFSC code','ifsc','pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" maxlength="11"')+input('Branch','branch','maxlength="120"');
  const claim=closed&&!prior&&amount>=state.salaryMinimum?'<details><summary>Claim salary</summary>'+form('claimSalary',fields,'Submit claim for '+salaryMoney(amount))+'</details>' : (!closed?'<p>Claims open on the first day of the following month (IST).</p>':'');
  const rows=state.salary.map(r=>'<tr><th>'+escape(r.month)+'</th><td>'+r.approved+'</td><td>'+salaryMoney(r.amount)+'</td></tr>').join('');
- return panel('Withdraw salary',threshold+claim)+panel('Claim history',claimHistory(false))+panel('Total earnings', '<strong>'+salaryMoney(total)+'</strong><p>'+salaryMoney(2.5)+' per approved submission</p>'+(rows?'<table class="workspace-table"><thead><tr><th>Month</th><th>Approved submissions</th><th>Earnings</th></tr></thead><tbody>'+rows+'</tbody></table>':''));
+ return panel('Withdraw salary',threshold+claim)+panel('Total earnings', '<strong>'+salaryMoney(total)+'</strong><p>'+salaryMoney(2.5)+' per approved submission</p>'+(rows?'<table class="workspace-table"><thead><tr><th>Month</th><th>Approved submissions</th><th>Earnings</th></tr></thead><tbody>'+rows+'</tbody></table>':''))+panel('Claim history',claimHistory(false));
 }
 const navigationPaths={
  Salary:'M3 7h18v13H3z M3 7V5l14-2v4 M16 12h5v4h-5z',
@@ -752,8 +755,10 @@ function setWorkspaceMenu(open){
  menuButton.setAttribute('aria-expanded',String(open));
  const sidebar=document.querySelector('#workspace-sidebar');
  if(sidebar)sidebar.hidden=!open;
+ document.body.classList.toggle('mobile-menu-open',open&&narrowWorkspace.matches);
 }
 menuButton.addEventListener('click',()=>setWorkspaceMenu(!menuOpen));
+document.addEventListener('click',event=>{if(event.target.id==='workspace-backdrop')setWorkspaceMenu(false);});
 narrowWorkspace.addEventListener('change',()=>setWorkspaceMenu(!narrowWorkspace.matches));
 document.addEventListener('keydown',event=>{
  if(event.key==='Escape'&&menuOpen&&narrowWorkspace.matches&&document.querySelector('#workspace-sidebar')&&!document.querySelector('dialog[open]')){
@@ -769,7 +774,7 @@ function render() {
  const role=admin?'Admin':'Team';
  account.innerHTML='<span>'+escape(state.user.name)+'</span><a class="portal-link" href="/">Portals</a><button data-logout class="secondary">Sign out</button>';
  const nav=items.map(item=>'<button data-tab="'+item+'" '+(item===tab?'aria-current="page"':'')+'>'+navigationIcon(item)+item+'</button>').join('');
- app.innerHTML='<div class="team-workspace"><aside id="workspace-sidebar" class="workspace-rail"><div class="rail-title">'+role+' workspace</div><nav aria-label="'+role+' workspace">'+nav+'</nav></aside><div class="workspace-main"><div class="workspace-heading"><h1>'+tab+'</h1></div><div class="workspace-panels">'+views[tab]()+'</div></div></div>';
+ app.innerHTML='<div class="team-workspace"><button type="button" id="workspace-backdrop" aria-label="Close navigation" tabindex="-1"></button><aside id="workspace-sidebar" class="workspace-rail"><div class="rail-title">'+role+' workspace</div><nav aria-label="'+role+' workspace">'+nav+'<a class="mobile-portal-link" href="/">Portals</a></nav></aside><div class="workspace-main"><div class="workspace-heading"><h1>'+tab+'</h1></div><div class="workspace-panels">'+views[tab]()+'</div></div></div>';
  setWorkspaceMenu(menuOpen);
  const picker=document.querySelector('#workspace-project');
  if(picker)picker.value=projectId;

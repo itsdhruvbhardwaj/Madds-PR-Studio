@@ -741,7 +741,7 @@ const mutations = {
  },
 };
 const files = {
- '/': ['index.html','text/html'], '/team': ['index.html','text/html'], '/admin': ['index.html','text/html'], '/app.js':['app.js','text/javascript'], '/style.css':['style.css','text/css'], '/headername.webp':['headername.webp','image/webp'], '/Icon5.webp':['Icon5.webp','image/webp']
+ '/': ['index.html','text/html'], '/team': ['index.html','text/html'], '/admin': ['index.html','text/html'], '/app.js':['app.js','text/javascript'], '/style.css':['style.css','text/css'], '/headername.webp':['headername.webp','image/webp'], '/Icon5.webp':['Icon5.webp','image/webp'], '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'], '/service-worker.js':['service-worker.js','text/javascript']
 };
 const server = createServer(async (req,res) => {
  res.setHeader('X-Content-Type-Options','nosniff');

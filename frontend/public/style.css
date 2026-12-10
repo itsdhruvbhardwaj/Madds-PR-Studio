@@ -497,3 +497,57 @@ html[data-theme=dark] body.team-theme .project-record>summary::after{color:#80bf
 html[data-theme=dark] body.team-theme .project-record .project-card{background:#151b25;border-color:#344153}
 html[data-theme=dark] body.team-theme .project-record .record-count{color:#c4d8ee}
 html[data-theme=dark] body.team-theme .project-record>summary p{color:#aebed1}
+.create-project>summary::before{display:flex;align-items:center;justify-content:center;line-height:1;padding:0 0 .12rem;flex:none}
+/* Phone layout */
+@media (max-width:760px){
+ body.team-theme header{position:sticky;top:0;z-index:30;display:flex;flex-wrap:wrap;gap:.35rem .65rem;padding:.55rem .8rem}
+ .brand{min-width:0;gap:.4rem}.brand-icon{width:34px;height:34px}.brand strong{font-size:1rem}
+ .header-actions{margin-left:auto;gap:.35rem;flex-wrap:nowrap}.header-actions #theme-toggle{width:2.35rem;height:2.35rem}
+ #account{gap:.35rem}#account span{display:none}#account .portal-link,#account button{font-size:.8rem;padding:.45rem .55rem;min-height:2.35rem}
+ #workspace-menu{padding:.45rem;min-width:2.35rem;min-height:2.35rem}
+ #app .team-workspace:has(#workspace-sidebar){display:block}
+ #workspace-sidebar:not([hidden]){position:fixed;z-index:29;top:var(--mobile-header-height,3.7rem);left:0;bottom:0;width:min(18rem,85vw);min-height:0;max-height:none;overflow-y:auto;border-right:1px solid var(--line);border-bottom:0;box-shadow:8px 12px 28px #0004}
+ #workspace-sidebar ~ .workspace-main{padding:1rem .75rem 3rem}
+ .workspace-heading h1{font-size:clamp(1.65rem,7vw,2.3rem)}
+ .panel,.project-setup.panel{padding:1rem}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .columns,.overview-grid,.project-dates,.setup-grid,.portal-grid{grid-template-columns:minmax(0,1fr)}
+ .workspace-main,.workspace-panels,.panel,.setup-section,.project-record{min-width:0;max-width:100%}
+ .table-scroll{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+ .workspace-table,.team-directory,.task-progress-table{min-width:38rem}
+ .setup-platforms{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .project-record>summary{gap:.5rem}.record-count{margin-left:0;flex-basis:100%}
+ .project-record>summary::after{margin-left:auto}
+ .engagement-task-grid,.member-projects{grid-template-columns:minmax(0,1fr)}
+ .engagement-task,.submission-desk{min-width:0}
+ .target-post-link,a{overflow-wrap:anywhere}
+}
+@media (max-width:400px){
+ .brand strong{font-size:.87rem}.brand-icon{width:30px;height:30px}
+ #account .portal-link{display:none}
+ .setup-platforms,.engagement-progress-summary{grid-template-columns:1fr}
+ .panel,.project-setup.panel{padding:.8rem}
+}
+html[data-theme=dark] body.team-theme .workspace-table td details>summary,
+html[data-theme=dark] body.team-theme .project-team details>summary,
+html[data-theme=dark] body.team-theme .task-progress-table details>summary{color:#9ccfff}
+html[data-theme=dark] body.team-theme .workspace-table td details>summary:hover,
+html[data-theme=dark] body.team-theme .workspace-table td details>summary:focus-visible{color:#d5ecff}
+.mobile-portal-link,#workspace-backdrop{display:none}
+@media(max-width:760px){
+ body.team-theme header{height:3.5rem;min-height:3.5rem;flex-wrap:nowrap;padding:.35rem .65rem;gap:.45rem}
+ .brand{flex:0 1 auto;overflow:hidden;min-width:0}.brand strong{font-size:.95rem;white-space:nowrap}.brand-icon{width:32px;height:32px}
+ body:has(#workspace-sidebar) #workspace-menu{width:38px;height:38px;min-width:38px;min-height:38px}
+ .header-actions{flex:0 0 auto;margin-left:auto;flex-wrap:nowrap;gap:.35rem}
+ .header-actions #theme-toggle{width:36px;height:36px;min-width:36px;min-height:36px}
+ #account{flex-wrap:nowrap}#account .portal-link{display:none}#account button{min-height:36px;padding:.3rem .5rem;font-size:.78rem;white-space:nowrap}
+ body.mobile-menu-open{overflow:hidden}
+ body.team-theme #workspace-backdrop{display:none}
+ body.team-theme.mobile-menu-open #workspace-backdrop{display:block;position:fixed;inset:3.5rem 0 0;z-index:31;width:100%;height:auto;min-height:0;padding:0;border:0;border-radius:0;background:#000a;box-shadow:none}
+ body.team-theme #workspace-sidebar:not([hidden]){position:fixed;top:3.5rem;left:0;bottom:0;z-index:32;width:min(19rem,85vw);max-height:none;min-height:0;overflow-y:auto;padding:1rem .75rem;border-right:1px solid var(--line);border-radius:0}
+ #workspace-sidebar nav .mobile-portal-link{display:block;padding:.75rem .9rem;color:inherit;text-decoration:none;border-top:1px solid var(--line);margin-top:.5rem}
+ #workspace-sidebar nav button{min-height:48px}
+ #workspace-sidebar ~ .workspace-main{padding:1rem .75rem 2rem}
+ .salary-amount{color:#1976d2}html[data-theme=dark] body.team-theme .salary-amount{color:#91caff}
+ progress{max-width:100%;width:100%}
+}
+@media(max-width:360px){.brand strong{font-size:.82rem}.brand-icon{width:28px;height:28px}#account button{font-size:.72rem}}

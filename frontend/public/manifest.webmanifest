@@ -1,0 +1,13 @@
+{
+  "name": "Madds PR Studio",
+  "short_name": "Madds PR",
+  "description": "Madds PR team and admin workspace",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#090c12",
+  "theme_color": "#090c12",
+  "icons": [
+    { "src": "/Icon5.webp", "sizes": "any", "type": "image/webp", "purpose": "any maskable" }
+  ]
+}
