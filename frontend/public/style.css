@@ -605,3 +605,10 @@ html[data-theme=dark] body.team-theme .project-toolbar>.project-actions>details>
  .workspace-panels .submission-desk .desk-context p{max-width:none}
  .workspace-panels .submission-desk .engagement-task-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,30rem),1fr))}
 }
+.assignment-filters{display:flex;flex-wrap:wrap;gap:.75rem;margin-bottom:1rem}
+.assignment-filters label{flex:1 1 15rem;max-width:23rem}
+.assignment-review{margin-top:1.2rem}.assignment-review>h2{margin:0 0 .7rem}
+.assignment-review>.panel{margin-bottom:1rem}
+.assignment-legacy{margin-top:1rem}.assignment-legacy>summary{cursor:pointer;color:var(--gold);padding:.8rem;font-weight:700}
+html[data-theme=dark] body.team-theme .assignment-legacy>summary{color:#9ccfff}
+@media(max-width:640px){.assignment-filters label{max-width:none}}

@@ -388,7 +388,6 @@ async function savePlatforms(id,limits){
    await run('INSERT INTO portal_limits(campaign,portal,daily_limit) VALUES(?,?,?)',id,portal,dailyLimit(value));
   }
 }
-const salaryMinimum=500;
 const salaryBanks=['State Bank of India','HDFC Bank','ICICI Bank','Axis Bank','Punjab National Bank','Bank of Baroda','Canara Bank','Union Bank of India','Bank of India','Indian Bank','Kotak Mahindra Bank','IDFC FIRST Bank','Other'];
 async function listClaims(member){
  const rows=await all('SELECT c.claim_id,c.member,u.name,c.claimed_on,c.status,m.month,m.approved,m.paise FROM salary_claims c JOIN users u ON u.id=c.member JOIN salary_claim_months m ON m.claim_id=c.claim_id '+(member==null?'':'WHERE c.member=? ')+'ORDER BY c.claimed_on DESC,c.claim_id,m.month',...(member==null?[]:[member]));
@@ -409,7 +408,7 @@ const mutations = {
   if(month>=indiaDay().slice(0,7))fail('Claims open after the selected month ends in India.',409);
   if(await get('SELECT claim_id FROM salary_claim_months WHERE member=? AND month=?',user.id,month))fail('This month has already been claimed.',409);
   const row=await get('SELECT approved FROM salary_months WHERE member=? AND month=?',user.id,month);
-  if(!row||Number(row.approved)*250<salaryMinimum*100)fail('The selected month must reach Rs '+salaryMinimum+'.',409);
+  if(!row||Number(row.approved)<1)fail('This month has no approved submissions to claim.',409);
   if(!salaryBanks.includes(data.bank))fail('Select a bank.');
   const bank=data.bank==='Other'?field(data.otherBank,'Bank name',100):data.bank;
   const holder=field(data.holder,'Account holder name',120),branch=field(data.branch,'Branch',120);
@@ -848,7 +847,7 @@ const server = createServer(async (req,res) => {
    const scope = admin ? [] : [user.id];
    return json(res,200,{
     version:(await get('SELECT version FROM workspace_revision WHERE slot=1')).version,user, portals:Object.keys(portals),
-    salaryMinimum,claims:await listClaims(admin?null:user.id),salaryBanks:admin?undefined:salaryBanks,
+    claims:await listClaims(admin?null:user.id),salaryBanks:admin?undefined:salaryBanks,
     salary:admin?undefined:(await all('SELECT month,approved FROM salary_months WHERE member=? ORDER BY month DESC',user.id)).map(row=>monthlySalary(row.month,row.approved)),
     personalApproved:admin?undefined:Number((await get("SELECT COUNT(*) AS count FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.member=? AND s.status='Approved' AND s.created>=? AND s.created<?",user.id,sqlTime(Date.parse(month+'-01T00:00:00Z')-indiaOffset),sqlTime(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),1)-indiaOffset))).count),
     availability:admin?await memberAvailability():undefined,bookings:admin?await reservations():undefined,

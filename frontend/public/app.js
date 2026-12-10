@@ -129,13 +129,13 @@ function reviewSelect(key,label,items,placeholder){
 const engagementReviewFilters={task:'',member:''};
 function reviewQueue(){
  const project=reviewSelect('project','Project',state.campaigns.map(p=>[p.id,p.title]),'Choose a project');
- if(!reviewFilters.project)return '<section class="panel review-filters">'+project+'</section>';
+ if(!reviewFilters.project)return '<section class="panel"><p>Choose a project above to review pending work.</p></section>';
  const tasks=new Map(state.tasks.filter(t=>String(t.campaign)===reviewFilters.project).map(t=>[t.id,t]));
  const submissions=state.submissions.filter(s=>s.status==='Submitted' && tasks.has(s.task));
  const platforms=[...new Set([...tasks.values()].map(t=>t.portal).concat((state.engagementTasks||[]).filter(t=>String(t.campaign)===reviewFilters.project).map(t=>t.portal)))].sort();
  const platform=reviewSelect('platform','Platform',platforms.map(p=>[p,p]),'All platforms');
  const timeField=(key,label)=>'<label>'+label+' (IST)<input type="datetime-local" data-review-filter="'+key+'" value="'+escape(reviewFilters[key])+'"></label>';
- const filters='<div class="review-filters">'+project+platform+timeField('from','From')+timeField('until','Through')+'</div>';
+ const filters='<div class="review-filters">'+platform+timeField('from','From')+timeField('until','Through')+'</div>';
  const start=reviewFilters.from?Date.parse(reviewFilters.from+':00+05:30'):-Infinity;
  const end=reviewFilters.until?Date.parse(reviewFilters.until+':00+05:30')+59999:Infinity;
  if(start>end)return '<section class="panel">'+filters+empty('Choose an end time after the start time.')+'</section>'+engagementReviewQueue(reviewFilters.project);
@@ -371,7 +371,7 @@ app.addEventListener('input',event=>{
  for(const record of catalog.querySelectorAll('[data-record]'))record.hidden=!record.dataset.record.includes(term);
  catalog.querySelector('[data-empty-projects]').hidden=Boolean(catalog.querySelector('[data-record]:not([hidden])'));
 });
-function assignments(){
+function linkAssignments(){
  const groups=new Map();
  for(const task of state.tasks){
   if(task.urgent_deadline)continue;
@@ -389,6 +389,33 @@ function assignments(){
  const statuses=['All statuses','Assigned','Submitted','Changes requested','Approved','Rejected'];
  const selector='<label class="filter">Status<select id="status-filter">'+options(statuses,s=>s,s=>s)+'</select></label>';
  return '<section class="panel">'+selector+(rows?'<div class="table-scroll"><table class="workspace-table allocation"><thead><tr><th>Project and instructions</th><th>Team member</th><th>Due date</th><th>Platform and status</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No matching assignments.'))+'</section>';
+}
+
+let assignmentProject='';
+let assignmentMember='';
+let assignmentStatus='Approved';
+function assignments(){
+ const projects=state.campaigns;
+ const project=projects.find(item=>String(item.id)===assignmentProject);
+ const projectSelect='<label>Project<select data-assignment-filter="project"><option value="">All projects</option>'+projects.map(item=>'<option value="'+item.id+'" '+(String(item.id)===assignmentProject?'selected':'')+'>'+escape(item.title)+'</option>').join('')+'</select></label>';
+ const tasks=(state.engagementTasks||[]).filter(task=>(!assignmentProject||String(task.campaign)===assignmentProject));
+ const members=[...new Map(tasks.map(task=>[task.member,task.name])).entries()];
+ const memberSelect='<label>Member<select data-assignment-filter="member"><option value="">All members</option>'+members.map(([id,name])=>'<option value="'+id+'" '+(String(id)===assignmentMember?'selected':'')+'>'+escape(name)+'</option>').join('')+'</select></label>';
+ const statusSelect='<label>Status<select data-assignment-filter="status">'+['Approved','Submitted','Changes requested','Rejected','All statuses'].map(value=>'<option '+(value===assignmentStatus?'selected':'')+'>'+value+'</option>').join('')+'</select></label>';
+ const taskIds=new Set(tasks.filter(task=>!assignmentMember||String(task.member)===assignmentMember).map(task=>task.id));
+ const proofs=(state.engagementSubmissions||[]).filter(proof=>taskIds.has(proof.task));
+ const approved=proofs.filter(proof=>proof.status==='Approved').length;
+ const rows=proofs.filter(proof=>assignmentStatus==='All statuses'||proof.status===assignmentStatus).sort((a,b)=>b.created.localeCompare(a.created)||b.id-a.id).map(proof=>{
+  const mode=engagementMode(proof);
+  const link=(mode==='link'||mode==='both')&&proof.link?'<a href="'+escape(proof.link)+'" target="_blank" rel="noopener noreferrer">Open link</a>':'';
+  const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+proof.id+'&portal=admin" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
+  return '<tr><td>'+escape(proof.campaignTitle)+'</td><td>'+escape(proof.title)+'</td><td>'+escape(proof.name)+'</td><td>'+platformChip(proof.portal)+'</td><td>'+badge(proof.status)+'</td><td>'+link+' '+image+'</td></tr>';
+ }).join('');
+ const table=rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Project</th><th>Task</th><th>Member</th><th>Platform</th><th>Status</th><th>Proof</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No task submissions match these filters.');
+ const summary='<section class="panel"><div class="assignment-filters">'+projectSelect+memberSelect+statusSelect+'</div><p><strong>'+approved+' approved</strong> &middot; '+proofs.length+' task submissions</p>'+table+'</section>';
+ reviewFilters.project=assignmentProject;
+ const review='<section class="assignment-review"><h2>Review pending submissions</h2>'+reviewQueue()+'</section>';
+ return summary+review+'<details class="assignment-legacy"><summary>Link assignments</summary>'+linkAssignments()+'</details>';
 }
 function monthlyProgress(project){
  if(project.taskBased)return engagementProjectProgress(project);
@@ -735,12 +762,11 @@ function salary(){
  const count=record?.approved||0,amount=record?.amount||0;
  const prior=state.claims.find(c=>c.months.includes(month));
  const closed=month<current;
- const status=prior?prior.status:!closed?'Month in progress':amount>=state.salaryMinimum?'Ready to claim':'Below withdrawal minimum';
- const percent=Math.min(100,Math.floor(amount/state.salaryMinimum*100));
+ const status=prior?prior.status:!closed?'Month in progress':amount>0?'Ready to claim':'No approved submissions';
  const total=state.salary.reduce((sum,r)=>sum+r.amount,0);
- const threshold=picker+'<p>'+escape(status)+'</p><strong class="salary-amount">'+salaryMoney(amount)+'</strong><p>'+count+' approved submissions &middot; '+percent+'% of '+salaryMoney(state.salaryMinimum)+' withdrawal minimum</p>';
+ const threshold=picker+'<p>'+escape(status)+'</p><strong class="salary-amount">'+salaryMoney(amount)+'</strong><p>'+count+' approved submissions</p>';
  const fields='<p>'+escape(month)+' &middot; '+count+' approved submissions &middot; '+salaryMoney(amount)+'</p><input type="hidden" name="month" value="'+escape(month)+'">'+select('Bank','bank',options(state.salaryBanks,x=>x,x=>x))+'<label hidden>Other bank name<input disabled name="otherBank" maxlength="100"></label>'+input('Account holder name','holder','maxlength="120"')+input('Account number','accountNumber','inputmode="numeric" pattern="[0-9]{6,24}" maxlength="24"')+input('IFSC code','ifsc','pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" maxlength="11"')+input('Branch','branch','maxlength="120"');
- const claim=closed&&!prior&&amount>=state.salaryMinimum?'<details><summary>Claim salary</summary>'+form('claimSalary',fields,'Submit claim for '+salaryMoney(amount))+'</details>' : (!closed?'<p>Claims open on the first day of the following month (IST).</p>':'');
+ const claim=closed&&!prior&&amount>0?'<details><summary>Claim salary</summary>'+form('claimSalary',fields,'Submit claim for '+salaryMoney(amount))+'</details>' : (!closed?'<p>Claims open on the first day of the following month (IST).</p>':'');
  const rows=state.salary.map(r=>'<tr><th>'+escape(r.month)+'</th><td>'+r.approved+'</td><td>'+salaryMoney(r.amount)+'</td></tr>').join('');
  return panel('Withdraw salary',threshold+claim)+panel('Total earnings', '<strong>'+salaryMoney(total)+'</strong><p>'+salaryMoney(2.5)+' per approved submission</p>'+(rows?'<div class="table-scroll salary-table"><table class="workspace-table"><thead><tr><th>Month</th><th>Approved submissions</th><th>Earnings</th></tr></thead><tbody>'+rows+'</tbody></table></div>':''))+panel('Claim history',claimHistory(false));
 }
@@ -779,7 +805,7 @@ document.addEventListener('keydown',event=>{
 });
 function render() {
  const admin=state.user.role==='admin';
- const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',state.tasks.filter(t=>t.urgent_deadline).map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(t.urgent_deadline.replace('T',' '))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Review queue':reviewQueue,'Team':team,'Salary':adminSalary} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Urgent tasks':urgentTasks,'Salary':salary};
+ const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',state.tasks.filter(t=>t.urgent_deadline).map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(t.urgent_deadline.replace('T',' '))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Team':team,'Salary':adminSalary} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Urgent tasks':urgentTasks,'Salary':salary};
  const items=Object.keys(views);
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';
@@ -865,8 +891,6 @@ document.addEventListener('click',async event=>{
  if(target.matches('[data-add],[data-remove]')){if(!pending){const form=target.form;updateLinkRows(target);captureDraft(form);}return;}
  if(target.dataset.project){projectId=target.dataset.project;historyPage=0;tab='Submissions';message('');render();document.querySelector('#workspace-project')?.focus();return;}
  if(target.dataset.page){historyPage+=Number(target.dataset.page);render();return;}
- if(target.dataset.tab==='Review queue' && tab!=='Review queue'){Object.assign(reviewFilters,{project:'',platform:'',from:'',until:''});reviewPage=0;}
- if(target.dataset.tab==='Review queue' && tab!=='Review queue')Object.assign(engagementReviewFilters,{task:'',member:''});
  if(target.dataset.tab){tab=target.dataset.tab;filter='All statuses';message('');render();if(narrowWorkspace.matches){setWorkspaceMenu(false);menuButton.focus();}else document.querySelector('[aria-current="page"]').focus();}
  if(target.hasAttribute('data-logout')){
   try {await flushDraft();await request('logout',{});tab='Overview';filter='All statuses';message('');login();}
@@ -874,6 +898,19 @@ document.addEventListener('click',async event=>{
  }
 });
 document.addEventListener('change',async event=>{
+ if(event.target.dataset.assignmentFilter){
+  if(event.target.dataset.assignmentFilter==='project'){
+   assignmentProject=event.target.value;
+   assignmentMember='';
+   Object.assign(reviewFilters,{project:assignmentProject,platform:'',from:'',until:''});
+   Object.assign(engagementReviewFilters,{task:'',member:''});
+   reviewPage=0;
+  }else if(event.target.dataset.assignmentFilter==='member')assignmentMember=event.target.value;
+  else assignmentStatus=event.target.value;
+  render();
+  app.querySelector('[data-assignment-filter="'+event.target.dataset.assignmentFilter+'"]')?.focus();
+  return;
+ }
  if(event.target.matches('[data-salary-month]')){salaryMonth=event.target.validity.valid?event.target.value:'';render();return;}
  if(event.target.hasAttribute('data-member-filter')){
   const project=state.campaigns.find(p=>String(p.id)===event.target.dataset.memberFilter);
