@@ -438,7 +438,18 @@ function teamMonthlyProgress(){
 function myProjects(){
  if(!state.campaigns.length)return panel('Assigned projects',empty('Projects appear here after an admin assigns you work.'));
  return '<div class="member-projects">'+state.campaigns.map(project=>{
-  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+projectDates(project)+'<p>'+projectApproved(project,state.user.id)+'</p>'+'<button data-project="'+project.id+'">'+(project.taskBased?'Open project tasks':state.drafts[project.id]?.length?'Resume draft':'Submit a link')+'</button></article>';
+  let progress=projectApproved(project,state.user.id);
+  if(project.taskBased){
+   const tasks=(state.engagementTasks||[]).filter(task=>task.campaign===project.id && !task.urgent_deadline);
+   const proofs=state.engagementSubmissions||[];
+   const projectProofs=proofs.filter(proof=>tasks.some(task=>task.id===proof.task));
+   const approved=projectProofs.filter(proof=>proof.status==='Approved').length;
+   const remaining=tasks.reduce((count,task)=>count+Math.max(0,task.submission_limit-projectProofs.filter(proof=>proof.task===task.id).length),0);
+   const ongoing=tasks.filter(task=>projectProofs.filter(proof=>proof.task===task.id).length<task.submission_limit).length;
+   progress='<strong>'+ongoing+' ongoing tasks</strong> &middot; '+remaining+' remaining submissions &middot; '+approved+' approved proofs';
+   if(project.stopped)progress=approved+' approved proofs &middot; Campaign stopped';
+  }
+  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+projectDates(project)+'<p class="member-project-status">'+progress+'</p>'+'<button data-project="'+project.id+'">'+(project.taskBased?'Open project tasks':state.drafts[project.id]?.length?'Resume draft':'Submit a link')+'</button></article>';
  }).join('')+'</div>';
 }
 let teamSearch='';
@@ -727,11 +738,11 @@ function salary(){
  const status=prior?prior.status:!closed?'Month in progress':amount>=state.salaryMinimum?'Ready to claim':'Below withdrawal minimum';
  const percent=Math.min(100,Math.floor(amount/state.salaryMinimum*100));
  const total=state.salary.reduce((sum,r)=>sum+r.amount,0);
- const threshold=picker+'<p>'+escape(status)+'</p><strong class="salary-amount">'+salaryMoney(amount)+'</strong><p>'+count+' approved submissions &middot; '+percent+'% of '+salaryMoney(state.salaryMinimum)+' withdrawal minimum</p><progress aria-label="Withdrawal threshold" max="'+state.salaryMinimum+'" value="'+Math.min(state.salaryMinimum,amount)+'"></progress>';
+ const threshold=picker+'<p>'+escape(status)+'</p><strong class="salary-amount">'+salaryMoney(amount)+'</strong><p>'+count+' approved submissions &middot; '+percent+'% of '+salaryMoney(state.salaryMinimum)+' withdrawal minimum</p>';
  const fields='<p>'+escape(month)+' &middot; '+count+' approved submissions &middot; '+salaryMoney(amount)+'</p><input type="hidden" name="month" value="'+escape(month)+'">'+select('Bank','bank',options(state.salaryBanks,x=>x,x=>x))+'<label hidden>Other bank name<input disabled name="otherBank" maxlength="100"></label>'+input('Account holder name','holder','maxlength="120"')+input('Account number','accountNumber','inputmode="numeric" pattern="[0-9]{6,24}" maxlength="24"')+input('IFSC code','ifsc','pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" maxlength="11"')+input('Branch','branch','maxlength="120"');
  const claim=closed&&!prior&&amount>=state.salaryMinimum?'<details><summary>Claim salary</summary>'+form('claimSalary',fields,'Submit claim for '+salaryMoney(amount))+'</details>' : (!closed?'<p>Claims open on the first day of the following month (IST).</p>':'');
  const rows=state.salary.map(r=>'<tr><th>'+escape(r.month)+'</th><td>'+r.approved+'</td><td>'+salaryMoney(r.amount)+'</td></tr>').join('');
- return panel('Withdraw salary',threshold+claim)+panel('Total earnings', '<strong>'+salaryMoney(total)+'</strong><p>'+salaryMoney(2.5)+' per approved submission</p>'+(rows?'<table class="workspace-table"><thead><tr><th>Month</th><th>Approved submissions</th><th>Earnings</th></tr></thead><tbody>'+rows+'</tbody></table>':''))+panel('Claim history',claimHistory(false));
+ return panel('Withdraw salary',threshold+claim)+panel('Total earnings', '<strong>'+salaryMoney(total)+'</strong><p>'+salaryMoney(2.5)+' per approved submission</p>'+(rows?'<div class="table-scroll salary-table"><table class="workspace-table"><thead><tr><th>Month</th><th>Approved submissions</th><th>Earnings</th></tr></thead><tbody>'+rows+'</tbody></table></div>':''))+panel('Claim history',claimHistory(false));
 }
 const navigationPaths={
  Salary:'M3 7h18v13H3z M3 7V5l14-2v4 M16 12h5v4h-5z',
