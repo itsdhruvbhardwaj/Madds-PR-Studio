@@ -1,3 +1,4 @@
+import { uploadProof,destroyProof } from './proof-storage.mjs';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
@@ -24,6 +25,8 @@ const schema = `
  CREATE INDEX IF NOT EXISTS engagement_tasks_group ON engagement_tasks(task_key);
  CREATE TABLE IF NOT EXISTS engagement_submissions(id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES engagement_tasks(id), format TEXT NOT NULL, evidence TEXT NOT NULL, evidence_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'Submitted', feedback TEXT NOT NULL DEFAULT '', created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
  CREATE INDEX IF NOT EXISTS engagement_evidence_hash ON engagement_submissions(evidence_hash);
+ CREATE TABLE IF NOT EXISTS salary_claims(claim_id TEXT PRIMARY KEY,member INTEGER NOT NULL REFERENCES users(id),claimed_on TEXT NOT NULL,status TEXT NOT NULL,bank TEXT NOT NULL,holder TEXT NOT NULL,account_number TEXT NOT NULL,ifsc TEXT NOT NULL,branch TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS salary_claim_months(member INTEGER NOT NULL REFERENCES users(id),month TEXT NOT NULL,claim_id TEXT NOT NULL REFERENCES salary_claims(claim_id),approved INTEGER NOT NULL,paise INTEGER NOT NULL,PRIMARY KEY(member,month));
  CREATE TABLE IF NOT EXISTS oauth_sessions(token TEXT PRIMARY KEY, "user" INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
 
 `;
@@ -73,7 +76,8 @@ await db.transaction(async ()=>{
  await ensureColumns('project_members',{platforms:'TEXT',allocation:'INTEGER',joined_on:'TEXT'});
  await ensureColumns('tasks',{urgent_deadline:'TEXT'});
  await ensureColumns('engagement_tasks',{submission_mode:"TEXT NOT NULL DEFAULT 'legacy'"});
- await ensureColumns('engagement_submissions',{link:'TEXT'});
+ await ensureColumns('engagement_submissions',{link:'TEXT',cloud_id:'TEXT',image_hash:'TEXT'});
+ await db.exec('CREATE TABLE IF NOT EXISTS proof_cleanup(public_id TEXT PRIMARY KEY)');
  await ensureColumns('users',{monthly_capacity:'INTEGER NOT NULL DEFAULT 800',daily_capacity:'INTEGER',email:'TEXT',firebase_uid:'TEXT',active:'INTEGER NOT NULL DEFAULT 1'});
  await ensureColumns('campaigns',{stopped:'INTEGER NOT NULL DEFAULT 0',start_date:'TEXT',end_date:'TEXT',duration_target:'INTEGER',working_days:'INTEGER',platform_plan:'INTEGER NOT NULL DEFAULT 0',daily_limit:'INTEGER',demo:'INTEGER NOT NULL DEFAULT 0',task_based:'INTEGER NOT NULL DEFAULT 0'});
  await db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL');
@@ -177,7 +181,7 @@ async function checkDuplicate(canonical,editingId=0){
  const existing=await get('SELECT id FROM submissions WHERE canonical=? AND id<>? LIMIT 1',canonical,editingId);
  if(existing)fail('This link has already been submitted. Enter a different link.',409);
 }
-function engagementProof(task,data,previous=null){
+async function engagementProof(task,data,previous=null){
  const mode=task.submission_mode==='legacy'?(task.portal==='Instagram'?'screenshot':'link'):task.submission_mode;
  if(!['link','screenshot','both'].includes(mode))fail('This task has an unsupported submission requirement.');
  const needsLink=mode==='link'||mode==='both';
@@ -191,6 +195,9 @@ function engagementProof(task,data,previous=null){
  if(needsScreenshot){
   const newImage=data.screenshot||(typeof data.evidence==='string'&&data.evidence.startsWith('data:image/')?data.evidence:'');
   screenshot=newImage||(previous&&['screenshot','both'].includes(previous.format)?previous.evidence:'');
+  if(!newImage&&previous?.cloud_id){
+   return {format:mode,evidence:previous.evidence,evidenceHash:previous.image_hash,link:mode==='both'?link:null,cloudId:previous.cloud_id,imageHash:previous.image_hash};
+  }
   const match=typeof screenshot==='string'&&screenshot.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/);
   if(!match)fail('Upload a PNG, JPG, or WebP screenshot.');
   bytes=Buffer.from(match[2],'base64');
@@ -198,12 +205,13 @@ function engagementProof(task,data,previous=null){
   const signatures={png:bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),jpeg:bytes[0]===255&&bytes[1]===216&&bytes[2]===255,webp:bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP'};
   if(!signatures[match[1]])fail('The uploaded file does not match its image type.');
  }
- const format=mode;
- const evidence=needsScreenshot?screenshot:link;
- const hash=createHash('sha256');
- if(canonical)hash.update(canonical);
- if(bytes){if(canonical)hash.update('\0');hash.update(bytes);}
- return {format,evidence,evidenceHash:hash.digest('hex'),link:mode==='both'?link:null};
+ if(bytes){
+  const imageHash=createHash('sha256').update(bytes).digest('hex');
+  const asset=await uploadProof(task.campaign,screenshot);
+  data.createdAssets.push(asset.id);
+  return {format:mode,evidence:asset.url,evidenceHash:imageHash,imageHash,cloudId:asset.id,link:mode==='both'?link:null};
+ }
+ return {format:mode,evidence:link,evidenceHash:createHash('sha256').update(canonical).digest('hex'),link:null,imageHash:null,cloudId:null};
 }
 async function body(req) {
  if (req.headers['content-type']?.split(';')[0] !== 'application/json') fail('Expected JSON.',415);
@@ -270,17 +278,6 @@ function memberWindow(plan,joined){
  const remaining=elapsed>span?0:days===1?0:days-1-Math.floor((elapsed-dayMs)*(days-1)/span);
  return {...plan,start_date:joined,working_days:remaining};
 }
-async function dailyRemaining(member){
- const account=await get('SELECT daily_capacity FROM users WHERE id=?',member);
- if(account.daily_capacity==null)return null;
- return Math.max(0,account.daily_capacity-await dailySubmitted(member));
-}
-async function dailySubmitted(member){
- const start=Date.parse(indiaDay())-indiaOffset;
- const used=await get('SELECT COUNT(*) AS n FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.member=? AND s.created>=? AND s.created<?',member,sqlTime(start),sqlTime(start+dayMs));
- const taskUsed=await get('SELECT COUNT(*) AS n FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE t.member=? AND s.created>=? AND s.created<?',member,sqlTime(start),sqlTime(start+dayMs));
- return Number(used.n)+Number(taskUsed.n);
-}
 async function scheduledRemaining(project,member,allocation){
  const today=indiaDay();
  if(today<allocation.start_date||today>allocation.end_date)return 0;
@@ -310,9 +307,8 @@ async function addProjectMembers(data){
 }
 async function allocateRoster(id,selections){
  const plan=await get('SELECT * FROM campaigns WHERE id=?',id);
- const roster=await all('SELECT pm.*,u.daily_capacity FROM project_members pm JOIN users u ON u.id=pm.member WHERE campaign=? ORDER BY member',id);
+ const roster=await all('SELECT * FROM project_members WHERE campaign=? ORDER BY member',id);
  const limits=await all('SELECT portal,daily_limit FROM portal_limits WHERE campaign=?',id);
- const bookings=(await reservations()).filter(r=>r.project!==id&&r.start<=plan.end_date&&r.end>=plan.start_date);
  const available=await memberAvailability(plan.start_date,plan.end_date,id);
  const shares=[];
  for(const row of roster){
@@ -320,18 +316,15 @@ async function allocateRoster(id,selections){
   if(!Array.isArray(pick)||!pick.length||pick.some(p=>!limits.some(l=>l.portal===p)))fail('Select at least one enabled project platform for each member.');
   await run('UPDATE project_members SET platforms=? WHERE campaign=? AND member=?',JSON.stringify([...new Set(pick)]),id,row.member);
   if(plan.duration_target==null)continue;
-  const own=bookings.filter(b=>b.member===row.member);
-  const booked=Math.max(0,...own.map(b=>own.filter(o=>o.start<=b.start&&o.end>=b.start).reduce((n,o)=>n+o.daily,0)));
-  const daily=Math.min(row.daily_capacity==null?Infinity:Math.max(0,row.daily_capacity-booked),limits.filter(l=>pick.includes(l.portal)).reduce((n,l)=>n+l.daily_limit,0));
+  const daily=limits.filter(limit=>pick.includes(limit.portal)).reduce((sum,limit)=>sum+limit.daily_limit,0);
   const days=scheduleDays(memberWindow(plan,row.joined_on));
   if(!days)fail("There are no project workdays left for this member.",409);
   const allocation=await durationAllocation(id,row.member);
   const floor=Math.max(days,allocation.occupied);
   const completed=row.allocation!=null && allocation.approved>=row.allocation;
   const remainingDays=scheduleDays(memberWindow(plan,indiaDay()));
-  const todayFree=await dailyRemaining(row.member);
-  const loss=indiaDay()>=plan.start_date&&todayFree!=null?Math.max(0,daily-todayFree):0;
-  const cap=completed?allocation.occupied:Math.min(available[row.member],daily*days,allocation.occupied+Math.max(0,daily*remainingDays-loss));
+  const usedToday=await projectUsage(id,null,row.member);
+  const cap=completed?allocation.occupied:Math.min(available[row.member],daily*days,allocation.occupied+Math.max(0,daily*remainingDays-usedToday));
   if(cap<floor)fail('A selected member has insufficient available capacity on their assigned platforms.',409);
   shares.push({member:row.member,floor,cap});
  }
@@ -359,19 +352,6 @@ async function validateDurationStaffing(project){
   const share=row.allocation??(Math.floor(plan.duration_target/roster.length)+Number(index<plan.duration_target%roster.length));
   if(share<days)fail('Each member needs at least one link per working day. Adjust the target, roster or working days.',409);
   if(Math.ceil(share/days)>Number(platforms.capacity))fail('Project platform limits cannot cover the member share over the selected working days.',409);
-  const account=await get('SELECT daily_capacity FROM users WHERE id=?',row.member);
-  if(account.daily_capacity!=null){
-   const overlaps=await all('SELECT c.* FROM campaigns c JOIN project_members m ON m.campaign=c.id WHERE m.member=? AND c.id<>? AND c.duration_target IS NOT NULL AND c.start_date<=? AND c.end_date>=?',row.member,project,plan.end_date,plan.start_date);
-   const loads=[];
-   for(const other of overlaps){
-    const allocation=await durationAllocation(other.id,row.member);
-    loads.push({start:other.start_date,end:other.end_date,pace:Math.ceil(allocation.share/scheduleDays(allocation))});
-   }
-   for(const date of [plan.start_date,...loads.map(load=>load.start).filter(date=>date>=plan.start_date)]){
-    const booked=loads.filter(load=>load.start<=date&&load.end>=date).reduce((sum,load)=>sum+load.pace,0);
-    if(booked+Math.ceil(share/days)>account.daily_capacity)fail('Planned daily workloads across overlapping projects exceed a selected member daily limit.',409);
-   }
-  }
   if(share>availability[row.member])fail('A member lacks capacity for this share across overlapping projects. Adjust the team or target.',409);
  }
 }
@@ -404,7 +384,42 @@ async function savePlatforms(id,limits){
    await run('INSERT INTO portal_limits(campaign,portal,daily_limit) VALUES(?,?,?)',id,portal,dailyLimit(value));
   }
 }
+const salaryMinimum=500;
+const salaryBanks=['State Bank of India','HDFC Bank','ICICI Bank','Axis Bank','Punjab National Bank','Bank of Baroda','Canara Bank','Union Bank of India','Bank of India','Indian Bank','Kotak Mahindra Bank','IDFC FIRST Bank','Other'];
+async function listClaims(member){
+ const rows=await all('SELECT c.claim_id,c.member,u.name,c.claimed_on,c.status,m.month,m.approved,m.paise FROM salary_claims c JOIN users u ON u.id=c.member JOIN salary_claim_months m ON m.claim_id=c.claim_id '+(member==null?'':'WHERE c.member=? ')+'ORDER BY c.claimed_on DESC,c.claim_id,m.month',...(member==null?[]:[member]));
+ const claims=new Map();
+ for(const row of rows){
+  if(!claims.has(row.claim_id))claims.set(row.claim_id,{id:row.claim_id,name:row.name,date:row.claimed_on,status:row.status,months:[],approved:0,amount:0});
+  const claim=claims.get(row.claim_id);
+  claim.months.push(row.month);
+  claim.approved+=Number(row.approved);
+  claim.amount+=Number(row.paise)/100;
+ }
+ return [...claims.values()];
+}
 const mutations = {
+ async claimSalary(data,user){
+  const month=data.month;
+  if(typeof month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))fail('Choose a valid salary month.');
+  if(month>=indiaDay().slice(0,7))fail('Claims open after the selected month ends in India.',409);
+  if(await get('SELECT claim_id FROM salary_claim_months WHERE member=? AND month=?',user.id,month))fail('This month has already been claimed.',409);
+  const row=await get('SELECT approved FROM salary_months WHERE member=? AND month=?',user.id,month);
+  if(!row||Number(row.approved)*250<salaryMinimum*100)fail('The selected month must reach Rs '+salaryMinimum+'.',409);
+  if(!salaryBanks.includes(data.bank))fail('Select a bank.');
+  const bank=data.bank==='Other'?field(data.otherBank,'Bank name',100):data.bank;
+  const holder=field(data.holder,'Account holder name',120),branch=field(data.branch,'Branch',120);
+  const account=field(data.accountNumber,'Account number',24),ifsc=field(data.ifsc,'IFSC',11).toUpperCase();
+  if(!/^\d{6,24}$/.test(account)||!/^\w{4}0[A-Z0-9]{6}$/.test(ifsc)||!/^[A-Z]{4}/.test(ifsc))fail('Check the account number and IFSC.');
+  const id=randomBytes(12).toString('hex');
+  await run('INSERT INTO salary_claims(claim_id,member,claimed_on,status,bank,holder,account_number,ifsc,branch) VALUES(?,?,?,?,?,?,?,?,?)',id,user.id,indiaDay(),'In progress',bank,holder,account,ifsc,branch);
+  await run('INSERT INTO salary_claim_months(member,month,claim_id,approved,paise) VALUES(?,?,?,?,?)',user.id,month,id,row.approved,Number(row.approved)*250);
+ },
+ async markSalaryPaid(data){
+  const result=await run("UPDATE salary_claims SET status='Paid' WHERE claim_id=? AND status='In progress'",data.id);
+  if(!result.changes)fail('This claim is no longer pending.',409);
+ },
+
 
  async members(data) {
   const email=emailField(data.email);
@@ -419,17 +434,6 @@ const mutations = {
    if(await get('SELECT id FROM users WHERE lower(name)=lower(?)',name))fail('That name already exists.');
    await run("INSERT INTO users(name,role,password,email) VALUES(?,'team','',?)",name,email);
   }
- },
- async memberTarget(data){
-  const target=Number(data.target);
-  if(!Number.isInteger(target)||target<1||target>1000000)fail('Enter a monthly target from 1 to 1,000,000.');
-  if(Object.hasOwn(data,'dailyCapacity')){
-   const limit=data.dailyCapacity===''?null:Number(data.dailyCapacity);
-   if(limit!==null&&(!Number.isSafeInteger(limit)||limit<1||limit>1000000))fail('Enter a positive daily limit.');
-   await run("UPDATE users SET daily_capacity=? WHERE id=? AND role='team'",limit,Number(data.member));
-  }
-  const result=await run("UPDATE users SET monthly_capacity=? WHERE id=? AND role='team'",target,Number(data.member));
-  if(!result.changes)fail('Team member unavailable.',404);
  },
  async memberAccess(data) {
   if(typeof data.active!=='boolean')fail('Choose an access status.');
@@ -545,18 +549,18 @@ const mutations = {
   const platform=await get('SELECT daily_limit FROM portal_limits WHERE campaign=? AND portal=?',task.campaign,task.portal);
   if(!assignment||!platform)fail('You are no longer assigned to this project platform.',403);
   if(assignment.platforms&&!JSON.parse(assignment.platforms).includes(task.portal))fail('This platform is no longer assigned to you.',403);
-  if(await dailyRemaining(user.id)===0)fail('Your daily submission limit across all projects has been reached.',409);
   if(await projectUsage(task.campaign,task.portal,user.id)>=platform.daily_limit)fail(task.portal+' has reached your daily project limit.',409);
-  const proof=engagementProof(task,data);
-  await run('INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,link) VALUES(?,?,?,?,?)',task.id,proof.format,proof.evidence,proof.evidenceHash,proof.link);
+  const proof=await engagementProof(task,data);
+  await run('INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,link,cloud_id,image_hash) VALUES(?,?,?,?,?,?,?)',task.id,proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash);
   await run('UPDATE engagement_tasks SET status=\'Submitted\' WHERE id=?',task.id);
  },
  async editEngagement(data,user){
-  const submission=await get('SELECT s.*,t.member,t.submission_mode,t.portal FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE s.id=? AND t.member=?',Number(data.submission),user.id);
+  const submission=await get('SELECT s.*,t.campaign,t.member,t.submission_mode,t.portal FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE s.id=? AND t.member=?',Number(data.submission),user.id);
   if(!submission)fail('Task submission unavailable.',404);
   if(!['Submitted','Changes requested'].includes(submission.status))fail('This task submission is no longer editable.',409);
-  const proof=engagementProof(submission,data,submission);
-  await run('UPDATE engagement_submissions SET format=?,evidence=?,evidence_hash=?,link=?,status=\'Submitted\',feedback=\'\' WHERE id=?',proof.format,proof.evidence,proof.evidenceHash,proof.link,submission.id);
+  const proof=await engagementProof(submission,data,submission);
+  await run('UPDATE engagement_submissions SET format=?,evidence=?,evidence_hash=?,link=?,cloud_id=?,image_hash=?,status=\'Submitted\',feedback=\'\' WHERE id=?',proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,submission.id);
+  if(submission.cloud_id&&submission.cloud_id!==proof.cloudId)await enqueueCleanup(submission.cloud_id);
   const latest=await get('SELECT id FROM engagement_submissions WHERE task=? ORDER BY id DESC LIMIT 1',submission.task);
   if(latest?.id===submission.id)await run('UPDATE engagement_tasks SET status=\'Submitted\' WHERE id=?',submission.task);
  },
@@ -579,6 +583,7 @@ const mutations = {
   if(data.confirmation!==project.title)fail('Type the project name to confirm deletion.');
   if(project.demo)await run("INSERT INTO studio_settings(name) VALUES('demo_deleted') ON CONFLICT DO NOTHING");
   await run('DELETE FROM submissions WHERE task IN (SELECT id FROM tasks WHERE campaign=?)',id);
+  await run('INSERT INTO proof_cleanup(public_id) SELECT cloud_id FROM engagement_submissions WHERE cloud_id IS NOT NULL AND task IN (SELECT id FROM engagement_tasks WHERE campaign=?) ON CONFLICT DO NOTHING',id);
   await run('DELETE FROM engagement_submissions WHERE task IN (SELECT id FROM engagement_tasks WHERE campaign=?)',id);
   await run('DELETE FROM engagement_tasks WHERE campaign=?',id);
   for(const table of ['tasks','project_members','link_drafts','portal_limits','monthly_targets']){
@@ -645,7 +650,6 @@ const mutations = {
   if (!task) fail('Task unavailable.',404);
   await requireRunning(task.campaign);
   if (!['Assigned','Changes requested'].includes(task.status)) fail('This task is not open for submissions.',409);
-  if(await dailyRemaining(user.id)===0)fail('Your daily link limit across all projects has been reached.',409);
   const allocation=await durationAllocation(task.campaign,user.id);
   if(allocation && !task.urgent_deadline && task.status==='Assigned'){
    if(indiaDay()<allocation.start_date||indiaDay()>allocation.end_date)fail('This project is outside its submission dates.',409);
@@ -781,35 +785,53 @@ const server = createServer(async (req,res) => {
     return json(res,200,{ok:true});
    }
   }
-  const findSessionUser=()=>get('SELECT u.id,u.name,u.role,u.email,u.monthly_capacity,u.daily_capacity FROM users u JOIN oauth_sessions s ON s."user"=u.id WHERE s.token=? AND s.expires>? AND u.active=1 AND u.role=?',sessionHash(token),Date.now(),role);
+  const findSessionUser=()=>get('SELECT u.id,u.name,u.role,u.email,u.monthly_capacity FROM users u JOIN oauth_sessions s ON s."user"=u.id WHERE s.token=? AND s.expires>? AND u.active=1 AND u.role=?',sessionHash(token),Date.now(),role);
   const user=await findSessionUser();
   if(!user?.email || (user.role==='admin')!==admins.has(user.email))fail('Sign in to continue.',401);
   if(req.method==='GET' && path==='/api/revision')return json(res,200,{...(await get('SELECT version FROM workspace_revision WHERE slot=1')),today:indiaDay()});
   if(req.method==='GET' && path==='/api/engagement-evidence'){
    const id=Number(new URL(req.url,origin).searchParams.get('id'));
-   const evidence=await get('SELECT s.evidence,t.member FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE s.id=?',id);
+   const evidence=await get('SELECT s.evidence,s.cloud_id,t.member FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE s.id=?',id);
    if(!evidence)fail('Evidence unavailable.',404);
    if(user.role!=='admin'&&evidence.member!==user.id)fail('Evidence unavailable.',404);
+   if(evidence.cloud_id){res.writeHead(302,{Location:evidence.evidence,'Cache-Control':'private, no-store'});return res.end();}
    const match=evidence.evidence.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/);
    if(!match)fail('Evidence unavailable.',404);
    res.writeHead(200,{'Content-Type':'image/'+match[1],'Cache-Control':'private, max-age=300'});
    return res.end(Buffer.from(match[2],'base64'));
   }
   const admin = user.role === 'admin';
+  if(req.method==='GET'&&path==='/api/salary-sheet'){
+   if(!admin)fail('Admin access required.',403);
+   const records=await db.transaction(async()=>{
+    const claims=await listClaims(null);
+    const accounts=new Map((await all('SELECT claim_id,bank,holder,account_number,ifsc,branch FROM salary_claims')).map(row=>[row.claim_id,row]));
+    return claims.map(c=>({...c,...accounts.get(c.id)}));
+   });
+   const {default:ExcelJS}=await import('exceljs');
+   const book=new ExcelJS.Workbook(),ws=book.addWorksheet('Salary claims',{views:[{state:'frozen',ySplit:1}]});
+   ws.columns=['Claim ID','Member','Claim date (IST)','Months','Approved submissions','Amount (INR)','Status','Bank','Account holder','Account number','IFSC','Branch'].map(header=>({header,width:25}));
+   for(const c of records)ws.addRow([c.id,c.name,c.date,c.months.join(', '),c.approved,c.amount,c.status,c.bank,c.holder,c.account_number,c.ifsc,c.branch]);
+   ws.getColumn(6).numFmt='#,##0.00';ws.getColumn(10).numFmt='@';ws.getRow(1).font={bold:true};
+   const file=await book.xlsx.writeBuffer();
+   res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Content-Disposition':'attachment; filename="salary-claims.xlsx"','Cache-Control':'no-store'});
+   return res.end(file);
+  }
   if(req.method==='GET' && path==='/api/project-report'){
    if(!admin)fail('Admin access required.',403);
    const id=Number(new URL(req.url,origin).searchParams.get('project'));
    const today=indiaDay();
    const report=await db.transaction(async()=>{
-    const project=await get('SELECT title,start_date,end_date,duration_target FROM campaigns WHERE id=?',id);
+    const project=await get('SELECT title,start_date,end_date,duration_target,task_based FROM campaigns WHERE id=?',id);
     if(!project)fail('Project unavailable.',404);
     const goal=await get('SELECT target FROM monthly_targets WHERE campaign=? AND month=?',id,today.slice(0,7));
     const tasks=await all('SELECT portal,due,status,urgent_deadline FROM tasks WHERE campaign=?',id);
     const submissions=await all('SELECT s.id,s.link,s.status,s.created,t.portal,t.due,t.urgent_deadline FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.campaign=? ORDER BY s.created,s.id',id);
-    return {project,goal,tasks,submissions};
+    const posts=await all('SELECT t.id,t.title,t.target_url,t.portal,t.due,u.name,s.id AS proof_id,s.status,s.created,s.link,s.format,s.evidence,s.cloud_id FROM engagement_tasks t JOIN users u ON u.id=t.member LEFT JOIN engagement_submissions s ON s.task=t.id WHERE t.campaign=? ORDER BY t.id,s.id',id);
+    return {project,goal,tasks,submissions,posts};
    });
    const {projectWorkbook}=await import('./project-report.mjs');
-   const file=await projectWorkbook(report.project,today,report.goal,report.tasks,report.submissions);
+   const file=await projectWorkbook(report.project,today,report.goal,report.tasks,report.submissions,report.posts);
    res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Content-Disposition':'attachment; filename="project-progress.xlsx"','Cache-Control':'no-store'});
    return res.end(file);
   }
@@ -817,16 +839,16 @@ const server = createServer(async (req,res) => {
    const today=indiaDay();
    const month=today.slice(0,7);
    const scope = admin ? [] : [user.id];
-   const submittedToday=admin?null:await dailySubmitted(user.id);
    return json(res,200,{
     version:(await get('SELECT version FROM workspace_revision WHERE slot=1')).version,user, portals:Object.keys(portals),
+    salaryMinimum,claims:await listClaims(admin?null:user.id),salaryBanks:admin?undefined:salaryBanks,
     salary:admin?undefined:(await all('SELECT month,approved FROM salary_months WHERE member=? ORDER BY month DESC',user.id)).map(row=>monthlySalary(row.month,row.approved)),
     personalApproved:admin?undefined:Number((await get("SELECT COUNT(*) AS count FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.member=? AND s.status='Approved' AND s.created>=? AND s.created<?",user.id,sqlTime(Date.parse(month+'-01T00:00:00Z')-indiaOffset),sqlTime(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),1)-indiaOffset))).count),
     availability:admin?await memberAvailability():undefined,bookings:admin?await reservations():undefined,
-    members:admin ? await all("SELECT id,name,email,active,monthly_capacity,daily_capacity FROM users WHERE role='team' ORDER BY name") : [],
+    members:admin ? await all("SELECT id,name,email,active,monthly_capacity FROM users WHERE role='team' ORDER BY name") : [],
     teamGroups:admin ? await Promise.all((await all('SELECT id,name FROM team_groups ORDER BY name')).map(async group=>({...group,members:(await all('SELECT member FROM team_group_members WHERE group_id=? ORDER BY member',group.id)).map(row=>row.member)}))) : [],
     drafts:admin?{}:Object.fromEntries((await all('SELECT campaign,contents FROM link_drafts WHERE member=?',user.id)).map(d=>[d.campaign,JSON.parse(d.contents)])),
-    submittedToday,dailyRemaining:admin||user.daily_capacity==null?null:Math.max(0,user.daily_capacity-submittedToday),today,
+    today,
     campaigns:await Promise.all((admin ? await all('SELECT * FROM campaigns ORDER BY demo DESC,id DESC') :
      await all('SELECT c.* FROM campaigns c WHERE EXISTS(SELECT 1 FROM project_members t WHERE t.campaign=c.id AND t.member=?) ORDER BY c.id DESC',user.id)
     ).map(async project=>{
@@ -868,20 +890,63 @@ const server = createServer(async (req,res) => {
   }
   const action = path.slice(5);
   if (req.method !== 'POST' || !path.startsWith('/api/') || !Object.hasOwn(mutations,action)) fail('Page not found.',404);
-  if (['saveDraft','submit','submitBatch','submitProject','editLink','submitEngagement','editEngagement'].includes(action) === admin) fail('This action is unavailable for your role.',403);
+  if (['claimSalary','saveDraft','submit','submitBatch','submitProject','editLink','submitEngagement','editEngagement'].includes(action) === admin) fail('This action is unavailable for your role.',403);
   const data = await body(req);
-  const result = await db.transaction(async ()=>{
+  data.createdAssets=[];
+  let result;
+  try { result = await db.transaction(async ()=>{
    const current=await findSessionUser();
    if(!current)fail('Your session ended. Sign in again.',401);
    const value=await mutations[action](data,current);
    if(action!=='saveDraft')await run('UPDATE workspace_revision SET version=version+1 WHERE slot=1');
    return value;
   });
+  }catch(error){
+   for(const id of data.createdAssets)await db.transaction(()=>enqueueCleanup(id));
+   throw error;
+  }finally{void cleanProofs();}
   return json(res,200,result ?? {ok:true});
  } catch (error) {
   if (!error.status) console.error(error);
   json(res,error.status ?? 500,{error:error.status ? error.message : 'Something went wrong. Try again.'});
  }
 });
+
+async function enqueueCleanup(id){
+ await run('INSERT INTO proof_cleanup(public_id) VALUES(?) ON CONFLICT DO NOTHING',id);
+}
+let cleaning=false;
+async function cleanProofs(){
+ if(cleaning)return;
+ cleaning=true;
+ try{
+  for(const row of await db.transaction(()=>all('SELECT public_id FROM proof_cleanup LIMIT 100'))){
+   await destroyProof(row.public_id);
+   await db.transaction(()=>run('DELETE FROM proof_cleanup WHERE public_id=?',row.public_id));
+  }
+ }catch{console.warn('Screenshot cleanup pending; retry scheduled.');}
+ finally{cleaning=false;}
+}
+setInterval(cleanProofs,60000).unref();
+// Move existing screenshot proofs gradually, retaining the original until the upload commits.
+let migrating=false;
+async function migrateProof(){
+ if(migrating||!process.env.CLOUDINARY_CLOUD_NAME||!process.env.CLOUDINARY_API_KEY||!process.env.CLOUDINARY_API_SECRET)return;
+ migrating=true;
+ let uploaded;
+ try{
+  await db.transaction(async()=>{
+   const row=await get("SELECT s.id,s.evidence,t.campaign FROM engagement_submissions s JOIN engagement_tasks t ON s.task=t.id WHERE s.cloud_id IS NULL AND s.format IN ('screenshot','both') AND s.evidence LIKE 'data:image/%' ORDER BY s.id LIMIT 1");
+   if(!row)return;
+   uploaded=await uploadProof(row.campaign,row.evidence);
+   const hash=createHash('sha256').update(Buffer.from(row.evidence.slice(row.evidence.indexOf(',')+1),'base64')).digest('hex');
+   await run('UPDATE engagement_submissions SET cloud_id=?,evidence=?,image_hash=?,evidence_hash=? WHERE id=?',uploaded.id,uploaded.url,hash,hash,row.id);
+  });
+ }catch{
+  if(uploaded)await db.transaction(()=>enqueueCleanup(uploaded.id));
+  console.warn('Screenshot migration pending; retry scheduled.');
+ }finally{migrating=false;}
+}
+setInterval(migrateProof,60000).unref();
 
 server.listen(port,hosted?'0.0.0.0':'127.0.0.1',() => console.log('Madds PR Studio: '+origin+'/'));

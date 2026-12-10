@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 
-export async function projectWorkbook(project, today, goal, tasks, submissions) {
+export async function projectWorkbook(project, today, goal, tasks, submissions, posts=[]) {
  const book = new ExcelJS.Workbook();
  book.creator = 'Madds PR Studio';
  function sheet(name, columns) {
@@ -17,15 +17,20 @@ export async function projectWorkbook(project, today, goal, tasks, submissions) 
  const approved = monthly.filter(t => t.status==='Approved').length;
  const target = project.duration_target ?? goal?.target ?? monthly.length;
  const summary = sheet('Project progress',[['Metric',42],['Value',70]]);
- summary.addRows([['Project',project.title],['Reporting date (IST)',today],['Target period',project.duration_target!=null?'Full project duration':month],
+ if(project.task_based||posts.length){
+  summary.addRows([['Project',project.title],['Reporting date (IST)',today],['Assigned post tasks',new Set(posts.map(p=>p.id)).size],
+   ['Task submissions',posts.filter(p=>p.proof_id).length],['Approved task submissions',posts.filter(p=>p.status==='Approved').length],
+   ['Approved links',submissions.filter(s=>s.status==='Approved').length]]);
+ }else summary.addRows([['Project',project.title],['Reporting date (IST)',today],['Target period',project.duration_target!=null?'Full project duration':month],
   ['Project start',project.start_date],['Project end',project.end_date],['Required links',target],
   ['Approved regular assignments in period',approved],['Remaining to target',Math.max(0,target-approved)],
   ['Target completion',target?approved/target:null],['Submission records (all dates)',submissions.length]]);
- summary.getCell('B10').numFmt='0.0%';
+ if(!project.task_based&&!posts.length)summary.getCell('B10').numFmt='0.0%';
  const breakdown = sheet('Platforms',[['Platform (all dates)',28],['Submission records',22],['Approved',16],['Awaiting review',20],['Changes requested',22],['Rejected',16]]);
  const platforms = new Map();
  for(const t of tasks) platforms.set(t.portal,platforms.get(t.portal)??new Map());
- for(const s of submissions){
+ for(const post of posts)if(!platforms.has(post.portal))platforms.set(post.portal,new Map());
+ for(const s of [...submissions,...posts.filter(post=>post.proof_id)]){
   const counts=platforms.get(s.portal);
   counts.set(s.status,(counts.get(s.status)??0)+1);
  }
@@ -39,5 +44,22 @@ export async function projectWorkbook(project, today, goal, tasks, submissions) 
   row.getCell(7).font={color:{argb:'FF5834A1'},underline:true};
  }
  links.autoFilter={from:'A1',to:'G1'};
+ if(project.task_based||posts.length){
+  const ws=sheet('Post tasks',[['Task',32],['Platform',18],['Assigned member',24],['Target post',32],['Due date',16],['Submission ID',18],['Submitted (IST)',24],['Status',20],['Published link',28],['Screenshot proof',30]]);
+  const url=(value,label)=>value?{text:label,hyperlink:value}:null;
+  for(const post of posts){
+   const submitted=post.created?new Date(Date.parse(post.created.replace(' ','T')+'Z')+330*60000).toISOString().slice(0,19).replace('T',' '):null;
+   const link=post.link||(post.format==='link'?post.evidence:null);
+   const row=ws.addRow([post.title,post.portal,post.name,url(post.target_url,'Open target post'),post.due,post.proof_id,submitted,post.status||'Awaiting submission',url(link,'Open published link'),post.cloud_id?url(post.evidence,'View screenshot'):null]);
+   const legacy=post.evidence?.match(/^data:image\/(png|jpeg);base64,(.+)$/);
+   if(legacy){
+    const image=book.addImage({base64:legacy[2],extension:legacy[1]});
+    row.height=85;
+    ws.addImage(image,{tl:{col:9,row:row.number-1},br:{col:10,row:row.number},editAs:'oneCell'});
+   }
+   if(post.evidence?.startsWith('data:image/webp;'))row.getCell(10).value='Legacy WebP: view in the portal';
+  }
+  ws.autoFilter={from:'A1',to:'J1'};
+ }
  return book.xlsx.writeBuffer();
 }
