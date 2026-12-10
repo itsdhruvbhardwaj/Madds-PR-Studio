@@ -580,3 +580,28 @@ html[data-theme=dark] body.team-theme .submission-desk .desk-context{background:
 .member-project-status{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .4rem}
 .member-project-status strong{color:var(--gold)}
 html[data-theme=dark] body.team-theme .member-project-status strong{color:#9ccfff}
+.project-toolbar{display:flex;align-items:flex-start;flex-wrap:wrap;gap:.65rem;margin:1rem 0}
+.project-toolbar>.project-actions{display:contents}
+.project-toolbar>button,.project-toolbar>.project-actions>details>summary,.project-toolbar>.project-actions>form>button{min-height:2.7rem;display:inline-flex;align-items:center;justify-content:center;margin:0;padding:.55rem .9rem;border-radius:.6rem;white-space:nowrap}
+.project-toolbar>.project-actions>details{margin:0}
+.project-toolbar>.project-actions>details[open]{flex-basis:100%;order:2;padding:.8rem 1rem;border:1px solid var(--line);border-radius:.7rem}
+.project-toolbar>.project-actions>details[open]>summary{margin-bottom:.6rem}
+.project-toolbar>.project-actions>details[open] form{margin:0;max-width:42rem}
+.project-toolbar>.project-actions>form{display:block;margin:0}
+.project-toolbar>.project-actions>form>button{background:#a76332;border-color:#a76332}
+.project-card>.delete-project{margin-top:1rem;padding-top:.9rem;border-top:1px solid var(--line)}
+.project-card>.delete-project .delete-trigger{background:transparent;border:1px solid #ae6f72;color:#ad414e}
+html[data-theme=dark] body.team-theme .project-card>.delete-project .delete-trigger{background:#251b22;border-color:#824451;color:#ffacb3}
+@media(max-width:640px){.project-toolbar>button,.project-toolbar>.project-actions>details,.project-toolbar>.project-actions>form{width:100%}.project-toolbar>.project-actions>details>summary,.project-toolbar>.project-actions>form>button{width:100%;justify-content:flex-start}.project-toolbar>.project-actions>details[open]{padding:.8rem}}
+.project-toolbar>.project-actions>details>summary{color:#275384;background:#edf4ff;border:1px solid #b8cce7;cursor:pointer}
+.project-toolbar>.project-actions>details>summary:hover{background:#e1efff;color:#173c68}
+html[data-theme=dark] body.team-theme .project-toolbar>.project-actions>details>summary{color:#b6deff;background:#172c43;border-color:#3b6b98}
+html[data-theme=dark] body.team-theme .project-toolbar>.project-actions>details>summary:hover{color:#fff;background:#21446a}
+/* Keep the submissions workspace stable as projects change. */
+.workspace-panels .submission-desk{width:100%;max-width:none;margin-inline:0}
+.workspace-panels .submission-desk>.panel{width:100%}
+@media(min-width:761px){
+ .workspace-panels .submission-desk .desk-context{grid-template-columns:minmax(18rem,34rem) minmax(0,1fr)}
+ .workspace-panels .submission-desk .desk-context p{max-width:none}
+ .workspace-panels .submission-desk .engagement-task-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,30rem),1fr))}
+}
