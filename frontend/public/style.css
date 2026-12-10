@@ -466,3 +466,34 @@ html[data-theme=dark] .team-theme .workspace-table th,html[data-theme=dark] .tea
 html[data-theme=dark] .team-theme a,html[data-theme=dark] .team-theme .portal-action,html[data-theme=dark] .team-theme .project-card .project-quota{color:#78bdff}
 html[data-theme=dark] .team-theme #notice{background:#12233a;color:#cce9ff;border-color:#3287cf}
 @media(max-width:640px){.header-actions{flex-wrap:wrap;justify-content:flex-end}}
+/* Keep nested workspace surfaces legible in dark mode. */
+html[data-theme=dark] body.team-theme{--violet:#78baff;--teal:#8de3bd;--rose:#ffabb2;--glass:#151b25}
+html[data-theme=dark] body.team-theme .workspace-rail nav{background:#0d1119;border-color:#303b4b}
+html[data-theme=dark] body.team-theme .workspace-rail nav button:nth-child(n){background:transparent;color:#c4d0df;border-color:transparent}
+html[data-theme=dark] body.team-theme .workspace-rail nav button:nth-child(n) svg{color:#80bfff}
+html[data-theme=dark] body.team-theme .workspace-rail nav button:nth-child(n)[aria-current=page]{background:#0878ed;color:white;border-color:#168efa}
+html[data-theme=dark] body.team-theme .workspace-rail nav button:nth-child(n)[aria-current=page] svg{color:white}
+html[data-theme=dark] body.team-theme .team-group-create,html[data-theme=dark] body.team-theme .team-group-item,html[data-theme=dark] body.team-theme .group-option{background:#171d27;color:#eaf1fa;border-color:#344153}
+html[data-theme=dark] body.team-theme .team-group-create>summary,html[data-theme=dark] body.team-theme .team-group-item>summary{color:#eaf1fa}
+html[data-theme=dark] body.team-theme .workspace-table th,html[data-theme=dark] body.team-theme .team-directory th{background:#1c2633;color:#dce9f8;border-color:#344153}
+html[data-theme=dark] body.team-theme .workspace-table td,html[data-theme=dark] body.team-theme .team-directory td{background:#11151d;color:#e4ecf6;border-color:#344153}
+html[data-theme=dark] body.team-theme .workspace-table td:first-child,html[data-theme=dark] body.team-theme .team-directory td:first-child{background:#1a2330;color:#f2f7ff}
+html[data-theme=dark] body.team-theme .engagement-task,html[data-theme=dark] body.team-theme .proof-row,html[data-theme=dark] body.team-theme .platform-tile,html[data-theme=dark] body.team-theme .submission-desk,html[data-theme=dark] body.team-theme .engagement-progress-summary>div:nth-child(n),html[data-theme=dark] body.team-theme .task-project-summary{background:#151b25;color:#e7effa;border-color:#344153}
+html[data-theme=dark] body.team-theme .submission-history>summary,html[data-theme=dark] body.team-theme .engagement-another>summary,html[data-theme=dark] body.team-theme .engagement-edit>summary{background:#1b2736;color:#9ccfff}
+html[data-theme=dark] body.team-theme .status-row-approved{background:#142b24}html[data-theme=dark] body.team-theme .status-row-rejected,html[data-theme=dark] body.team-theme .status-row-changes-requested{background:#302127}
+html[data-theme=dark] body.team-theme .create-project fieldset,html[data-theme=dark] body.team-theme .project-actions fieldset,html[data-theme=dark] body.team-theme .project-setup .setup-platforms .portal-setting,html[data-theme=dark] body.team-theme .setup-team,html[data-theme=dark] body.team-theme .setup-footer .staffing{background:#171d27;color:#eaf1fa;border-color:#344153}
+html[data-theme=dark] body.team-theme .project-setup .setup-platforms .portal-setting:has(input:checked){background:#183250;border-color:#268ef0}
+html[data-theme=dark] body.team-theme .project-setup label,html[data-theme=dark] body.team-theme .project-setup legend,html[data-theme=dark] body.team-theme .project-setup .platform-option,html[data-theme=dark] body.team-theme .project-setup .portal-setting label{color:#e9f1fc}
+html[data-theme=dark] body.team-theme .project-setup .setup-team th{background:#1c2633;color:#dce9f8}
+html[data-theme=dark] body.team-theme .project-setup .setup-team td{background:#11151d;color:#e4ecf6}
+html[data-theme=dark] body.team-theme .project-setup .setup-team td:first-child{background:#1a2330;color:#f2f7ff}
+html[data-theme=dark] body.team-theme .create-project>summary,html[data-theme=dark] body.team-theme .create-project>summary::before{color:#8fc9ff}
+html[data-theme=dark] body.team-theme .create-project>summary::before{background:#183250}
+html[data-theme=dark] body.team-theme .project-setup .setup-section{background:#171d27;color:#eaf1fa;border-color:#344153}
+html[data-theme=dark] body.team-theme .project-setup .setup-section h3,html[data-theme=dark] body.team-theme .project-setup .setup-section .duration{color:#c6d5e6}
+html[data-theme=dark] body.team-theme .project-record{background:#151b25;color:#dce8f7;border-color:#344153}
+html[data-theme=dark] body.team-theme .project-record>summary strong{color:#f3f7ff}
+html[data-theme=dark] body.team-theme .project-record>summary::after{color:#80bfff}
+html[data-theme=dark] body.team-theme .project-record .project-card{background:#151b25;border-color:#344153}
+html[data-theme=dark] body.team-theme .project-record .record-count{color:#c4d8ee}
+html[data-theme=dark] body.team-theme .project-record>summary p{color:#aebed1}
