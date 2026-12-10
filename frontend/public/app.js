@@ -233,8 +233,11 @@ function projectTeam(project){
  return '<section class="project-team">'+((members.length||state.tasks.some(t=>t.campaign===project.id&&t.status==='Approved')||(state.engagementTasks||[]).some(t=>t.campaign===project.id))?selector+'<div data-member-results>'+memberProgress(project)+'</div>':empty('No members assigned to this project.'))+'</section>';
 }
 function urgentTaskForm(project){
- const fields='<input type="hidden" name="campaign" value="'+project.id+'">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Deadline (India time)','deadline','type="datetime-local"');
- return '<details><summary>Add urgent task</summary><p>Each active member of this project will receive a separate link submission request.</p>'+form('urgentTask',fields,'Assign urgent task')+'</details>';
+ const base='<input type="hidden" name="campaign" value="'+project.id+'">';
+ const deadline=input('Deadline (India time)','deadline','type="datetime-local"');
+ const link=base+'<input type="hidden" name="kind" value="link">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(state.portals,p=>p,p=>p))+deadline;
+ const post=base+'<input type="hidden" name="kind" value="post">'+input('Task name','title','maxlength="160"')+select('Platform','portal',options(['Instagram','YouTube'],p=>p,p=>p))+input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" required')+select('Required proof','submissionMode',options([['link','Link only'],['screenshot','Screenshot only'],['both','Link and screenshot']],x=>x[0],x=>x[1]))+input('Submissions per member','submissionLimit','type="number" min="1" max="1000000" value="1"')+deadline;
+ return '<details class="urgent-create"><summary>Add urgent task</summary><p>Assign to all active project members.</p><div class="urgent-task-choices"><section><h3>Link request</h3>'+form('urgentTask',link,'Assign link request')+'</section><section><h3>Post proof request</h3>'+form('urgentTask',post,'Assign post request')+'</section></div></details>';
 }
 function engagementMode(task){return task.submission_mode==='legacy'?(task.portal==='Instagram'?'screenshot':'link'):task.submission_mode;}
 function engagementProofFields(task,prior=null){
@@ -264,14 +267,15 @@ function urgentTasks(){
  const urgent=state.tasks.filter(task=>task.urgent_deadline).sort((a,b)=>a.urgent_deadline.localeCompare(b.urgent_deadline));
  const projects=state.campaigns.map(project=>{
   const tasks=urgent.filter(task=>task.campaign===project.id);
-  if(!tasks.length)return '';
+  const posts=(state.engagementTasks||[]).filter(task=>task.campaign===project.id&&task.urgent_deadline);
+  if(!tasks.length&&!posts.length)return '';
   return panel(escape(project.title),tasks.map(task=>{
    const deadline=escape(task.urgent_deadline.replace('T',' '))+' IST';
    const open=['Assigned','Changes requested'].includes(task.status);
    const late=open && Date.parse(task.urgent_deadline+':00+05:30')<Date.now();
    const entry=open?form('submit','<input type="hidden" name="task" value="'+task.id+'">'+input('Published link','link','type="url" maxlength="1800" placeholder="https://"'),'Submit link'):'';
    return '<article class="task"><div class="task-top"><strong>'+(late?'Overdue':'Deadline')+' &middot; '+deadline+'</strong>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+escape(task.portal)+'</p>'+history(task,false)+entry+'</article>';
-  }).join(''));
+  }).join('')+posts.map(task=>engagementTaskCard(task)).join(''));
  }).join('');
  return projects||empty('No urgent requests for your projects.');
 }
@@ -394,12 +398,16 @@ function linkAssignments(){
 let assignmentProject='';
 let assignmentMember='';
 let assignmentStatus='Approved';
+function reviewDecision(action,id,status){
+ const choices=['Approved','Changes requested','Rejected'].filter(value=>value!==status);
+ return form(action,'<input type="hidden" name="submission" value="'+id+'"><select required name="status" aria-label="New status"><option value="">Choose status</option>'+options(choices,x=>x,x=>x)+'</select><input hidden disabled name="feedback" maxlength="1500" aria-label="Feedback" placeholder="Required feedback">','Save');
+}
 function assignments(){
  const projects=state.campaigns;
  const project=projects.find(item=>String(item.id)===assignmentProject);
  const projectSelect='<label>Project<select data-assignment-filter="project"><option value="">All projects</option>'+projects.map(item=>'<option value="'+item.id+'" '+(String(item.id)===assignmentProject?'selected':'')+'>'+escape(item.title)+'</option>').join('')+'</select></label>';
  const tasks=(state.engagementTasks||[]).filter(task=>(!assignmentProject||String(task.campaign)===assignmentProject));
- const members=[...new Map(tasks.map(task=>[task.member,task.name])).entries()];
+ const members=[...new Map([...tasks,...state.tasks.filter(task=>!assignmentProject||String(task.campaign)===assignmentProject)].map(task=>[task.member,task.name])).entries()];
  const memberSelect='<label>Member<select data-assignment-filter="member"><option value="">All members</option>'+members.map(([id,name])=>'<option value="'+id+'" '+(String(id)===assignmentMember?'selected':'')+'>'+escape(name)+'</option>').join('')+'</select></label>';
  const statusSelect='<label>Status<select data-assignment-filter="status">'+['Approved','Submitted','Changes requested','Rejected','All statuses'].map(value=>'<option '+(value===assignmentStatus?'selected':'')+'>'+value+'</option>').join('')+'</select></label>';
  const taskIds=new Set(tasks.filter(task=>!assignmentMember||String(task.member)===assignmentMember).map(task=>task.id));
@@ -409,13 +417,21 @@ function assignments(){
   const mode=engagementMode(proof);
   const link=(mode==='link'||mode==='both')&&proof.link?'<a href="'+escape(proof.link)+'" target="_blank" rel="noopener noreferrer">Open link</a>':'';
   const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+proof.id+'&portal=admin" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
-  return '<tr><td>'+escape(proof.campaignTitle)+'</td><td>'+escape(proof.title)+'</td><td>'+escape(proof.name)+'</td><td>'+platformChip(proof.portal)+'</td><td>'+badge(proof.status)+'</td><td>'+link+' '+image+'</td></tr>';
+  const decision=reviewDecision('reviewEngagement',proof.id,proof.status);
+  return '<tr><td>'+escape(proof.campaignTitle)+'</td><td>'+escape(proof.title)+'</td><td>'+escape(proof.name)+'</td><td>'+platformChip(proof.portal)+'</td><td>'+badge(proof.status)+'</td><td>'+link+' '+image+'</td><td>'+decision+'</td></tr>';
  }).join('');
- const table=rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Project</th><th>Task</th><th>Member</th><th>Platform</th><th>Status</th><th>Proof</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No task submissions match these filters.');
+ const table=rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Project</th><th>Task</th><th>Member</th><th>Platform</th><th>Status</th><th>Proof</th><th>Change status</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No task submissions match these filters.');
  const summary='<section class="panel"><div class="assignment-filters">'+projectSelect+memberSelect+statusSelect+'</div><p><strong>'+approved+' approved</strong> &middot; '+proofs.length+' task submissions</p>'+table+'</section>';
+ const linkTasks=state.tasks.filter(task=>!assignmentProject||String(task.campaign)===assignmentProject).filter(task=>!assignmentMember||String(task.member)===assignmentMember);
+ const linkIds=new Set(linkTasks.map(task=>task.id));
+ const linkRows=state.submissions.filter(item=>linkIds.has(item.task)&&(!assignmentStatus||assignmentStatus==='All statuses'||item.status===assignmentStatus)).sort((a,b)=>b.created.localeCompare(a.created)||b.id-a.id).map(item=>{
+  const task=linkTasks.find(row=>row.id===item.task);
+  return '<tr><td>'+escape(task.campaignTitle)+'</td><td>'+escape(task.name)+'</td><td>'+platformChip(task.portal)+'</td><td><a href="'+escape(item.link)+'" target="_blank" rel="noopener noreferrer">Open link</a></td><td>'+badge(item.status)+'</td><td>'+reviewDecision('review',item.id,item.status)+'</td></tr>';
+ }).join('');
+ const linksPanel='<section class="panel"><h2>Links</h2>'+(linkRows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Project</th><th>Member</th><th>Platform</th><th>Link</th><th>Status</th><th>Change status</th></tr></thead><tbody>'+linkRows+'</tbody></table></div>':empty('No links match these filters.'))+'</section>';
  reviewFilters.project=assignmentProject;
  const review='<section class="assignment-review"><h2>Review pending submissions</h2>'+reviewQueue()+'</section>';
- return summary+review+'<details class="assignment-legacy"><summary>Link assignments</summary>'+linkAssignments()+'</details>';
+ return summary+linksPanel+review+'<details class="assignment-legacy"><summary>Link assignments</summary>'+linkAssignments()+'</details>';
 }
 function monthlyProgress(project){
  if(project.taskBased)return engagementProjectProgress(project);
@@ -460,7 +476,14 @@ function platformProgress(project,member=state.user.id){
 }
 function teamMonthlyProgress(){
  if(!state.campaigns.length)return panel('Project progress',empty('Project progress appears here after an admin assigns you work.'));
- return state.campaigns.map(project=>panel(escape(project.title),projectDates(project)+'<p>'+projectApproved(project,state.user.id)+'</p>')).join('');
+ const projectIds=new Set(state.campaigns.map(project=>project.id));
+ const assigned=tasks=>new Set(tasks.filter(task=>projectIds.has(task.campaign)&&String(task.member)===String(state.user.id)).map(task=>task.id));
+ const links=assigned(state.tasks);
+ const tasks=assigned(state.engagementTasks||[]);
+ const approvedLinks=state.submissions.filter(item=>item.status==='Approved'&&links.has(item.task)).length;
+ const approvedProofs=(state.engagementSubmissions||[]).filter(item=>item.status==='Approved'&&tasks.has(item.task)).length;
+ const total=panel('Total approved across all projects','<strong class="salary-amount">'+(approvedLinks+approvedProofs)+'</strong><p>'+approvedLinks+' approved links &middot; '+approvedProofs+' approved task submissions</p>');
+ return total+state.campaigns.map(project=>panel(escape(project.title),projectDates(project)+'<p>'+projectApproved(project,state.user.id)+'</p>')).join('');
 }
 function myProjects(){
  if(!state.campaigns.length)return panel('Assigned projects',empty('Projects appear here after an admin assigns you work.'));
@@ -805,7 +828,7 @@ document.addEventListener('keydown',event=>{
 });
 function render() {
  const admin=state.user.role==='admin';
- const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',state.tasks.filter(t=>t.urgent_deadline).map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(t.urgent_deadline.replace('T',' '))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Team':team,'Salary':adminSalary} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Urgent tasks':urgentTasks,'Salary':salary};
+ const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',[...state.tasks.filter(t=>t.urgent_deadline),...(state.engagementTasks||[]).filter(t=>t.urgent_deadline)].map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(t.urgent_deadline.replace('T',' '))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Team':team,'Salary':adminSalary} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Urgent tasks':urgentTasks,'Salary':salary};
  const items=Object.keys(views);
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';

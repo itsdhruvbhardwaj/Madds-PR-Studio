@@ -75,12 +75,13 @@ await db.transaction(async ()=>{
  }
  await ensureColumns('project_members',{platforms:'TEXT',allocation:'INTEGER',joined_on:'TEXT'});
  await ensureColumns('tasks',{urgent_deadline:'TEXT'});
- await ensureColumns('engagement_tasks',{submission_limit:'INTEGER',submission_mode:"TEXT NOT NULL DEFAULT 'legacy'"});
+ await ensureColumns('engagement_tasks',{submission_limit:'INTEGER',submission_mode:"TEXT NOT NULL DEFAULT 'legacy'",urgent_deadline:'TEXT'});
  await run(`UPDATE engagement_tasks SET submission_limit=CASE
   WHEN (SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=engagement_tasks.id)>COALESCE((SELECT daily_limit FROM portal_limits p WHERE p.campaign=engagement_tasks.campaign AND p.portal=engagement_tasks.portal),1)
   THEN (SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=engagement_tasks.id)
   ELSE COALESCE((SELECT daily_limit FROM portal_limits p WHERE p.campaign=engagement_tasks.campaign AND p.portal=engagement_tasks.portal),1) END WHERE submission_limit IS NULL`);
- await ensureColumns('engagement_submissions',{link:'TEXT',cloud_id:'TEXT',image_hash:'TEXT'});
+ await ensureColumns('engagement_submissions',{link:'TEXT',cloud_id:'TEXT',image_hash:'TEXT',approved_month:'TEXT'});
+ await ensureColumns('submissions',{approved_month:'TEXT'});
  await db.exec('CREATE TABLE IF NOT EXISTS proof_cleanup(public_id TEXT PRIMARY KEY)');
  await ensureColumns('users',{monthly_capacity:'INTEGER NOT NULL DEFAULT 800',daily_capacity:'INTEGER',email:'TEXT',firebase_uid:'TEXT',active:'INTEGER NOT NULL DEFAULT 1'});
  await ensureColumns('campaigns',{stopped:'INTEGER NOT NULL DEFAULT 0',start_date:'TEXT',end_date:'TEXT',duration_target:'INTEGER',working_days:'INTEGER',platform_plan:'INTEGER NOT NULL DEFAULT 0',daily_limit:'INTEGER',demo:'INTEGER NOT NULL DEFAULT 0',task_based:'INTEGER NOT NULL DEFAULT 0'});
@@ -99,6 +100,11 @@ const dayMs = 86400000;
 const indiaOffset = 330*60000;
 const sqlTime = ms=>new Date(ms).toISOString().slice(0,19).replace('T',' ');
 const indiaDay = ()=>new Date(Date.now()+indiaOffset).toISOString().slice(0,10);
+// Existing salary history was credited by submission month during backfill.
+await db.transaction(async()=>{
+ await run("UPDATE submissions SET approved_month=substr(created,1,7) WHERE status='Approved' AND approved_month IS NULL");
+ await run("UPDATE engagement_submissions SET approved_month=substr(created,1,7) WHERE status='Approved' AND approved_month IS NULL");
+});
 // Keep monthly earnings when a completed project is later deleted.
 await db.transaction(async()=>{
  await db.exec("CREATE TABLE IF NOT EXISTS salary_months(member INTEGER NOT NULL REFERENCES users(id),month TEXT NOT NULL,approved INTEGER NOT NULL,PRIMARY KEY(member,month))");
@@ -118,6 +124,13 @@ await db.transaction(async()=>{
 });
 async function creditApproved(member,month){
  await run('INSERT INTO salary_months(member,month,approved) VALUES(?,?,1) ON CONFLICT(member,month) DO UPDATE SET approved=salary_months.approved+1',member,month);
+}
+async function reviseApproval(member,oldStatus,newStatus,approvedMonth){
+ if((oldStatus==='Approved')===(newStatus==='Approved'))return;
+ const month=oldStatus==='Approved'?(approvedMonth||indiaDay().slice(0,7)):indiaDay().slice(0,7);
+ if(await get('SELECT claim_id FROM salary_claim_months WHERE member=? AND month=?',member,month))fail('This salary month has already been claimed. Contact the admin to correct its payment record.',409);
+ if(newStatus==='Approved')await creditApproved(member,month);
+ else await run('UPDATE salary_months SET approved=CASE WHEN approved>0 THEN approved-1 ELSE 0 END WHERE member=? AND month=?',member,month);
 }
 await db.transaction(async()=>{
  if(await get("SELECT name FROM studio_settings WHERE name='task_salary_backfilled'"))return;
@@ -521,7 +534,7 @@ const mutations = {
   await requireRunning(project);
   const campaign=await get('SELECT id,start_date,end_date,duration_target,task_based FROM campaigns WHERE id=?',project);
   if(!campaign)fail('Project unavailable.',404);
-  if(!campaign.task_based)fail('Mark this project as task-based before creating post tasks.');
+  if(!campaign.task_based&&!data.urgentDeadline)fail('Mark this project as task-based before creating post tasks.');
   const title=field(data.title,'Task name',160);
   const portal=field(data.portal,'Platform');
   if(!['Instagram','YouTube'].includes(portal))fail('Choose Instagram or YouTube.');
@@ -532,6 +545,10 @@ const mutations = {
   const targetUrl=field(data.targetUrl,'Post link',1800);
   canonicalize(targetUrl,portal);
   if(!/^\d{4}-\d{2}-\d{2}$/.test(data.due)||!Number.isFinite(Date.parse(data.due))||new Date(data.due).toISOString().slice(0,10)!==data.due||data.due<indiaDay()||(campaign.start_date&&data.due<campaign.start_date)||(campaign.end_date&&data.due>campaign.end_date))fail('Choose a due date within the project dates.');
+  if(data.urgentDeadline){
+   const time=Date.parse(data.urgentDeadline+':00+05:30');
+   if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(data.urgentDeadline)||!Number.isFinite(time)||new Date(time+indiaOffset).toISOString().slice(0,16)!==data.urgentDeadline||time<=Date.now()||data.due!==data.urgentDeadline.slice(0,10))fail('Choose a future deadline in India time.');
+  }
   const selected=[...new Set((Array.isArray(data.members)?data.members:[]).map(Number))];
   if(!selected.length)fail('Select at least one project member.');
   const roster=await all('SELECT p.member FROM project_members p JOIN users u ON u.id=p.member WHERE p.campaign=? AND u.active=1',project);
@@ -543,7 +560,7 @@ const mutations = {
    if(assignment?.platforms&&!JSON.parse(assignment.platforms).includes(portal))fail('Assign '+portal+' to every selected member in project settings.');
   }
   const key=randomBytes(16).toString('hex');
-  for(const member of selected)await run('INSERT INTO engagement_tasks(campaign,task_key,member,title,portal,target_url,due,submission_mode,submission_limit) VALUES(?,?,?,?,?,?,?,?,?)',project,key,member,title,portal,targetUrl,data.due,submissionMode,submissionLimit);
+  for(const member of selected)await run('INSERT INTO engagement_tasks(campaign,task_key,member,title,portal,target_url,due,submission_mode,submission_limit,urgent_deadline) VALUES(?,?,?,?,?,?,?,?,?,?)',project,key,member,title,portal,targetUrl,data.due,submissionMode,submissionLimit,data.urgentDeadline||null);
  },
  async submitEngagement(data,user){
   const task=await get('SELECT * FROM engagement_tasks WHERE id=? AND member=?',Number(data.task),user.id);
@@ -571,15 +588,14 @@ const mutations = {
   if(latest?.id===submission.id)await run('UPDATE engagement_tasks SET status=\'Submitted\' WHERE id=?',submission.task);
  },
  async reviewEngagement(data){
-  const submission=await get('SELECT * FROM engagement_submissions WHERE id=? AND status=\'Submitted\'',Number(data.submission));
-  if(!submission)fail('This task submission is no longer awaiting review.',409);
+  const submission=await get('SELECT * FROM engagement_submissions WHERE id=?',Number(data.submission));
+  if(!submission)fail('Task submission unavailable.',404);
   if(!['Approved','Changes requested','Rejected'].includes(data.status))fail('Choose a review decision.');
+  if(data.status===submission.status)fail('Choose a different status.',409);
   const feedback=data.status==='Approved'?'':field(data.feedback,'Feedback',1500);
-  await run('UPDATE engagement_submissions SET status=?,feedback=? WHERE id=?',data.status,feedback,submission.id);
-  if(data.status==='Approved'){
-   const task=await get('SELECT member FROM engagement_tasks WHERE id=?',submission.task);
-   await creditApproved(task.member,indiaDay().slice(0,7));
-  }
+  const task=await get('SELECT member FROM engagement_tasks WHERE id=?',submission.task);
+  await reviseApproval(task.member,submission.status,data.status,submission.approved_month);
+  await run('UPDATE engagement_submissions SET status=?,feedback=?,approved_month=? WHERE id=?',data.status,feedback,data.status==='Approved'?(submission.approved_month||indiaDay().slice(0,7)):null,submission.id);
   const latest=await get('SELECT status FROM engagement_submissions WHERE task=? ORDER BY id DESC LIMIT 1',submission.task);
   if(latest)await run('UPDATE engagement_tasks SET status=? WHERE id=?',latest.status,submission.task);
  }, async deleteProject(data){
@@ -615,6 +631,8 @@ const mutations = {
   await requireRunning(project);
   const members=await all('SELECT p.member FROM project_members p JOIN users u ON u.id=p.member WHERE p.campaign=? AND u.active=1',project);
   if(!members.length)fail('Add an active project member first.');
+  if(data.kind==='post')return mutations.engagementTask({campaign:project,title:data.title,portal:data.portal,targetUrl:data.targetUrl,submissionMode:data.submissionMode,submissionLimit:data.submissionLimit,due:data.deadline?.slice(0,10),urgentDeadline:data.deadline,members:members.map(row=>row.member)});
+  if(data.kind && data.kind!=='link')fail('Choose a link or post task.');
   const title=field(data.title,'Client instructions',1500);
   const portal=field(data.portal,'Platform');
   if(!Object.hasOwn(portals,portal))fail('Choose a supported platform.');
@@ -727,16 +745,15 @@ const mutations = {
   if(data.project)await run('DELETE FROM link_drafts WHERE member=? AND campaign=?',user.id,Number(data.project));
  },
  async review(data) {
-  const submission = await get("SELECT * FROM submissions WHERE id=? AND status='Submitted'",Number(data.submission));
-  if (!submission) fail('This submission is no longer awaiting review.',409);
+  const submission = await get('SELECT * FROM submissions WHERE id=?',Number(data.submission));
+  if (!submission) fail('Submission unavailable.',404);
   if (!['Approved','Changes requested','Rejected'].includes(data.status)) fail('Choose a review decision.');
+  if (data.status===submission.status) fail('Choose a different status.',409);
   const feedback = data.status === 'Approved' ? '' : field(data.feedback,'Feedback',1500);
-  await run('UPDATE submissions SET status=?,feedback=? WHERE id=?',data.status,feedback,submission.id);
+  const task=await get('SELECT member FROM tasks WHERE id=?',submission.task);
+  await reviseApproval(task.member,submission.status,data.status,submission.approved_month);
+  await run('UPDATE submissions SET status=?,feedback=?,approved_month=? WHERE id=?',data.status,feedback,data.status==='Approved'?(submission.approved_month||indiaDay().slice(0,7)):null,submission.id);
   await run('UPDATE tasks SET status=? WHERE id=?',data.status,submission.task);
-  if(data.status==='Approved'){
-   const task=await get('SELECT member FROM tasks WHERE id=?',submission.task);
-   await creditApproved(task.member,indiaDay().slice(0,7));
-  }
  },
 };
 const files = {

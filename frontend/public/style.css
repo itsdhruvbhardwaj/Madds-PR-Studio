@@ -612,3 +612,13 @@ html[data-theme=dark] body.team-theme .project-toolbar>.project-actions>details>
 .assignment-legacy{margin-top:1rem}.assignment-legacy>summary{cursor:pointer;color:var(--gold);padding:.8rem;font-weight:700}
 html[data-theme=dark] body.team-theme .assignment-legacy>summary{color:#9ccfff}
 @media(max-width:640px){.assignment-filters label{max-width:none}}
+.project-toolbar{align-items:center;gap:.7rem}
+.project-toolbar>.project-actions>details:not([open]){align-self:center}
+.project-toolbar>.project-actions>details.engagement-create{border:0;padding:0}
+.project-toolbar>.project-actions>details.engagement-create[open]{padding:1rem;border:1px solid var(--line)}
+.project-toolbar>.project-actions>details.engagement-create>summary{border:1px solid #b8cce7;padding:.55rem .9rem;min-height:2.7rem}
+.project-toolbar>.project-actions>details.engagement-create:not([open])>summary{margin:0}
+.urgent-task-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:1rem}
+.urgent-task-choices>section{min-width:0;padding:1rem;border:1px solid var(--line);border-radius:.7rem}
+.urgent-task-choices h3{margin:0 0 .7rem}
+@media(max-width:640px){.project-toolbar>button{width:100%}.project-toolbar>.project-actions>details.engagement-create>summary{width:100%}}
