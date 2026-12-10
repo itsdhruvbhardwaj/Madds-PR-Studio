@@ -415,3 +415,31 @@ body.team-theme :is(.status-badge.rejected,.status-badge.changes-requested,.warn
 body.team-theme .submission-history { margin-top:.65rem; }
 body.team-theme .status-row-submitted { border-inline-start-color:var(--violet); }
 body.team-theme .status-row-changes-requested { border-inline-start-color:var(--rose); }
+
+#workspace-menu { display:none; }
+body:has(#workspace-sidebar) #workspace-menu {
+  display:inline-grid;place-items:center;width:44px;height:44px;padding:0;flex:none;
+}
+#app:has(#workspace-sidebar) { width:100%;max-width:none;margin:0;padding:0; }
+#app .team-workspace:has(#workspace-sidebar) {
+  display:grid;grid-template-columns:14rem minmax(0,1fr);gap:0;
+}
+#app .team-workspace:has(#workspace-sidebar[hidden]) { grid-template-columns:minmax(0,1fr); }
+#workspace-sidebar {
+  position:sticky;top:0;align-self:start;min-height:calc(100dvh - 4rem);
+  max-height:100dvh;overflow-y:auto;border:0;border-right:1px solid var(--line);
+  border-radius:0;padding:1.25rem .8rem;box-shadow:none;
+}
+#workspace-sidebar[hidden] { display:none; }
+#workspace-sidebar nav {display:grid;gap:.3rem;}
+#workspace-sidebar nav button {width:100%;min-height:42px;justify-content:flex-start;}
+#workspace-sidebar nav svg {flex:none;}
+#workspace-sidebar ~ .workspace-main {padding:clamp(1rem,2vw,2rem);}
+@media(max-width:760px){
+  #app .team-workspace:has(#workspace-sidebar){grid-template-columns:minmax(0,1fr);}
+  #workspace-sidebar {position:static;min-height:0;max-height:60dvh;border-right:0;border-bottom:1px solid var(--line);}
+  #workspace-sidebar nav button {min-height:44px;}
+}
+
+form:has(input[name="taskBased"]:checked) .portal-setting label:has([data-plan-limit]),
+form:has(input[name="taskBased"]:checked) .staffing { display:none; }

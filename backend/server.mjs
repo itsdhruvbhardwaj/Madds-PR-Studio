@@ -75,7 +75,11 @@ await db.transaction(async ()=>{
  }
  await ensureColumns('project_members',{platforms:'TEXT',allocation:'INTEGER',joined_on:'TEXT'});
  await ensureColumns('tasks',{urgent_deadline:'TEXT'});
- await ensureColumns('engagement_tasks',{submission_mode:"TEXT NOT NULL DEFAULT 'legacy'"});
+ await ensureColumns('engagement_tasks',{submission_limit:'INTEGER',submission_mode:"TEXT NOT NULL DEFAULT 'legacy'"});
+ await run(`UPDATE engagement_tasks SET submission_limit=CASE
+  WHEN (SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=engagement_tasks.id)>COALESCE((SELECT daily_limit FROM portal_limits p WHERE p.campaign=engagement_tasks.campaign AND p.portal=engagement_tasks.portal),1)
+  THEN (SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=engagement_tasks.id)
+  ELSE COALESCE((SELECT daily_limit FROM portal_limits p WHERE p.campaign=engagement_tasks.campaign AND p.portal=engagement_tasks.portal),1) END WHERE submission_limit IS NULL`);
  await ensureColumns('engagement_submissions',{link:'TEXT',cloud_id:'TEXT',image_hash:'TEXT'});
  await db.exec('CREATE TABLE IF NOT EXISTS proof_cleanup(public_id TEXT PRIMARY KEY)');
  await ensureColumns('users',{monthly_capacity:'INTEGER NOT NULL DEFAULT 800',daily_capacity:'INTEGER',email:'TEXT',firebase_uid:'TEXT',active:'INTEGER NOT NULL DEFAULT 1'});
@@ -522,6 +526,8 @@ const mutations = {
   const title=field(data.title,'Task name',160);
   const portal=field(data.portal,'Platform');
   if(!['Instagram','YouTube'].includes(portal))fail('Choose Instagram or YouTube.');
+  const submissionLimit=Number(data.submissionLimit);
+  if(!Number.isSafeInteger(submissionLimit)||submissionLimit<1||submissionLimit>1000000)fail('Enter a task limit between 1 and 1,000,000.');
   const submissionMode=field(data.submissionMode,'Submission proof');
   if(!['link','screenshot','both'].includes(submissionMode))fail('Choose link, screenshot, or both as the required proof.');
   const targetUrl=field(data.targetUrl,'Post link',1800);
@@ -538,7 +544,7 @@ const mutations = {
    if(assignment?.platforms&&!JSON.parse(assignment.platforms).includes(portal))fail('Assign '+portal+' to every selected member in project settings.');
   }
   const key=randomBytes(16).toString('hex');
-  for(const member of selected)await run('INSERT INTO engagement_tasks(campaign,task_key,member,title,portal,target_url,due,submission_mode) VALUES(?,?,?,?,?,?,?,?)',project,key,member,title,portal,targetUrl,data.due,submissionMode);
+  for(const member of selected)await run('INSERT INTO engagement_tasks(campaign,task_key,member,title,portal,target_url,due,submission_mode,submission_limit) VALUES(?,?,?,?,?,?,?,?,?)',project,key,member,title,portal,targetUrl,data.due,submissionMode,submissionLimit);
  },
  async submitEngagement(data,user){
   const task=await get('SELECT * FROM engagement_tasks WHERE id=? AND member=?',Number(data.task),user.id);
@@ -549,7 +555,8 @@ const mutations = {
   const platform=await get('SELECT daily_limit FROM portal_limits WHERE campaign=? AND portal=?',task.campaign,task.portal);
   if(!assignment||!platform)fail('You are no longer assigned to this project platform.',403);
   if(assignment.platforms&&!JSON.parse(assignment.platforms).includes(task.portal))fail('This platform is no longer assigned to you.',403);
-  if(await projectUsage(task.campaign,task.portal,user.id)>=platform.daily_limit)fail(task.portal+' has reached your daily project limit.',409);
+  const usage=await get('SELECT COUNT(*) AS total FROM engagement_submissions WHERE task=?',task.id);
+  if(Number(usage.total)>=task.submission_limit)fail('You have used all submissions for this task.',409);
   const proof=await engagementProof(task,data);
   await run('INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,link,cloud_id,image_hash) VALUES(?,?,?,?,?,?,?)',task.id,proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash);
   await run('UPDATE engagement_tasks SET status=\'Submitted\' WHERE id=?',task.id);
