@@ -1,4 +1,16 @@
-const app = document.querySelector('#app');
+const themeToggle = document.querySelector('#theme-toggle');
+function setTheme(theme) {
+ document.documentElement.dataset.theme = theme;
+ themeToggle.setAttribute('aria-label', theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+ themeToggle.setAttribute('aria-pressed', String(theme === 'dark'));
+ themeToggle.textContent = theme === 'dark' ? 'â˜€' : 'â˜¾';
+}
+setTheme(localStorage.getItem('madds-pr-theme') === 'dark' ? 'dark' : 'light');
+themeToggle.addEventListener('click', () => {
+ const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+ localStorage.setItem('madds-pr-theme', theme);
+ setTheme(theme);
+});const app = document.querySelector('#app');
 const account = document.querySelector('#account');
 const notice = document.querySelector('#notice');
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -143,7 +155,7 @@ function reviewQueue(){
 function engagementReviewQueue(projectId){
  const tasks=state.engagementTasks.filter(t=>String(t.campaign)===String(projectId));
  const groups=[...new Map(tasks.map(t=>[t.task_key,t])).values()];
- const taskOptions=groups.map(t=>'<option value="'+escape(t.task_key)+'" '+(t.task_key===engagementReviewFilters.task?'selected':'')+'>'+escape(t.title+' · '+t.portal+' · '+t.due)+'</option>').join('');
+ const taskOptions=groups.map(t=>'<option value="'+escape(t.task_key)+'" '+(t.task_key===engagementReviewFilters.task?'selected':'')+'>'+escape(t.title+' ï¿½ '+t.portal+' ï¿½ '+t.due)+'</option>').join('');
  const task='<label>Task<select data-engagement-filter="task"><option value="">All project tasks</option>'+taskOptions+'</select></label>';
  const members=[...new Map(tasks.filter(t=>!engagementReviewFilters.task||t.task_key===engagementReviewFilters.task).map(t=>[t.member,t.name])).entries()];
  const memberOptions=members.map(([id,name])=>'<option value="'+id+'" '+(String(id)===engagementReviewFilters.member?'selected':'')+'>'+escape(name)+'</option>').join('');
