@@ -622,3 +622,36 @@ html[data-theme=dark] body.team-theme .assignment-legacy>summary{color:#9ccfff}
 .urgent-task-choices>section{min-width:0;padding:1rem;border:1px solid var(--line);border-radius:.7rem}
 .urgent-task-choices h3{margin:0 0 .7rem}
 @media(max-width:640px){.project-toolbar>button{width:100%}.project-toolbar>.project-actions>details.engagement-create>summary{width:100%}}
+.archived-tasks{margin-top:1rem;border:1px solid var(--line);border-radius:.75rem;padding:.75rem 1rem}
+.archived-tasks>summary{cursor:pointer;font-weight:700;color:var(--ink)}
+.archived-tasks>.engagement-task-grid{margin-top:1rem}
+html[data-theme=dark] body.team-theme .archived-tasks>summary{color:#c7e3ff}
+body.team-theme .salary-amount{color:#1768b2;letter-spacing:-.035em}
+body.team-theme .salary-status{color:#355b78;font-weight:650}
+html[data-theme=dark] body.team-theme .salary-amount{color:#e3f1ff}
+html[data-theme=dark] body.team-theme .salary-status{color:#91caff}
+.assignment-summary{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem;margin-bottom:1rem}
+.assignment-summary p{margin:0}
+.task-card-header{display:flex;align-items:center;gap:.85rem;min-width:0}
+.task-platform-mark{display:grid;place-items:center;flex:none;width:3rem;height:3rem;border-radius:.8rem;background:var(--platform-tint);color:var(--platform-color)}
+.social-logo{display:block;width:1.35rem;height:1.35rem;flex:none}
+.task-platform-mark .social-logo{width:1.7rem;height:1.7rem}
+.task-card-title{min-width:0}
+.task-platform-name{font-size:.78rem;font-weight:750;color:var(--platform-color)}
+.engagement-task .task-card-title h3{margin:.1rem 0;color:inherit;font-size:1.1rem;line-height:1.3}
+.task-card-facts{display:flex;flex-wrap:wrap;gap:.55rem;margin:1rem 0}
+.task-card-facts>span{display:grid;gap:.12rem;min-width:9rem;flex:1 1 9rem;padding:.65rem .75rem;border:1px solid var(--line);border-radius:.65rem;background:#f7f9fc;color:#253249;font-size:.9rem}
+.task-card-facts strong{color:#64748b;font-size:.72rem;text-transform:uppercase;letter-spacing:.035em}
+.submission-desk .engagement-task .task-post-action,.engagement-task .task-post-action{display:flex;align-items:center;gap:.7rem;width:max-content;max-width:100%;min-height:3rem;padding:.65rem .9rem;margin:0 0 .9rem;border:1px solid var(--platform-edge);border-radius:.65rem;background:var(--platform-tint);color:var(--platform-color)!important;font-size:.95rem;font-weight:750;text-decoration:none}
+.task-post-action:hover{filter:brightness(.96)}
+.task-action-arrow{margin-left:auto;font-size:1.2rem;line-height:1}
+html[data-theme=dark] body.team-theme .task-platform-mark{background:#243244;color:#a5d9ff}
+html[data-theme=dark] body.team-theme .task-platform-name{color:#a5d9ff}
+html[data-theme=dark] body.team-theme .task-card-facts>span{background:#1b2736;color:#e7effa;border-color:#344153}
+html[data-theme=dark] body.team-theme .task-card-facts strong{color:#a8b9ce}
+html[data-theme=dark] body.team-theme .engagement-task .task-post-action{background:#1b3047;border-color:#43678e;color:#c8e7ff!important}
+html[data-theme=dark] body.team-theme .platform-instagram .task-platform-mark,html[data-theme=dark] body.team-theme .platform-instagram .task-platform-name{color:#f5a5d2}
+html[data-theme=dark] body.team-theme .platform-youtube .task-platform-mark,html[data-theme=dark] body.team-theme .platform-youtube .task-platform-name{color:#ffaaa9}
+html[data-theme=dark] body.team-theme .platform-instagram .task-post-action .social-logo{color:#f5a5d2}
+html[data-theme=dark] body.team-theme .platform-youtube .task-post-action .social-logo{color:#ffaaa9}
+@media(max-width:640px){.task-card-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.task-card-facts>span{min-width:0}.task-card-facts>span:last-child{grid-column:1/-1}.engagement-task .task-post-action,.submission-desk .engagement-task .task-post-action{width:100%;justify-content:flex-start}.task-card-header{gap:.65rem}}

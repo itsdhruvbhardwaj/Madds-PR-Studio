@@ -1,0 +1,47 @@
+import ExcelJS from 'exceljs';
+
+export async function memberWorkbook({member, project, links, posts, today, origin}) {
+ const book = new ExcelJS.Workbook();
+ book.creator = 'Madds PR Studio';
+ const sheet = (name, columns) => {
+  const ws = book.addWorksheet(name, {views: [{state: 'frozen', ySplit: 1}]});
+  ws.columns = columns.map(([header, width]) => ({header, width}));
+  const heading = ws.getRow(1);
+  heading.font = {bold: true, color: {argb: 'FFFFFFFF'}};
+  heading.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FF275384'}};
+  heading.height = 25;
+  ws.autoFilter = {from: 'A1', to: ws.getCell(1, columns.length).address};
+  return ws;
+ };
+ const url = value => value ? {text: value, hyperlink: value} : '';
+ const summary = sheet('Summary', [['Metric', 32], ['Value', 60]]);
+ summary.addRows([
+  ['Member', member.name], ['Google email', member.email || ''],
+  ['Project', project?.title || 'All projects'], ['Report date (IST)', today],
+  ['Link assignments', new Set(links.map(row => row.task_id)).size],
+  ['Link submissions', links.filter(row => row.submission_id).length],
+  ['Approved links', links.filter(row => row.status === 'Approved').length],
+  ['Post tasks', new Set(posts.map(row => row.task_id)).size],
+  ['Post proof submissions', posts.filter(row => row.submission_id).length],
+  ['Approved post proofs', posts.filter(row => row.status === 'Approved').length],
+  ['Approved work value (INR)', (links.filter(row => row.status === 'Approved').length * 250 + posts.reduce((sum, row) => sum + (row.status === 'Approved' ? Number(row.awarded_paise ?? 250) : 0), 0)) / 100]
+ ]);
+ summary.getCell('B12').numFmt = '#,##0.00';
+
+ const linkSheet = sheet('Links', [['Project', 28], ['Member', 22], ['Task ID', 12], ['Submission ID', 16], ['Platform', 18], ['Instructions', 42], ['Due date', 16], ['Submitted (UTC)', 23], ['Status', 22], ['Published URL', 65], ['Review feedback', 60], ['Approval month', 18], ['Earned (INR)', 18]]);
+ for (const row of links) {
+  const record = linkSheet.addRow([row.project_title, member.name, row.task_id, row.submission_id || '', row.portal, row.title, row.due, row.created || '', row.status || row.task_status, url(row.link), row.feedback || '', row.approved_month || '', row.status === 'Approved' ? 2.5 : 0]);
+  record.getCell(13).numFmt = '#,##0.00';
+ }
+
+ const taskSheet = sheet('Post tasks', [['Project', 28], ['Member', 22], ['Task ID', 12], ['Proof ID', 14], ['Platform', 18], ['Task', 42], ['Start date', 16], ['End date', 16], ['Due date', 16], ['Target post', 60], ['Submitted (UTC)', 23], ['Status', 22], ['Published link', 60], ['Screenshot proof', 68], ['Review feedback', 60], ['Approval month', 18], ['Task rate (INR)', 18], ['Earned (INR)', 18]]);
+ for (const row of posts) {
+  const screenshot = row.submission_id && ['screenshot', 'both'].includes(row.submission_mode === 'legacy' ? (row.portal === 'Instagram' ? 'screenshot' : 'link') : row.submission_mode)
+   ? `${origin}/api/engagement-evidence?id=${row.submission_id}&portal=admin` : '';
+  const link = row.link || (row.format === 'link' ? row.evidence : '');
+  const record = taskSheet.addRow([row.project_title, member.name, row.task_id, row.submission_id || '', row.portal, row.title, row.start_date || '', row.end_date || '', row.due, url(row.target_url), row.created || '', row.status || row.task_status, url(link), url(screenshot), row.feedback || '', row.approved_month || '', Number(row.effective_pay_paise) / 100, row.status === 'Approved' ? Number(row.awarded_paise ?? 250) / 100 : 0]);
+  record.getCell(17).numFmt = '#,##0.00';
+  record.getCell(18).numFmt = '#,##0.00';
+ }
+ return book.xlsx.writeBuffer();
+}
