@@ -681,3 +681,8 @@ html[data-theme=dark] body.team-theme .platform-youtube .task-post-action .socia
 @media(max-width:640px){.task-card-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.task-card-facts>span{min-width:0}.task-card-facts>span:last-child{grid-column:1/-1}.engagement-task .task-post-action,.submission-desk .engagement-task .task-post-action{width:100%;justify-content:flex-start}.task-card-header{gap:.65rem}}
 button:disabled{cursor:not-allowed}
 button[aria-busy=true]:disabled{cursor:progress}
+/* Inactive navigation remains visually neutral even when hovered or pressed. */
+body.team-theme #workspace-sidebar nav button:not([aria-current=page]):is(:hover,:active,:focus){background:transparent;border-color:transparent;box-shadow:none}
+html[data-theme=dark] body.team-theme #workspace-sidebar nav button:not([aria-current=page]):is(:hover,:active,:focus){background:transparent;border-color:transparent;box-shadow:none}
+/* Clip nested surfaces at both right corners of project and submission cards. */
+body.team-theme :is(.project-card,.project-record,.project-setup,.submission-desk>.panel,.submission-desk .engagement-task){border-radius:1rem;overflow:hidden;isolation:isolate}

@@ -294,9 +294,6 @@ function availableFor(member,start,end,exclude){
  const peak=Math.max(0,...own.map(row=>own.filter(other=>other.start<=row.start&&other.end>=row.start).reduce((sum,item)=>sum+item.amount,0)));
  return Math.max(0,member.monthly_capacity-peak);
 }
-function workingDaysField(value='',max=''){
- return '<label>Working days<input type="number" name="workingDays" min="1" '+(max?'max="'+max+'"':'')+' value="'+(value??'')+'" placeholder="Use suggested workdays"></label>';
-}
 const paceControls='<output class="staffing" aria-live="polite">Choose dates and platforms to calculate staffing.</output><button type="button" class="secondary" data-apply-pace hidden>Apply suggested daily limits</button>';
 function groupPicker(project){
  const groups=state.teamGroups||[];
@@ -331,7 +328,7 @@ function projectApproved(project,member,portal){
  return links+' approved links &middot; '+proofs+' approved task submissions';
 }
 function projectCard(project){
- const fixed=!project.taskBased&&(!project.start_date||project.start_date<=state.today);
+ const fixed=false;
  const checks=fixed?project.roster.map(id=>{
   const member=state.members.find(m=>m.id===id);
   const assigned=project.memberPlans?.[id]?.platforms??Object.keys(project.portalLimits);
@@ -339,8 +336,8 @@ function projectCard(project){
   return '<details class="platform-picker" data-fixed-member="'+id+'"><summary>'+escape(member?.name||'Team member')+'</summary><div class="platform-options">'+choices+'</div></details>';
  }).join(''):memberRows(project);
  const duration=inclusiveDays(project.start_date,project.end_date)||new Date(Date.UTC(Number(state.today.slice(0,4)),Number(state.today.slice(5,7)),0)).getUTCDate();
- const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label class="task-mode-toggle"><input type="checkbox" name="taskBased" value="true" '+(project.taskBased?'checked':'')+'> Task-based project (create post tasks instead of link targets)</label><label data-target-field '+(project.taskBased?'hidden':'')+'>'+ (project.duration_target!=null?'Required links for project duration':'Required links for '+monthLabel())+'<input name="target" type="number" min="1" max="1000000" placeholder="Required link target" value="'+escape(project.monthlyTarget??'')+'" required '+(project.taskBased?'disabled':'')+'></label>'+workingDaysField(project.working_days,duration)+'<label data-project-pay '+(project.taskBased?'':'hidden')+'>Project pay per approved proof (Rs)<input name="projectPay" type="number" min="0.01" max="100000" step="0.01" placeholder="Default Rs 2.50" value="'+escape(project.pay_paise==null?'':(project.pay_paise/100).toFixed(2))+'" '+(project.taskBased?'':'disabled')+'></label><fieldset><legend>Platforms'+(project.taskBased?'':' and daily limits')+'</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset><legend>'+(fixed?'Platforms by team member':'Project members')+'</legend>'+(checks||empty('No assigned members.'))+'</fieldset>';
- const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields+(fixed?'':paceControls),'Save project changes')+'</details>'+urgentTaskForm(project)+(project.taskBased?form('campaignStatus','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="stop" value="'+(project.stopped?'0':'1')+'">',project.stopped?'Resume campaign':'Stop campaign')+(project.stopped?'':engagementTaskForm(project)):'')+'</div>';
+ const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label class="task-mode-toggle"><input type="checkbox" name="taskBased" value="true" '+(project.taskBased?'checked':'')+'> Task-based project (create post tasks instead of link targets)</label><label data-project-pay '+(project.taskBased?'':'hidden')+'>Project pay per approved proof (Rs)<input name="projectPay" type="number" min="0.01" max="100000" step="0.01" placeholder="Default Rs 2.50" value="'+escape(project.pay_paise==null?'':(project.pay_paise/100).toFixed(2))+'" '+(project.taskBased?'':'disabled')+'></label><fieldset><legend>Platforms'+(project.taskBased?'':' and daily limits')+'</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset><legend>'+(fixed?'Platforms by team member':'Project members')+'</legend>'+(checks||empty('No assigned members.'))+'</fieldset>';
+ const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields,'Save project changes')+'</details>'+urgentTaskForm(project)+(project.taskBased?form('campaignStatus','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="stop" value="'+(project.stopped?'0':'1')+'">',project.stopped?'Resume campaign':'Stop campaign')+(project.stopped?'':engagementTaskForm(project)):'')+'</div>';
  return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(project.start_date)+' to '+escape(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+projectTeam(project)+'<div class="project-toolbar"><button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'</div><div class="delete-project"><button type="button" class="delete-trigger" data-delete-dialog aria-haspopup="dialog">Delete project</button><dialog class="delete-dialog" aria-labelledby="delete-title-'+project.id+'"><h2 id="delete-title-'+project.id+'">Delete '+escape(project.title)+'?</h2><p>This permanently deletes this project and its assignments, drafts and submitted links.</p><form data-action="deleteProject"><input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"')+'<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="confirm-delete" disabled>Delete permanently</button></div></form></dialog></div></section>';
 }
 function projectDates(project){
@@ -354,7 +351,7 @@ function inclusiveDays(start,end){
  return Math.max(0,(Date.parse(end)-Date.parse(start))/86400000+1)||0;
 }
 function platformInputs(limits){
- return state.portals.map(p=>{
+ return state.portals.filter(p=>!['Other','Careers360','CollegeDekho'].includes(p)).map(p=>{
   const selected=Object.hasOwn(limits,p);
   return '<div class="portal-setting"><label class="platform-option"><input type="checkbox" data-plan-platform '+(selected?'checked':'')+'>'+escape(p)+'</label><label '+(selected?'':'hidden')+'>Links per member per day<input required '+(selected?'':'disabled')+' type="number" min="1" max="1000" value="'+escape(limits[p]??5)+'" data-plan-limit="'+escape(p)+'"></label></div>';
  }).join('');
@@ -364,11 +361,11 @@ function campaigns(){
  const platformFields=platformInputs({});
  const dates='<div class="project-dates">'+input('Start date','start','type="date" min="'+state.today+'" value="'+state.today+'"')+input('End date','end','type="date" min="'+state.today+'"')+'</div><output class="duration" aria-live="polite">Select an end date to see the duration.</output>';
  const brief='<section class="setup-section"><h3>Project details</h3>'+input('Project name','title','maxlength="160"')+textarea('Project brief','brief',3000)+'</section>';
- const schedule='<section class="setup-section"><h3>Schedule and target</h3>'+dates+'<div class="project-dates">'+workingDaysField()+'<label data-project-pay>Project pay per approved proof (Rs)<input name="projectPay" type="number" min="0.01" max="100000" step="0.01" placeholder="Default Rs 2.50"></label><label class="task-mode-toggle"><input type="checkbox" name="taskBased" value="true" checked> Task-based project (assign post tasks instead of link targets)</label><label data-target-field hidden>Required links<input name="target" type="number" min="1" max="1000000" placeholder="Set a required link target" disabled></label>'+'</div></section>';
+ const schedule='<section class="setup-section"><h3>Schedule</h3>'+dates+'<div class="project-dates"><label data-project-pay>Project pay per approved proof (Rs)<input name="projectPay" type="number" min="0.01" max="100000" step="0.01" placeholder="Default Rs 2.50"></label><label class="task-mode-toggle"><input type="checkbox" name="taskBased" value="true" checked> Task-based project (assign post tasks instead of link targets)</label></div></section>';
  const platforms='<section class="setup-section"><h3>Platforms and daily limits</h3><div class="setup-platforms">'+platformFields+'</div></section>';
  const team='<section class="setup-section setup-team"><h3>Assign members</h3>'+choices+'</section>';
  const fields='<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><div class="setup-grid"><div>'+brief+schedule+'</div><div>'+platforms+team+'</div></div>';
- const create='<details class="panel create-project project-setup"><summary>Create project</summary><form data-action="campaigns">'+fields+'<div class="setup-footer">'+paceControls+'<button type="submit">Create project</button></div></form></details>';
+ const create='<details class="panel create-project project-setup"><summary>Create project</summary><form data-action="campaigns">'+fields+'<div class="setup-footer"><button type="submit">Create project</button></div></form></details>';
  const search='<label class="project-search">Find a project<input type="search" data-project-search placeholder="Search by project name"></label>';
  const board=state.campaigns.map(project=>{
   const meta=projectDates(project);
@@ -602,6 +599,12 @@ app.addEventListener('input',event=>{
  }
  const form=event.target.closest('form[data-action="campaigns"],form[data-action="editProject"]');
  if(!form)return;
+ if(form.dataset.action==='campaigns'&&['start','end'].includes(event.target.name)){
+  const start=form.elements.start,end=form.elements.end;
+  end.min=start.value||state.today;
+  const duration=start.validity.valid&&end.validity.valid?inclusiveDays(start.value,end.value):0;
+  form.querySelector('.duration').textContent=duration?'Project duration: '+duration+' calendar '+(duration===1?'day.':'days.'):'Select an end date to see the duration.';
+ }
  if(event.target.matches('[data-team-group]')){
   const selected=new Set(Array.from(form.querySelectorAll('[data-team-group]:checked')).flatMap(group=>group.dataset.groupMembers.split(',').map(Number)));
   for(const box of form.querySelectorAll('[name=members]:not([data-existing])'))box.checked=box.dataset.manual==='true'||selected.has(Number(box.value));
@@ -616,18 +619,14 @@ app.addEventListener('input',event=>{
   }
   return;
  }
- const target=Number(form.elements.target.value);
+ const target=Number(form.elements.target?.value||0);
  const daily=Array.from(form.querySelectorAll('[data-plan-limit]:enabled')).reduce((sum,input)=>sum+(input.validity.valid?Number(input.value):0),0);
  const start=form.elements.start,end=form.elements.end;
  const project=form.elements.campaign?state.campaigns.find(p=>p.id===Number(form.elements.campaign.value)):null;
  if(start)end.min=start.value||state.today;
- const field=form.elements.workingDays;
- const duration=project?Number(field.max):(start.validity.valid&&end.validity.valid?inclusiveDays(start.value,end.value):0);
- if(duration)field.max=duration;else field.removeAttribute('max');
- const suggestedDays=duration-Math.floor(duration/7)-Math.floor(duration/30);
- field.placeholder=duration?String(suggestedDays):'Choose project dates';
- const days=field.validity.valid?(field.value?Number(field.value):suggestedDays):0;
- const summary=days?duration+' calendar days: '+days+' working days and '+(duration-days)+' buffer days. ':'Choose working days within the project duration. ';
+ const duration=project?inclusiveDays(project.start_date,project.end_date):(start.validity.valid&&end.validity.valid?inclusiveDays(start.value,end.value):0);
+ const days=duration;
+ const summary=duration?'Project duration: '+duration+' calendar '+(duration===1?'day.':'days. '):'Select an end date to see the duration.';
  if(!project)form.querySelector('.duration').textContent=summary;
  const boxes=Array.from(form.querySelectorAll('[name=members]'));
  const from=project?.start_date||start?.value||state.today;
@@ -688,7 +687,7 @@ app.addEventListener('input',event=>{
  }
  for(const box of boxes)box.closest('tr').querySelector('[data-share]').textContent='-';
  if(feasible)for(const r of shares)r.row.querySelector('[data-share]').textContent=r.count;
- output.textContent=(project?summary:'')+(feasible?'Allocated '+target+' links across '+shares.length+' members over '+days+' working days.':shares.length?'Adjust the roster, assigned platforms or daily limits to cover this target.':'Select members to plan the workload.');
+ output.textContent=(project?summary:'')+(feasible?'Allocated '+target+' links across '+shares.length+' members over '+days+' calendar days.':shares.length?'Adjust the roster, assigned platforms or daily limits to cover this target.':'Select members to plan the workload.');
  const limits=form.querySelectorAll('[data-plan-limit]:enabled');
  const suggested=Math.max(limits.length,Math.ceil(target/Math.max(1,shares.length)/days));
  apply.hidden=!shares.length||suggested>limits.length*1000;

@@ -292,7 +292,7 @@ async function durationAllocation(campaign,member){
 }
 function scheduleDays(plan){
  const duration=(Date.parse(plan.end_date)-Date.parse(plan.start_date))/dayMs+1;
- return plan.working_days??(duration-Math.floor(duration/7)-Math.floor(duration/30));
+ return duration;
 }
 function memberWindow(plan,joined){
  if(!joined||joined<=plan.start_date)return plan;
@@ -378,15 +378,6 @@ async function validateDurationStaffing(project){
   if(Math.ceil(share/days)>Number(platforms.capacity))fail('Project platform limits cannot cover the member share over the selected working days.',409);
   if(share>availability[row.member])fail('A member lacks capacity for this share across overlapping projects. Adjust the team or target.',409);
  }
-}
-function workingDays(value,start,end){
- const today=indiaDay();
- const duration=start&&end?(Date.parse(end)-Date.parse(start))/dayMs+1:
-  new Date(Date.UTC(Number(today.slice(0,4)),Number(today.slice(5,7)),0)).getUTCDate();
- if(value==null||value==='')return null;
- const days=Number(value);
- if(!Number.isInteger(days)||days<1||days>duration)fail('Working days must be between 1 and '+duration+'.');
- return days;
 }
 function durationTarget(value){
  const target=Number(value);
@@ -504,7 +495,7 @@ const mutations = {
   if(data.members?.length)await addProjectMembers({campaign:project.id,members:data.members});
   const taskBased=data.taskBased===true||data.taskBased==='true';
   if(!taskBased&&(data.target===''||data.target==null))fail('Enter the required link target or choose task-based work.');
-  await run('UPDATE campaigns SET duration_target=?,working_days=?,task_based=?,pay_paise=? WHERE id=?',(taskBased?null:durationTarget(data.target)),workingDays(data.workingDays,data.start,data.end),taskBased?1:0,taskBased?payRate(data.projectPay):null,project.id);
+  await run('UPDATE campaigns SET duration_target=?,working_days=?,task_based=?,pay_paise=? WHERE id=?',null,null,taskBased?1:0,taskBased?payRate(data.projectPay):null,project.id);
   await allocateRoster(project.id,data.memberPlatforms);
   await validateDurationStaffing(project.id);
  },
@@ -515,22 +506,10 @@ const mutations = {
   const id=Number(data.campaign);
   const project=await get('SELECT duration_target,start_date,end_date,task_based FROM campaigns WHERE id=?',id);
   if(!project)fail('Project unavailable.',404);
-  if(!(project.task_based&&(data.taskBased===true||data.taskBased==='true'))&&(!project.start_date||project.start_date<=indiaDay())&&(data.members?.length||data.removeMembers?.length)){
-   fail('The project has started. Its team is fixed.',409);
-  }
-  if(project && Object.hasOwn(data,'workingDays'))await run('UPDATE campaigns SET working_days=? WHERE id=?',workingDays(data.workingDays,project.start_date,project.end_date),id);
+  await run('UPDATE campaigns SET working_days=NULL WHERE id=?',id);
   const taskBased=data.taskBased===true||data.taskBased==='true';
-  if(taskBased){
-   await run('DELETE FROM monthly_targets WHERE campaign=? AND month=?',id,data.month);
-   await run('UPDATE campaigns SET duration_target=NULL,task_based=1,pay_paise=? WHERE id=?',payRate(data.projectPay),id);
-  }else if(project?.duration_target!=null){
-   if(data.target===''||data.target==null)fail('Enter the required link target or choose task-based work.');
-   await run('UPDATE campaigns SET duration_target=?,task_based=0 WHERE id=?',durationTarget(data.target),id);
-  }else{
-   if(data.target===''||data.target==null)fail('Enter the monthly link target or choose task-based work.');
-   await mutations.monthlyTarget(data);
-   await run('UPDATE campaigns SET task_based=0 WHERE id=?',id);
-  }
+  await run('DELETE FROM monthly_targets WHERE campaign=? AND month=?',id,data.month);
+  await run('UPDATE campaigns SET duration_target=NULL,task_based=?,pay_paise=? WHERE id=?',taskBased?1:0,taskBased?payRate(data.projectPay):null,id);
   await savePlatforms(id,data.portalLimits);
   await run('UPDATE campaigns SET platform_plan=1 WHERE id=?',id);
   for(const member of new Set(data.removeMembers||[])){
@@ -924,7 +903,7 @@ const server = createServer(async (req,res) => {
     }
    }
    return json(res,200,{
-    version:(await get('SELECT version FROM workspace_revision WHERE slot=1')).version,user, portals:Object.keys(portals),
+    version:(await get('SELECT version FROM workspace_revision WHERE slot=1')).version,user, portals:selectablePortals,
     claims:await listClaims(admin?null:user.id),salaryBanks:admin?undefined:salaryBanks,
     salary:admin?undefined:(await all('SELECT month,approved,paise FROM salary_months WHERE member=? ORDER BY month DESC',user.id)).map(row=>monthlySalary(row.month,row.approved,row.paise)),
     personalApproved:admin?undefined:Number((await get("SELECT COUNT(*) AS count FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.member=? AND s.status='Approved' AND s.created>=? AND s.created<?",user.id,sqlTime(Date.parse(month+'-01T00:00:00Z')-indiaOffset),sqlTime(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),1)-indiaOffset))).count),
