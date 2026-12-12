@@ -76,7 +76,7 @@ await db.transaction(async ()=>{
  }
  await ensureColumns('project_members',{platforms:'TEXT',allocation:'INTEGER',joined_on:'TEXT'});
  await ensureColumns('tasks',{urgent_deadline:'TEXT'});
- await ensureColumns('engagement_tasks',{submission_limit:'INTEGER',submission_mode:"TEXT NOT NULL DEFAULT 'legacy'",urgent_deadline:'TEXT',start_date:'TEXT',end_date:'TEXT',pay_paise:'INTEGER'});
+ await ensureColumns('engagement_tasks',{deleted:'INTEGER NOT NULL DEFAULT 0',submission_limit:'INTEGER',submission_mode:"TEXT NOT NULL DEFAULT 'legacy'",urgent_deadline:'TEXT',start_date:'TEXT',end_date:'TEXT',pay_paise:'INTEGER'});
  await run("UPDATE engagement_tasks SET start_date=substr(created,1,10) WHERE start_date IS NULL");
  await run("UPDATE engagement_tasks SET end_date=due WHERE end_date IS NULL");
  await run(`UPDATE engagement_tasks SET submission_limit=CASE
@@ -206,8 +206,11 @@ async function checkDuplicate(canonical,editingId=0){
  const existing=await get('SELECT id FROM submissions WHERE canonical=? AND id<>? LIMIT 1',canonical,editingId);
  if(existing)fail('This link has already been submitted. Enter a different link.',409);
 }
+function proofMode(task){
+ return task.submission_mode==='legacy'?(task.portal==='Instagram'?'screenshot':'link'):task.submission_mode;
+}
 async function engagementProof(task,data,previous=null){
- const mode=task.submission_mode==='legacy'?(task.portal==='Instagram'?'screenshot':'link'):task.submission_mode;
+ const mode=proofMode(task);
  if(!['link','screenshot','both'].includes(mode))fail('This task has an unsupported submission requirement.');
  const needsLink=mode==='link'||mode==='both';
  const needsScreenshot=mode==='screenshot'||mode==='both';
@@ -420,6 +423,77 @@ async function listClaims(member){
  }
  return [...claims.values()];
 }
+// A post has one assignment per member. Keep the assignment IDs referenced by proofs.
+async function saveEngagementTask(data,taskKey=null){
+ const project=Number(data.campaign);
+ const campaign=await get('SELECT start_date,end_date,task_based FROM campaigns WHERE id=?',project);
+ if(!campaign)fail('Project unavailable.',404);
+ const assignments=taskKey?await all(
+  'SELECT t.*,(SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=t.id) AS proofs FROM engagement_tasks t WHERE t.campaign=? AND t.task_key=? AND t.deleted=0',
+  project,taskKey
+ ):[];
+ const previous=assignments[0];
+ if(taskKey&&!previous)fail('This task is no longer available. Refresh the project.',404);
+ if(!previous){
+  await requireRunning(project);
+  if(!campaign.task_based&&!data.urgentDeadline)fail('Mark this project as task-based before creating post tasks.');
+ }
+ const title=field(data.title,'Task name');
+ const portal=field(data.portal,'Platform');
+ if(!selectablePortals.includes(portal))fail('Choose a supported task platform.');
+ const taskPay=payRate(data.taskPay);
+ const submissionLimit=Number(data.submissionLimit);
+ if(!Number.isSafeInteger(submissionLimit)||submissionLimit<1||submissionLimit>1000000)fail('Enter a task limit between 1 and 1,000,000.');
+ const submissionMode=field(data.submissionMode,'Submission proof');
+ if(!['link','screenshot','both'].includes(submissionMode))fail('Choose link, screenshot, or both as the required proof.');
+ const targetUrl=field(data.targetUrl,'Post link',1800);
+ canonicalize(targetUrl,portal);
+
+ const today=indiaDay();
+ const startDate=data.startDate||today,endDate=data.endDate||data.due;
+ const validDate=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
+ if(!validDate(startDate)||!validDate(endDate)||startDate>endDate||
+    (startDate<today&&startDate!==previous?.start_date)||(endDate<today&&endDate!==previous?.end_date)||
+    (campaign.start_date&&startDate<campaign.start_date)||(campaign.end_date&&endDate>campaign.end_date)){
+  fail('Choose valid task dates within the project. Past dates can only be kept unchanged.');
+ }
+ const deadline=data.urgentDeadline||null;
+ if(previous&&Boolean(deadline)!==Boolean(previous.urgent_deadline))fail('Keep the original task type.');
+ if(deadline){
+  const time=Date.parse(deadline+':00+05:30');
+  if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(deadline)||!Number.isFinite(time)||new Date(time+indiaOffset).toISOString().slice(0,16)!==deadline||
+     (time<=Date.now()&&deadline!==previous?.urgent_deadline)||endDate!==deadline.slice(0,10))fail('Choose a valid deadline in India time on the last day of the task.');
+ }
+
+ const selected=new Set((Array.isArray(data.members)?data.members:[]).map(Number));
+ if(!selected.size)fail('Select at least one project member.');
+ const roster=await all('SELECT p.member FROM project_members p JOIN users u ON u.id=p.member WHERE p.campaign=? AND u.active=1',project);
+ const allowed=new Set([...roster,...assignments].map(row=>row.member));
+ for(const member of selected)if(!allowed.has(member))fail('Choose active members assigned to this project.');
+ const used=Math.max(0,...assignments.map(row=>Number(row.proofs)));
+ if(used){
+  if(submissionLimit<used)fail('A member already submitted '+used+' proofs. Set the limit to at least '+used+'.',409);
+  if(assignments.some(row=>Number(row.proofs)>0&&!selected.has(row.member)))fail('Members who submitted proof must remain on this task.',409);
+  if(portal!==previous.portal||targetUrl!==previous.target_url||submissionMode!==proofMode(previous)){
+   fail('This task has submissions. Keep its platform, target post and proof type unchanged.',409);
+  }
+ }
+
+ const key=taskKey||randomBytes(16).toString('hex');
+ const values=[title,portal,targetUrl,endDate,submissionMode,submissionLimit,deadline,startDate,endDate,taskPay];
+ if(previous){
+  for(const row of assignments){
+   if(!selected.has(row.member))await run('DELETE FROM engagement_tasks WHERE id=?',row.id);
+   selected.delete(row.member);
+  }
+  await run('UPDATE engagement_tasks SET title=?,portal=?,target_url=?,due=?,submission_mode=?,submission_limit=?,urgent_deadline=?,start_date=?,end_date=?,pay_paise=? WHERE campaign=? AND task_key=? AND deleted=0',...values,project,key);
+ }
+ for(const member of selected){
+  await run('INSERT INTO engagement_tasks(campaign,task_key,member,title,portal,target_url,due,submission_mode,submission_limit,urgent_deadline,start_date,end_date,pay_paise) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',project,key,member,...values);
+ }
+ return {taskKey:key};
+}
+
 const mutations = {
  async claimSalary(data,user){
   const month=data.month;
@@ -522,39 +596,23 @@ const mutations = {
   await allocateRoster(id,data.memberPlatforms);
   await validateDurationStaffing(id);
  },
- async engagementTask(data){
+ engagementTask(data){
+  return saveEngagementTask(data);
+ },
+ editEngagementTask(data){
+  return saveEngagementTask(data,field(data.taskKey,'Task'));
+ },
+ async deleteEngagementTask(data){
   const project=Number(data.campaign);
-  await requireRunning(project);
-  const campaign=await get('SELECT id,start_date,end_date,duration_target,task_based FROM campaigns WHERE id=?',project);
-  if(!campaign)fail('Project unavailable.',404);
-  if(!campaign.task_based&&!data.urgentDeadline)fail('Mark this project as task-based before creating post tasks.');
-  data.due??=data.endDate;
-  const title=field(data.title,'Task name',160);
-  const portal=field(data.portal,'Platform');
-  if(!Object.hasOwn(portals,portal)||['Other','Careers360','CollegeDekho'].includes(portal))fail('Choose a supported task platform.');
-  const taskPay=payRate(data.taskPay);
-  const submissionLimit=Number(data.submissionLimit);
-  if(!Number.isSafeInteger(submissionLimit)||submissionLimit<1||submissionLimit>1000000)fail('Enter a task limit between 1 and 1,000,000.');
-  const submissionMode=field(data.submissionMode,'Submission proof');
-  if(!['link','screenshot','both'].includes(submissionMode))fail('Choose link, screenshot, or both as the required proof.');
-  const targetUrl=field(data.targetUrl,'Post link',1800);
-  canonicalize(targetUrl,portal);
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(data.due)||!Number.isFinite(Date.parse(data.due))||new Date(data.due).toISOString().slice(0,10)!==data.due||data.due<indiaDay()||(campaign.start_date&&data.due<campaign.start_date)||(campaign.end_date&&data.due>campaign.end_date))fail('Choose a due date within the project dates.');
-  const startDate=data.startDate||indiaDay(),endDate=data.endDate||data.due;
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(startDate)||!/^\d{4}-\d{2}-\d{2}$/.test(endDate)||startDate<indiaDay()||startDate>endDate||endDate>data.due||(campaign.start_date&&startDate<campaign.start_date)||(campaign.end_date&&endDate>campaign.end_date))fail('Choose task start and end dates within the project and before the due date.');
-  if(data.urgentDeadline){
-   const time=Date.parse(data.urgentDeadline+':00+05:30');
-   if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(data.urgentDeadline)||!Number.isFinite(time)||new Date(time+indiaOffset).toISOString().slice(0,16)!==data.urgentDeadline||time<=Date.now()||data.due!==data.urgentDeadline.slice(0,10))fail('Choose a future deadline in India time.');
-  }
-  const selected=[...new Set((Array.isArray(data.members)?data.members:[]).map(Number))];
-  if(!selected.length)fail('Select at least one project member.');
-  const roster=await all('SELECT p.member FROM project_members p JOIN users u ON u.id=p.member WHERE p.campaign=? AND u.active=1',project);
-  if(selected.some(member=>!roster.some(row=>row.member===member)))fail('Choose active members assigned to this project.');
-  const key=randomBytes(16).toString('hex');
-  for(const member of selected)await run('INSERT INTO engagement_tasks(campaign,task_key,member,title,portal,target_url,due,submission_mode,submission_limit,urgent_deadline,start_date,end_date,pay_paise) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',project,key,member,title,portal,targetUrl,data.due,submissionMode,submissionLimit,data.urgentDeadline||null,startDate,endDate,taskPay);
+  const key=field(data.taskKey,'Task');
+  if(!Number.isSafeInteger(project)||project<1)fail('Select a project.');
+  // Keep proof records and their original task details for reviews, exports and salary.
+  const result=await run('UPDATE engagement_tasks SET deleted=1 WHERE campaign=? AND task_key=? AND deleted=0',project,key);
+  if(!result.changes)fail('This task is no longer available. Refresh the project.',404);
+  return {taskKey:key};
  },
  async submitEngagement(data,user){
-  const task=await get('SELECT * FROM engagement_tasks WHERE id=? AND member=?',Number(data.task),user.id);
+  const task=await get('SELECT * FROM engagement_tasks WHERE id=? AND member=? AND deleted=0',Number(data.task),user.id);
   if(!task)fail('Task unavailable.',404);
   await requireRunning(task.campaign);
   const dates=await get('SELECT start_date,end_date FROM campaigns WHERE id=?',task.campaign);
@@ -564,12 +622,16 @@ const mutations = {
   if(!await get('SELECT member FROM project_members WHERE campaign=? AND member=?',task.campaign,user.id))fail('You are no longer assigned to this project.',403);
   const usage=await get('SELECT COUNT(*) AS total FROM engagement_submissions WHERE task=?',task.id);
   if(Number(usage.total)>=task.submission_limit)fail('You have used all submissions for this task.',409);
+  const uploadTask=data.preparedProof?.task;
+  if(uploadTask&&(task.task_key!==uploadTask.task_key||task.portal!==uploadTask.portal||task.target_url!==uploadTask.target_url||proofMode(task)!==proofMode(uploadTask))){
+   fail('The task changed during upload. Refresh and check the post before submitting.',409);
+  }
   const proof=data.preparedProof||await engagementProof(task,data);
   await run('INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,link,cloud_id,image_hash) VALUES(?,?,?,?,?,?,?)',task.id,proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash);
   await run('UPDATE engagement_tasks SET status=\'Submitted\' WHERE id=?',task.id);
  },
  async editEngagement(data,user){
-  const submission=await get('SELECT s.*,t.campaign,t.member,t.submission_mode,t.portal FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE s.id=? AND t.member=?',Number(data.submission),user.id);
+  const submission=await get('SELECT s.*,t.campaign,t.member,t.submission_mode,t.portal FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE s.id=? AND t.member=? AND t.deleted=0',Number(data.submission),user.id);
   if(!submission)fail('Task submission unavailable.',404);
   if(!['Submitted','Changes requested'].includes(submission.status))fail('This task submission is no longer editable.',409);
   const dates=await get('SELECT start_date,end_date FROM engagement_tasks WHERE id=?',submission.task);
@@ -587,7 +649,8 @@ const mutations = {
   if(!['Approved','Changes requested','Rejected'].includes(data.status))fail('Choose a review decision.');
   if(data.status===submission.status)fail('Choose a different status.',409);
   const feedback=data.status==='Approved'?'':field(data.feedback,'Feedback',1500);
-  const task=await get('SELECT t.member,COALESCE(t.pay_paise,c.pay_paise,250) AS pay_paise FROM engagement_tasks t JOIN campaigns c ON c.id=t.campaign WHERE t.id=?',submission.task);
+  const task=await get('SELECT t.member,t.deleted,COALESCE(t.pay_paise,c.pay_paise,250) AS pay_paise FROM engagement_tasks t JOIN campaigns c ON c.id=t.campaign WHERE t.id=?',submission.task);
+  if(task.deleted&&data.status==='Changes requested')fail('Members cannot revise proofs for a deleted task.',409);
   const awarded=submission.status==='Approved'?(submission.awarded_paise??250):task.pay_paise;
   await reviseApproval(task.member,submission.status,data.status,submission.approved_month,awarded);
   await run('UPDATE engagement_submissions SET status=?,feedback=?,approved_month=?,awarded_paise=? WHERE id=?',data.status,feedback,data.status==='Approved'?(submission.approved_month||indiaDay().slice(0,7)):null,data.status==='Approved'?awarded:null,submission.id);
@@ -833,7 +896,7 @@ const server = createServer(async (req,res) => {
     const filter=projectId===null?'':' AND t.campaign=?';
     const args=projectId===null?[memberId]:[memberId,projectId];
     const links=await all('SELECT c.title AS project_title,t.id AS task_id,t.title,t.portal,t.due,t.status AS task_status,s.id AS submission_id,s.created,s.status,s.link,s.feedback,s.approved_month FROM tasks t JOIN campaigns c ON c.id=t.campaign LEFT JOIN submissions s ON s.task=t.id WHERE t.member=?'+filter+' ORDER BY t.campaign,t.id,s.id',...args);
-    const posts=await all('SELECT c.title AS project_title,t.id AS task_id,t.title,t.portal,t.start_date,t.end_date,t.due,t.target_url,t.submission_mode,t.status AS task_status,COALESCE(t.pay_paise,c.pay_paise,250) AS effective_pay_paise,s.id AS submission_id,s.created,s.status,s.link,s.format,s.evidence,s.feedback,s.approved_month,s.awarded_paise FROM engagement_tasks t JOIN campaigns c ON c.id=t.campaign LEFT JOIN engagement_submissions s ON s.task=t.id WHERE t.member=?'+filter+' ORDER BY t.campaign,t.id,s.id',...args);
+    const posts=await all('SELECT c.title AS project_title,t.id AS task_id,t.title,t.portal,t.start_date,t.end_date,t.due,t.target_url,t.submission_mode,t.status AS task_status,COALESCE(t.pay_paise,c.pay_paise,250) AS effective_pay_paise,s.id AS submission_id,s.created,s.status,s.link,s.format,s.evidence,s.feedback,s.approved_month,s.awarded_paise FROM engagement_tasks t JOIN campaigns c ON c.id=t.campaign LEFT JOIN engagement_submissions s ON s.task=t.id WHERE (t.deleted=0 OR s.id IS NOT NULL) AND t.member=?'+filter+' ORDER BY t.campaign,t.id,s.id',...args);
     return {member,project,links,posts};
    });
    const {memberWorkbook}=await import('./member-report.mjs');
@@ -908,7 +971,7 @@ const server = createServer(async (req,res) => {
      await all('SELECT c.* FROM campaigns c WHERE EXISTS(SELECT 1 FROM project_members t WHERE t.campaign=c.id AND t.member=?) ORDER BY c.id DESC',user.id)
     ).map(async project=>{
      const duration=project.duration_target!=null;
-     const taskBased=Boolean(project.task_based)||Boolean(await get('SELECT id FROM engagement_tasks WHERE campaign=? LIMIT 1',project.id));
+     const taskBased=Boolean(project.task_based)||Boolean(await get('SELECT id FROM engagement_tasks WHERE campaign=? AND deleted=0 LIMIT 1',project.id));
      const from=duration?project.start_date:month+'-01',to=duration?project.end_date:month+'-31';
      const counts=await get("SELECT COUNT(*) AS total,COUNT(CASE WHEN status='Approved' THEN 1 END) AS approved FROM tasks WHERE campaign=? AND urgent_deadline IS NULL AND due>=? AND due<=?",project.id,from,to);
      const goal=duration?{target:project.duration_target}:await get('SELECT target FROM monthly_targets WHERE campaign=? AND month=?',project.id,month);
@@ -934,8 +997,8 @@ const server = createServer(async (req,res) => {
     })),
     tasks:await all('SELECT t.*,c.client,c.title AS "campaignTitle",c.brief,u.name FROM tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY t.id DESC',...scope),
     submissions:await all('SELECT s.*, '+(admin?'EXISTS(SELECT 1 FROM submissions d WHERE d.canonical=s.canonical AND d.task<>s.task)':'FALSE')+' AS duplicate FROM submissions s JOIN tasks t ON t.id=s.task '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope),
-    engagementTasks:await all('SELECT t.*,COALESCE(t.pay_paise,c.pay_paise,250) AS effective_pay_paise,c.title AS "campaignTitle",u.name FROM engagement_tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY t.id DESC',...scope),
-    engagementSubmissions:await all('SELECT s.id,s.task,s.format,COALESCE(s.link,CASE WHEN s.format=\'link\' THEN s.evidence END) AS evidence,s.link,s.evidence_hash,s.status,s.feedback,s.created,t.task_key,t.campaign,t.member,t.title,t.portal,t.target_url,t.due,t.submission_mode,t.status AS task_status,u.name,c.title AS "campaignTitle",EXISTS(SELECT 1 FROM engagement_submissions d JOIN engagement_tasks dt ON d.task=dt.id WHERE dt.task_key=t.task_key AND d.evidence_hash=s.evidence_hash AND d.id<>s.id AND dt.member<>t.member) AS duplicate FROM engagement_submissions s JOIN engagement_tasks t ON s.task=t.id JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope)
+    engagementTasks:await all('SELECT t.*,COALESCE(t.pay_paise,c.pay_paise,250) AS effective_pay_paise,c.title AS "campaignTitle",u.name FROM engagement_tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id WHERE t.deleted=0 '+(admin?'':'AND t.member=? ')+'ORDER BY t.id DESC',...scope),
+    engagementSubmissions:await all('SELECT s.id,s.task,s.format,COALESCE(s.link,CASE WHEN s.format=\'link\' THEN s.evidence END) AS evidence,s.link,s.evidence_hash,s.status,s.feedback,s.created,t.task_key,t.deleted AS task_deleted,t.urgent_deadline,t.campaign,t.member,t.title,t.portal,t.target_url,t.due,t.submission_mode,t.status AS task_status,u.name,c.title AS "campaignTitle",EXISTS(SELECT 1 FROM engagement_submissions d JOIN engagement_tasks dt ON d.task=dt.id WHERE dt.task_key=t.task_key AND d.evidence_hash=s.evidence_hash AND d.id<>s.id AND dt.member<>t.member) AS duplicate FROM engagement_submissions s JOIN engagement_tasks t ON s.task=t.id JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope)
    });
   }
   if (req.method === 'POST' && path === '/api/logout') {
@@ -948,17 +1011,19 @@ const server = createServer(async (req,res) => {
   if (['claimSalary','saveDraft','submit','submitBatch','submitProject','editLink','submitEngagement','editEngagement'].includes(action) === admin) fail('This action is unavailable for your role.',403);
   const data = await body(req);
   data.createdAssets=[];
+  delete data.preparedProof;
   let result;
   try {
    if((action==='submitEngagement'||action==='editEngagement')&&data.screenshot){
     const current=await findSessionUser();
     if(!current)fail('Your session ended. Sign in again.',401);
     if(action==='submitEngagement'){
-     const task=await get('SELECT * FROM engagement_tasks WHERE id=? AND member=?',Number(data.task),current.id);
+     const task=await get('SELECT * FROM engagement_tasks WHERE id=? AND member=? AND deleted=0',Number(data.task),current.id);
      if(!task)fail('Task unavailable.',404);
      data.preparedProof=await engagementProof(task,data);
+     data.preparedProof.task=task;
     }else{
-     const prior=await get('SELECT s.*,t.campaign,t.member,t.submission_mode,t.portal FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE s.id=? AND t.member=?',Number(data.submission),current.id);
+     const prior=await get('SELECT s.*,t.campaign,t.member,t.submission_mode,t.portal FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE s.id=? AND t.member=? AND t.deleted=0',Number(data.submission),current.id);
      if(!prior)fail('Task submission unavailable.',404);
      data.preparedProof=await engagementProof(prior,data,prior);
     }

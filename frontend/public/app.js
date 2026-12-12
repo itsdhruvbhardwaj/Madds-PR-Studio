@@ -132,12 +132,24 @@ function reviewSelect(key,label,items,placeholder){
  return '<label>'+label+'<select data-review-filter="'+key+'"><option value="">'+placeholder+'</option>'+choices+'</select></label>';
 }
 const engagementReviewFilters={task:'',member:''};
+// Retain submitted work in review filters after the assignment is deleted.
+function reviewablePosts(projectId){
+ const inProject=row=>!projectId||String(row.campaign)===String(projectId);
+ const records=new Map(state.engagementTasks.filter(inProject).map(task=>[task.id,task]));
+ for(const proof of state.engagementSubmissions){
+  if(proof.task_deleted&&inProject(proof))records.set(proof.task,proof);
+ }
+ return [...records.values()];
+}
+function reviewedTaskTitle(row){
+ return escape(row.title)+(row.task_deleted?' (deleted)':'');
+}
 function reviewQueue(){
  const project=reviewSelect('project','Project',state.campaigns.map(p=>[p.id,p.title]),'Choose a project');
  if(!reviewFilters.project)return '<section class="panel"><p>Choose a project above to review pending work.</p></section>';
  const tasks=new Map(state.tasks.filter(t=>String(t.campaign)===reviewFilters.project).map(t=>[t.id,t]));
  const submissions=state.submissions.filter(s=>s.status==='Submitted' && tasks.has(s.task));
- const platforms=[...new Set([...tasks.values()].map(t=>t.portal).concat((state.engagementTasks||[]).filter(t=>String(t.campaign)===reviewFilters.project).map(t=>t.portal)))].sort();
+ const platforms=[...new Set([...tasks.values(),...reviewablePosts(reviewFilters.project)].map(t=>t.portal))].sort();
  const platform=reviewSelect('platform','Platform',platforms.map(p=>[p,p]),'All platforms');
  const timeField=(key,label)=>'<label>'+label+' (IST)<input type="datetime-local" data-review-filter="'+key+'" value="'+escape(reviewFilters[key])+'"></label>';
  const filters='<div class="review-filters">'+platform+timeField('from','From')+timeField('until','Through')+'</div>';
@@ -161,9 +173,9 @@ function reviewQueue(){
  return linksPanel+engagementReviewQueue(reviewFilters.project);
 }
 function engagementReviewQueue(projectId){
- const tasks=state.engagementTasks.filter(t=>String(t.campaign)===String(projectId));
+ const tasks=reviewablePosts(projectId);
  const groups=[...new Map(tasks.map(t=>[t.task_key,t])).values()];
- const taskOptions=groups.map(t=>'<option value="'+escape(t.task_key)+'" '+(t.task_key===engagementReviewFilters.task?'selected':'')+'>'+escape(t.title+' � '+t.portal+' � '+t.due)+'</option>').join('');
+ const taskOptions=groups.map(t=>'<option value="'+escape(t.task_key)+'" '+(t.task_key===engagementReviewFilters.task?'selected':'')+'>'+reviewedTaskTitle(t)+' &middot; '+escape(t.portal)+' &middot; '+escape(t.due)+'</option>').join('');
  const task='<label>Task<select data-engagement-filter="task"><option value="">All project tasks</option>'+taskOptions+'</select></label>';
  const members=[...new Map(tasks.filter(t=>!engagementReviewFilters.task||t.task_key===engagementReviewFilters.task).map(t=>[t.member,t.name])).entries()];
  const memberOptions=members.map(([id,name])=>'<option value="'+id+'" '+(String(id)===engagementReviewFilters.member?'selected':'')+'>'+escape(name)+'</option>').join('');
@@ -175,19 +187,21 @@ function engagementReviewQueue(projectId){
   const mode=s.submission_mode==='legacy'?(s.portal==='Instagram'?'screenshot':'link'):s.submission_mode;
   const link=(mode==='link'||mode==='both')&&s.evidence?'<a href="'+escape(s.evidence)+'" target="_blank" rel="noopener noreferrer">Open submitted link</a>':'';
   const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+s.id+'&portal=admin" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
-  const decision=form('reviewEngagement','<input type="hidden" name="submission" value="'+s.id+'"><select required name="status" aria-label="Review decision"><option value="">Choose decision</option>'+options(['Approved','Changes requested','Rejected'],x=>x,x=>x)+'</select><input hidden disabled name="feedback" maxlength="1500" aria-label="Feedback" placeholder="Required feedback">','Save');
-  return '<tr><td>'+escape(s.title)+'</td><td>'+escape(s.name)+'</td><td>'+platformChip(s.portal)+'</td><td><a href="'+escape(s.target_url)+'" target="_blank" rel="noopener noreferrer">Open post</a></td><td>'+link+' '+image+(s.duplicate?' <span class="warning">Duplicate evidence</span>':'')+'</td><td>'+decision+'</td></tr>';
+  const decision=reviewDecision('reviewEngagement',s.id,s.status,s.task_deleted);
+  return '<tr><td>'+reviewedTaskTitle(s)+'</td><td>'+escape(s.name)+'</td><td>'+platformChip(s.portal)+'</td><td><a href="'+escape(s.target_url)+'" target="_blank" rel="noopener noreferrer">Open post</a></td><td>'+link+' '+image+(s.duplicate?' <span class="warning">Duplicate evidence</span>':'')+'</td><td>'+decision+'</td></tr>';
  }).join('');
  return '<section class="panel">'+filters+(rows?'<div class="table-scroll"><table class="workspace-table review-table engagement-review"><thead><tr><th>Task</th><th>Member</th><th>Platform</th><th>Target post</th><th>Proof</th><th>Decision</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty(tasks.length?'No pending task submissions match these filters.':'No tasks have been created for this project.'))+'</section>';
 }
 function monthLabel(){
  return new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(state.today+'T00:00:00Z'));
 }
+function postProofs(project,member=null){
+ return state.engagementSubmissions.filter(proof=>proof.campaign===project.id&&(member==null||String(proof.member)===String(member)));
+}
 function engagementProjectProgress(project,member=null){
  const tasks=(state.engagementTasks||[]).filter(task=>task.campaign===project.id&&(member==null||String(task.member)===String(member)));
- const ids=new Set(tasks.map(task=>task.id));
- const submissions=(state.engagementSubmissions||[]).filter(item=>ids.has(item.task));
- const approvedTasks=new Set(submissions.filter(item=>item.status==='Approved').map(item=>item.task));
+ const submissions=postProofs(project,member);
+ const approvedTasks=new Set(submissions.filter(item=>!item.task_deleted&&item.status==='Approved').map(item=>item.task));
  const approvedProofs=submissions.filter(item=>item.status==='Approved').length;
  const percent=tasks.length?Math.round(100*approvedTasks.size/tasks.length):0;
  const platforms=[...new Set([...tasks.map(task=>task.portal),...(member==null?Object.keys(project.portalLimits||{}):[])])].sort();
@@ -203,16 +217,15 @@ function engagementProjectProgress(project,member=null){
 }
 function memberProgress(project,selected=''){
  if(project.taskBased){
-  const ids=[...new Set([...(project.roster||[]),...(state.engagementTasks||[]).filter(task=>task.campaign===project.id).map(task=>task.member)])];
+  const ids=[...new Set([...(project.roster||[]),...reviewablePosts(project.id).map(task=>task.member)])];
   const rows=ids.map(id=>{
    if(selected&&String(id)!==selected)return '';
    const member=state.members.find(person=>String(person.id)===String(id));
    const tasks=(state.engagementTasks||[]).filter(task=>task.campaign===project.id&&String(task.member)===String(id));
-   const taskIds=new Set(tasks.map(task=>task.id));
-   const proofs=(state.engagementSubmissions||[]).filter(item=>taskIds.has(item.task));
+   const proofs=postProofs(project,id);
    const approved=proofs.filter(item=>item.status==='Approved').length;
-   const breakdown=Object.keys(project.portalLimits).map(portal=>escape(portal)+': '+projectApproved(project,id,portal)).join('<br>');
-   return '<tr><th scope="row">'+escape(member?.name||'Team member')+'</th><td>'+tasks.length+'</td><td>'+new Set(proofs.map(item=>item.task)).size+'</td><td>'+proofs.length+'</td><td>'+approved+'</td><td><details><summary>By platform</summary>'+breakdown+'</details></td></tr>';
+   const breakdown=[...new Set([...tasks,...proofs].map(task=>task.portal))].map(portal=>escape(portal)+': '+projectApproved(project,id,portal)).join('<br>');
+   return '<tr><th scope="row">'+escape(member?.name||'Team member')+'</th><td>'+tasks.length+'</td><td>'+new Set(proofs.filter(item=>!item.task_deleted).map(item=>item.task)).size+'</td><td>'+proofs.length+'</td><td>'+approved+'</td><td><details><summary>By platform</summary>'+breakdown+'</details></td></tr>';
   }).join('');
   return '<div class="table-scroll"><table class="workspace-table task-progress-table"><thead><tr><th>Member</th><th>Assigned posts</th><th>Posts submitted</th><th>Total proof submissions</th><th>Approved proofs</th><th>Platform progress</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
  }
@@ -235,7 +248,7 @@ function memberProgress(project,selected=''){
 function projectTeam(project){
  const members=state.members.filter(m=>project.roster.includes(m.id));
  const selector='<label>Member progress<select data-member-filter="'+project.id+'"><option value="">All project members</option>'+options(members,m=>m.id,m=>m.name)+'</select></label>';
- return '<section class="project-team">'+((members.length||state.tasks.some(t=>t.campaign===project.id&&t.status==='Approved')||(state.engagementTasks||[]).some(t=>t.campaign===project.id))?selector+'<div data-member-results>'+memberProgress(project)+'</div>':empty('No members assigned to this project.'))+'</section>';
+ return '<section class="project-team">'+((members.length||state.tasks.some(t=>t.campaign===project.id&&t.status==='Approved')||reviewablePosts(project.id).length)?selector+'<div data-member-results>'+memberProgress(project)+'</div>':empty('No members assigned to this project.'))+'</section>';
 }
 function urgentTaskForm(project){
  const base='<input type="hidden" name="campaign" value="'+project.id+'">';
@@ -314,17 +327,99 @@ function memberRows(project){
  }).join('');
  return groupPicker(project)+'<div class="roster-filter"><label>Find member<input type="search" data-roster-search placeholder="Name or email"></label><label>Show<select data-roster-filter><option value="">All members</option><option value="selected">Selected</option><option value="0">Full capacity</option><option value="1">Shared capacity</option><option value="2">Unavailable</option></select></label></div><div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th data-member-platforms>Assigned platforms</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
+function postTaskFields(project,assignments=[]){
+ const task=assignments[0];
+ const assigned=new Set(assignments.map(row=>row.member));
+ const counts=new Map();
+ if(task)for(const proof of state.engagementSubmissions){
+  if(proof.campaign===project.id&&proof.task_key===task.task_key)counts.set(proof.member,(counts.get(proof.member)||0)+1);
+ }
+ const minLimit=Math.max(1,...counts.values());
+ const members=state.members.filter(m=>assigned.has(m.id)||(m.active&&project.roster.includes(m.id))).map(m=>{
+  const checked=!task||assigned.has(m.id);
+  const unavailable=!m.active||!project.roster.includes(m.id);
+  return '<label><input type="checkbox" name="members" value="'+m.id+'" '+(checked?'checked ':'')+(counts.has(m.id)?'disabled':'')+'> '+escape(m.name)+(unavailable?' (inactive)':'')+'</label>';
+ }).join('');
+ const firstDay=project.start_date>state.today?project.start_date:state.today;
+ const dates=input('Start date','startDate','type="date" min="'+escape(task?.start_date<firstDay?task.start_date:firstDay)+'" max="'+escape(project.end_date||'')+'" value="'+escape(task?.start_date||firstDay)+'"')+
+  (task?.urgent_deadline?input('Deadline (India time)','urgentDeadline','type="datetime-local" value="'+escape(task.urgent_deadline)+'"'):
+   input('End date','endDate','type="date" min="'+escape(task?.end_date<firstDay?task.end_date:firstDay)+'" max="'+escape(project.end_date||'')+'" value="'+escape(task?.end_date||firstDay)+'"'));
+ const price=task?.pay_paise==null?'':(task.pay_paise/100).toFixed(2);
+ const proofOptions=[['link','Link only'],['screenshot','Screenshot only'],['both','Link and screenshot']];
+ return '<input type="hidden" name="campaign" value="'+project.id+'">'+
+  (task?'<input type="hidden" name="taskKey" value="'+escape(task.task_key)+'">':'')+
+  input('Task name','title','maxlength="160" value="'+escape(task?.title||'')+'"')+
+  '<div class="task-field-pair">'+select('Platform','portal',options(state.portals,p=>p,p=>p))+
+  select('Required proof','submissionMode',options(proofOptions,x=>x[0],x=>x[1]))+'</div>'+
+  input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" value="'+escape(task?.target_url||'')+'" '+(counts.size?'readonly':''))+
+  (counts.size?'<small>Proofs are on file. The platform, post, proof type and members who submitted are locked. Approved pay stays the same.</small>':'')+
+  '<div class="task-field-pair">'+dates+'</div>'+
+  '<div class="task-field-pair"><label>Pay per approval (₹)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" value="'+price+'" placeholder="Default '+salaryMoney((project.pay_paise??250)/100)+'"></label>'+
+  input('Submissions per member','submissionLimit','type="number" min="'+minLimit+'" max="1000000" value="'+(task?.submission_limit??1)+'"')+'</div>'+
+  '<fieldset><legend>Assign to project members</legend><div class="engagement-members">'+(members||empty('Add members to this project first.'))+'</div></fieldset>';
+}
 function engagementTaskForm(project){
- const members=(project.roster||[]).map(id=>{const member=state.members.find(item=>item.id===id);return member&&member.active?'<label><input type="checkbox" name="members" value="'+id+'" checked> '+escape(member.name)+'</label>':''}).join('');
- const taskMin=project.start_date>state.today?project.start_date:state.today;
- const fields='<input type="hidden" name="campaign" value="'+project.id+'">'+input('Task name','title','maxlength="160"')+'<label>Task pay per approved proof (Rs)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" placeholder="Default Rs 2.50"></label>'+input('Total submissions per member for this task','submissionLimit','type="number" min="1" max="1000000" value="1"')+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" required')+select('Required submission proof','submissionMode',options([['link','Link only'],['screenshot','Screenshot only'],['both','Link and screenshot']],x=>x[0],x=>x[1]))+input('Start date','startDate','type="date" min="'+taskMin+'" max="'+escape(project.end_date||'')+'" value="'+taskMin+'"')+input('End date','endDate','type="date" min="'+taskMin+'" max="'+escape(project.end_date||'')+'" value="'+taskMin+'"')+'<fieldset><legend>Assign to project members</legend><div class="engagement-members">'+(members||empty('Add members to this project first.'))+'</div></fieldset>';
- return '<details class="engagement-create"><summary>Create post task</summary><p>Choose which proof team members must provide. Their task form will show only the required fields.</p>'+form('engagementTask',fields,'Assign task')+'</details>';
+ return '<details class="engagement-create"><summary>Create post task</summary>'+form('engagementTask',postTaskFields(project),'Assign task')+'</details>';
+}
+function projectPostTasks(project){
+ const groups=new Map();
+ for(const task of state.engagementTasks){
+  if(task.campaign!==project.id)continue;
+  if(!groups.has(task.task_key))groups.set(task.task_key,[]);
+  groups.get(task.task_key).push(task);
+ }
+ if(!groups.size)return '';
+ const rows=[...groups.values()].map(group=>{
+  const task=group[0];
+  const dates=task.urgent_deadline?'Urgent · '+task.urgent_deadline.replace('T',' ')+' IST':task.start_date+' to '+task.end_date;
+  return '<li class="platform-'+platformKey(task.portal)+'"><span class="task-platform-mark">'+socialLogo(task.portal)+'</span>'+
+   '<div><strong>'+escape(task.title)+'</strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+'</small></div>'+
+   '<span class="task-assignment-info">'+group.length+' member'+(group.length===1?'':'s')+' &middot; '+salaryMoney(task.effective_pay_paise/100)+' per approval</span>'+
+   '<div class="post-task-actions"><button type="button" class="secondary" data-edit-task="'+task.id+'" aria-label="Edit task '+escape(task.title)+'" aria-haspopup="dialog">Edit task</button>'+
+   '<button type="button" class="secondary" data-delete-task="'+task.id+'" aria-label="Delete task '+escape(task.title)+'" aria-haspopup="dialog">Delete task</button></div></li>';
+ }).join('');
+ return '<section class="project-post-tasks"><h3>Post tasks ('+groups.size+')</h3><ul>'+rows+'</ul></section>';
+}
+function confirmTaskDeletion(id){
+ const task=state.engagementTasks.find(t=>t.id===id);
+ const count=state.engagementTasks.filter(t=>t.campaign===task.campaign&&t.task_key===task.task_key).length;
+ const dialog=document.createElement('dialog');
+ dialog.className='delete-dialog task-delete-dialog';
+ dialog.setAttribute('aria-labelledby','task-delete-title');
+ dialog.setAttribute('aria-describedby','task-delete-info');
+ dialog.innerHTML='<h2 id="task-delete-title">Delete “'+escape(task.title)+'”?</h2>'+
+  '<p>'+escape(task.campaignTitle)+' &middot; <a href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer">Open '+escape(task.portal)+' post ↗</a></p>'+
+  '<p id="task-delete-info">This removes the task and closes submissions for '+count+' assigned member'+(count===1?'':'s')+'. Existing proofs stay in Assignments. Approved earnings won’t change.</p>'+
+  '<form data-action="deleteEngagementTask"><input type="hidden" name="campaign" value="'+task.campaign+'"><input type="hidden" name="taskKey" value="'+escape(task.task_key)+'">'+
+  '<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="secondary confirm-delete">Delete task</button></div></form>';
+ dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ app.append(dialog);
+ dialog.showModal();
+}
+function openTaskEditor(id){
+ const task=state.engagementTasks.find(t=>t.id===id);
+ const project=state.campaigns.find(p=>p.id===task.campaign);
+ const assignments=state.engagementTasks.filter(t=>t.campaign===project.id&&t.task_key===task.task_key);
+ const dialog=document.createElement('dialog');
+ dialog.className='task-editor';
+ dialog.setAttribute('aria-labelledby','task-editor-title');
+ dialog.innerHTML='<h2 id="task-editor-title" tabindex="-1" autofocus>Edit task</h2><p>'+escape(project.title)+'</p>'+
+  '<form data-action="editEngagementTask"><div class="task-editor-fields">'+postTaskFields(project,assignments)+'</div>'+
+  '<p class="task-edit-error" role="alert"></p><div class="dialog-actions"><button type="button" class="secondary">Cancel</button><button type="submit">Save changes</button></div></form>';
+ const fields=dialog.querySelector('form').elements;
+ fields.portal.value=task.portal;
+ fields.submissionMode.value=engagementMode(task);
+ fields.portal.disabled=fields.submissionMode.disabled=fields.targetUrl.readOnly;
+ dialog.querySelector('button[type="button"]').addEventListener('click',()=>dialog.close());
+ dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ app.append(dialog);
+ dialog.showModal();
 }
 function projectApproved(project,member,portal){
  const assigned=rows=>new Set(rows.filter(t=>t.campaign===project.id&&(!portal||t.portal===portal)&&(member==null||t.member===member)).map(t=>t.id));
  const count=(tasks,submissions)=>submissions.filter(s=>s.status==='Approved'&&tasks.has(s.task)).length;
  const links=count(assigned(state.tasks),state.submissions);
- const proofs=count(assigned(state.engagementTasks||[]),state.engagementSubmissions||[]);
+ const proofs=postProofs(project,member).filter(proof=>proof.status==='Approved'&&(!portal||proof.portal===portal)).length;
  return links+' approved links &middot; '+proofs+' approved task submissions';
 }
 function projectCard(project){
@@ -338,7 +433,7 @@ function projectCard(project){
  const duration=inclusiveDays(project.start_date,project.end_date)||new Date(Date.UTC(Number(state.today.slice(0,4)),Number(state.today.slice(5,7)),0)).getUTCDate();
  const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label class="task-mode-toggle"><input type="checkbox" name="taskBased" value="true" '+(project.taskBased?'checked':'')+'> Task-based project (create post tasks instead of link targets)</label><fieldset data-project-platforms '+(project.taskBased?'hidden':'')+'><legend>Platforms and daily limits</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset><legend>'+(fixed?'Platforms by team member':'Project members')+'</legend>'+(checks||empty('No assigned members.'))+'</fieldset>';
  const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields,'Save project changes')+'</details>'+urgentTaskForm(project)+(project.taskBased?form('campaignStatus','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="stop" value="'+(project.stopped?'0':'1')+'">',project.stopped?'Resume campaign':'Stop campaign')+(project.stopped?'':engagementTaskForm(project)):'')+'</div>';
- return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(project.start_date)+' to '+escape(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+projectTeam(project)+'<div class="project-toolbar"><button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'</div><div class="delete-project"><button type="button" class="delete-trigger" data-delete-dialog aria-haspopup="dialog">Delete project</button><dialog class="delete-dialog" aria-labelledby="delete-title-'+project.id+'"><h2 id="delete-title-'+project.id+'">Delete '+escape(project.title)+'?</h2><p>This permanently deletes this project and its assignments, drafts and submitted links.</p><form data-action="deleteProject"><input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"')+'<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="confirm-delete" disabled>Delete permanently</button></div></form></dialog></div></section>';
+ return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(project.start_date)+' to '+escape(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+projectTeam(project)+'<div class="project-toolbar"><button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'</div>'+projectPostTasks(project)+'<div class="delete-project"><button type="button" class="delete-trigger" data-delete-dialog aria-haspopup="dialog">Delete project</button><dialog class="delete-dialog" aria-labelledby="delete-title-'+project.id+'"><h2 id="delete-title-'+project.id+'">Delete '+escape(project.title)+'?</h2><p>This permanently deletes this project and its assignments, drafts and submitted links.</p><form data-action="deleteProject"><input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"')+'<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="confirm-delete" disabled>Delete permanently</button></div></form></dialog></div></section>';
 }
 function projectDates(project){
  const {start_date:start,end_date:end}=project;
@@ -369,7 +464,7 @@ function campaigns(){
  const search='<label class="project-search">Find a project<input type="search" data-project-search placeholder="Search by project name"></label>';
  const board=state.campaigns.map(project=>{
   const meta=projectDates(project);
-  return '<details class="project-record" data-record="'+escape(project.title.toLowerCase())+'"><summary><span><strong>'+escape(project.title)+'</strong>'+meta+'</span><span class="record-count">'+(project.stopped?'Stopped &middot; ':'')+projectApproved(project)+'</span></summary>'+projectCard(project)+'</details>';
+  return '<details class="project-record" data-project-id="'+project.id+'" data-record="'+escape(project.title.toLowerCase())+'"><summary><span><strong>'+escape(project.title)+'</strong>'+meta+'</span><span class="record-count">'+(project.stopped?'Stopped &middot; ':'')+projectApproved(project)+'</span></summary>'+projectCard(project)+'</details>';
  }).join('');
  return create+'<section class="project-catalog">'+search+'<div class="project-records">'+board+'</div><p data-empty-projects '+(board?'hidden':'')+'>No projects found.</p></section>';
 
@@ -404,27 +499,26 @@ function linkAssignments(){
 let assignmentProject='';
 let assignmentMember='';
 let assignmentStatus='Approved';
-function reviewDecision(action,id,status){
- const choices=['Approved','Changes requested','Rejected'].filter(value=>value!==status);
+function reviewDecision(action,id,status,deleted=false){
+ const choices=['Approved','Changes requested','Rejected'].filter(value=>value!==status&&!(deleted&&value==='Changes requested'));
  return form(action,'<input type="hidden" name="submission" value="'+id+'"><select required name="status" aria-label="New status"><option value="">Choose status</option>'+options(choices,x=>x,x=>x)+'</select><input hidden disabled name="feedback" maxlength="1500" aria-label="Feedback" placeholder="Required feedback">','Save');
 }
 function assignments(){
  const projects=state.campaigns;
  const project=projects.find(item=>String(item.id)===assignmentProject);
  const projectSelect='<label>Project<select data-assignment-filter="project"><option value="">All projects</option>'+projects.map(item=>'<option value="'+item.id+'" '+(String(item.id)===assignmentProject?'selected':'')+'>'+escape(item.title)+'</option>').join('')+'</select></label>';
- const tasks=(state.engagementTasks||[]).filter(task=>(!assignmentProject||String(task.campaign)===assignmentProject));
+ const tasks=reviewablePosts(assignmentProject);
  const members=[...new Map([...tasks,...state.tasks.filter(task=>!assignmentProject||String(task.campaign)===assignmentProject)].map(task=>[task.member,task.name])).entries()];
  const memberSelect='<label>Member<select data-assignment-filter="member"><option value="">All members</option>'+members.map(([id,name])=>'<option value="'+id+'" '+(String(id)===assignmentMember?'selected':'')+'>'+escape(name)+'</option>').join('')+'</select></label>';
  const statusSelect='<label>Status<select data-assignment-filter="status">'+['Approved','Submitted','Changes requested','Rejected','All statuses'].map(value=>'<option '+(value===assignmentStatus?'selected':'')+'>'+value+'</option>').join('')+'</select></label>';
- const taskIds=new Set(tasks.filter(task=>!assignmentMember||String(task.member)===assignmentMember).map(task=>task.id));
- const proofs=(state.engagementSubmissions||[]).filter(proof=>taskIds.has(proof.task));
+ const proofs=state.engagementSubmissions.filter(proof=>(!assignmentProject||String(proof.campaign)===assignmentProject)&&(!assignmentMember||String(proof.member)===assignmentMember));
  const approved=proofs.filter(proof=>proof.status==='Approved').length;
  const rows=proofs.filter(proof=>assignmentStatus==='All statuses'||proof.status===assignmentStatus).sort((a,b)=>b.created.localeCompare(a.created)||b.id-a.id).map(proof=>{
   const mode=engagementMode(proof);
   const link=(mode==='link'||mode==='both')&&proof.link?'<a href="'+escape(proof.link)+'" target="_blank" rel="noopener noreferrer">Open link</a>':'';
   const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+proof.id+'&portal=admin" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
-  const decision=reviewDecision('reviewEngagement',proof.id,proof.status);
-  return '<tr><td>'+escape(proof.campaignTitle)+'</td><td>'+escape(proof.title)+'</td><td>'+escape(proof.name)+'</td><td>'+platformChip(proof.portal)+'</td><td>'+badge(proof.status)+'</td><td>'+link+' '+image+'</td><td>'+decision+'</td></tr>';
+  const decision=reviewDecision('reviewEngagement',proof.id,proof.status,proof.task_deleted);
+  return '<tr><td>'+escape(proof.campaignTitle)+'</td><td>'+reviewedTaskTitle(proof)+'</td><td>'+escape(proof.name)+'</td><td>'+platformChip(proof.portal)+'</td><td>'+badge(proof.status)+'</td><td>'+link+' '+image+'</td><td>'+decision+'</td></tr>';
  }).join('');
  const table=rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Project</th><th>Task</th><th>Member</th><th>Platform</th><th>Status</th><th>Proof</th><th>Change status</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No task submissions match these filters.');
  const summary='<section class="panel"><div class="assignment-filters">'+projectSelect+memberSelect+statusSelect+'</div><div class="assignment-summary"><p><strong>'+approved+' approved</strong> &middot; '+proofs.length+' task submissions</p><button type="button" class="secondary" data-member-report '+(assignmentMember?'':'disabled title="Select a member first"')+'>Download member breakdown (.xlsx)</button></div>'+table+'</section>';
@@ -485,9 +579,8 @@ function teamMonthlyProgress(){
  const projectIds=new Set(state.campaigns.map(project=>project.id));
  const assigned=tasks=>new Set(tasks.filter(task=>projectIds.has(task.campaign)&&String(task.member)===String(state.user.id)).map(task=>task.id));
  const links=assigned(state.tasks);
- const tasks=assigned(state.engagementTasks||[]);
  const approvedLinks=state.submissions.filter(item=>item.status==='Approved'&&links.has(item.task)).length;
- const approvedProofs=(state.engagementSubmissions||[]).filter(item=>item.status==='Approved'&&tasks.has(item.task)).length;
+ const approvedProofs=state.engagementSubmissions.filter(item=>item.status==='Approved'&&item.member===state.user.id&&projectIds.has(item.campaign)).length;
  const total=panel('Total approved across all projects','<strong class="salary-amount">'+(approvedLinks+approvedProofs)+'</strong><p>'+approvedLinks+' approved links &middot; '+approvedProofs+' approved task submissions</p>');
  return total+state.campaigns.map(project=>panel(escape(project.title),projectDates(project)+'<p>'+projectApproved(project,state.user.id)+'</p>')).join('');
 }
@@ -497,8 +590,7 @@ function myProjects(){
   let progress=projectApproved(project,state.user.id);
   if(project.taskBased){
    const tasks=(state.engagementTasks||[]).filter(task=>task.campaign===project.id && !task.urgent_deadline);
-   const proofs=state.engagementSubmissions||[];
-   const projectProofs=proofs.filter(proof=>tasks.some(task=>task.id===proof.task));
+   const projectProofs=postProofs(project,state.user.id).filter(proof=>!proof.urgent_deadline);
    const approved=projectProofs.filter(proof=>proof.status==='Approved').length;
    const activeTasks=tasks.filter(task=>taskWindowOpen(task,project));
    const remaining=activeTasks.reduce((count,task)=>count+Math.max(0,task.submission_limit-projectProofs.filter(proof=>proof.task===task.id).length),0);
@@ -910,6 +1002,8 @@ async function load() {
 document.addEventListener('click',async event=>{
  const target=event.target.closest('button');
  if (!target) return;
+ if(target.dataset.editTask){openTaskEditor(Number(target.dataset.editTask));return;}
+ if(target.dataset.deleteTask){confirmTaskDeletion(Number(target.dataset.deleteTask));return;}
  if(target.dataset.teamPage){teamPage+=Number(target.dataset.teamPage);document.querySelector('#team-results').innerHTML=directoryRows();return;}
  if(target.dataset.report||target.hasAttribute('data-salary-sheet')||target.hasAttribute('data-member-report')){
   target.disabled=true;target.setAttribute('aria-busy','true');
@@ -1031,7 +1125,13 @@ app.addEventListener('submit',async event=>{
  if(action==='editProject'||action==='campaigns'){data.portalLimits=Object.fromEntries(Array.from(form.querySelectorAll('[data-plan-limit]:enabled'),el=>[el.dataset.planLimit,el.value]));data.taskBased=Boolean(form.elements.taskBased?.checked);if(data.taskBased)data.portalLimits={};}
  if(action==='memberAccess')data.active=data.active==='true';
  if(action==='submitBatch')data.rows=Array.from(form.querySelector('tbody').rows,row=>({link:row.querySelector('input').value,portal:row.querySelector('select').value}));
- if(action==='engagementTask')data.members=fields.getAll('members');
+ if(action==='engagementTask'||action==='editEngagementTask'){
+  // Locked fields and checked assignees with proofs are disabled in the editor.
+  data.members=Array.from(form.querySelectorAll('[name=members]:checked'),box=>box.value);
+  data.portal=form.elements.portal.value;
+  data.submissionMode=form.elements.submissionMode.value;
+  if(data.urgentDeadline)data.endDate=data.urgentDeadline.slice(0,10);
+ }
  if(action==='submitEngagement'||action==='editEngagement'){const file=form.elements.screenshotFile?.files?.[0];if(file){if(file.size>2*1024*1024){message('Screenshot must be 2 MB or smaller.');return;}data.screenshot=await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>resolve('');reader.readAsDataURL(file);});if(!data.screenshot){message('Could not read the screenshot.');return;}}delete data.screenshotFile;}
  if(action==='tasks'){
   data.platforms=fields.getAll('platforms');
@@ -1043,13 +1143,28 @@ app.addEventListener('submit',async event=>{
  message('');
  try {
   if(action==='submitBatch'){await flushDraft();form.inert=true;}
-  await request(action,data);
-  if(action==='deleteProject')form.closest('dialog').close();
+  const result=await request(action,data);
+  if(['deleteProject','editEngagementTask','deleteEngagementTask'].includes(action))form.closest('dialog').close();
   if(action==='submitBatch'){try{localStorage.removeItem(draftKey(data.project));}catch{}}
 
   await load();
-  message(action==='teamGroup'?'Team group saved.':action==='deleteTeamGroup'?'Team group deleted.':action==='engagementTask'?'Task assigned.':action==='submitEngagement'?'Task evidence submitted for review.':action==='editEngagement'?'Task submission updated and sent for review.':action==='reviewEngagement'?'Task review saved.':action==='submitBatch'?(data.rows.length===1?'Link submitted for review.':data.rows.length+' links submitted for review.'):action==='editLink'?'Link updated.':action==='review'?'Review saved.':action==='members'?'Google access saved.':'Saved.');
- } catch(error){if(error.status===401)await load();if(action==='deleteProject')form.querySelector('.delete-error').textContent=error.message;message(error.message);}
+  if(result.taskKey&&tab==='Projects'){
+   const project=app.querySelector('[data-project-id="'+Number(data.campaign)+'"]');
+   const task=state?.engagementTasks.find(t=>t.campaign===Number(data.campaign)&&t.task_key===result.taskKey);
+   if(project){
+    project.open=true;
+    const focusTarget=task?'[data-edit-task="'+task.id+'"]':'[data-edit-task]';
+    (project.querySelector(focusTarget)||project.querySelector('summary')).focus();
+   }
+  }
+  if(action==='deleteEngagementTask'){message('Task deleted.');return;}
+  message(action==='teamGroup'?'Team group saved.':action==='deleteTeamGroup'?'Team group deleted.':action==='engagementTask'?'Task assigned.':action==='editEngagementTask'?'Task updated.':action==='submitEngagement'?'Task evidence submitted for review.':action==='editEngagement'?'Task submission updated and sent for review.':action==='reviewEngagement'?'Task review saved.':action==='submitBatch'?(data.rows.length===1?'Link submitted for review.':data.rows.length+' links submitted for review.'):action==='editLink'?'Link updated.':action==='review'?'Review saved.':action==='members'?'Google access saved.':'Saved.');
+ } catch(error){
+  if(error.status===401)await load();
+  const alert=form.querySelector('.delete-error,.task-edit-error');
+  if(alert&&form.isConnected)alert.textContent=error.message;
+  else message(error.message);
+ }
  finally{pending=false;button.disabled=false;form.inert=false;}
 });
 load();

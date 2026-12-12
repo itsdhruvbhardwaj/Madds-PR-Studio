@@ -191,6 +191,52 @@ tr[data-staff][hidden],.platform-picker[hidden],.platform-picker label[hidden] {
 .engagement-members{display:flex;flex-wrap:wrap;gap:.7rem 1rem}
 .engagement-members label{display:flex;align-items:center;gap:.35rem;font-weight:500}
 .engagement-members input{width:1rem;min-height:0}
+.project-post-tasks{margin-top:1.25rem}
+.project-post-tasks ul{list-style:none;padding:0;margin:.75rem 0;display:grid;gap:.6rem}
+.project-post-tasks li{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:.65rem 1rem;align-items:center;border:1px solid var(--line);border-radius:.85rem;padding:.85rem 1rem}
+.project-post-tasks strong,.project-post-tasks small{display:block;overflow-wrap:anywhere}
+.project-post-tasks small,.task-assignment-info{color:var(--muted);font-size:.85rem;line-height:1.5}
+body.team-theme .post-task-actions button.secondary{min-height:2.75rem;white-space:nowrap;box-shadow:none}
+.post-task-actions{display:flex;gap:.5rem}
+body.team-theme .post-task-actions button[data-delete-task],body.team-theme .task-delete-dialog button.confirm-delete{
+ color:var(--rose);background:transparent;border-color:var(--line);box-shadow:none
+}
+body.team-theme .post-task-actions button[data-delete-task]:hover,body.team-theme .task-delete-dialog button.confirm-delete:hover{border-color:var(--rose)}
+.task-delete-dialog h2{margin:0}
+.task-delete-dialog .delete-error{color:var(--rose);margin:0}
+.task-delete-dialog .dialog-actions button{min-height:2.75rem}
+.task-editor{width:min(38rem,calc(100% - 1.5rem));max-width:none;max-height:90dvh;overflow:hidden;border-radius:1rem;padding:clamp(1rem,3vw,1.5rem)}
+.task-editor[open],.task-editor form{display:flex;flex-direction:column;min-height:0}
+.task-editor::backdrop{background:#070c18aa}
+.task-editor>h2{margin:0;outline:none}
+.task-editor>p{margin:.25rem 0 1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.task-editor-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;overflow-y:auto;overscroll-behavior:contain;padding:.35rem;margin:-.35rem}
+.task-field-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;gap:1rem}
+.task-field-pair label,.task-field-pair input,.task-editor fieldset{min-width:0}
+.task-editor fieldset{border:1px solid var(--line);border-radius:.65rem;margin:0;padding:.85rem}
+.task-editor .engagement-members{max-height:10rem;overflow:auto}
+.task-editor .engagement-members label{min-height:2rem;overflow-wrap:anywhere}
+.task-editor small{color:var(--muted);line-height:1.45}
+.task-editor :is([readonly],select:disabled){color:var(--muted);cursor:default}
+.team-theme .task-editor .task-edit-error{margin:0;color:var(--rose)}
+.task-edit-error:empty{display:none}
+.task-editor .dialog-actions{flex:none;padding-top:1rem;border-top:1px solid var(--line)}
+.task-editor .dialog-actions button{min-height:2.75rem}
+@media(max-width:1050px){
+ .project-post-tasks li{grid-template-columns:auto minmax(0,1fr) auto;gap:.25rem .75rem}
+ .project-post-tasks .task-platform-mark,.post-task-actions{grid-row:1/3}
+ .post-task-actions{grid-column:3}
+ .task-assignment-info{grid-column:2}
+}
+@media(max-width:680px){
+ .project-post-tasks li{grid-template-columns:auto minmax(0,1fr);padding:.75rem}
+ .post-task-actions{grid-column:1/-1;grid-row:auto;margin-top:.5rem;flex-wrap:wrap}
+ .post-task-actions button,.task-delete-dialog .dialog-actions button{flex:1;padding-inline:.4rem}
+}
+@media(max-width:560px){
+ .task-field-pair{grid-template-columns:minmax(0,1fr)}
+ .task-editor .dialog-actions button{flex:1;padding-inline:.4rem}
+}
 .evidence-preview{display:block;width:min(15rem,100%);max-height:12rem;object-fit:contain;object-position:left center;border:1px solid var(--line);border-radius:.55rem;margin:.4rem 0;background:#111}
 .engagement-submission{display:grid;justify-items:start;gap:.4rem;padding:.65rem 0}
 .engagement-review td{vertical-align:top}
@@ -478,7 +524,9 @@ html[data-theme=dark] body.team-theme .team-group-create>summary,html[data-theme
 html[data-theme=dark] body.team-theme .workspace-table th,html[data-theme=dark] body.team-theme .team-directory th{background:#1c2633;color:#dce9f8;border-color:#344153}
 html[data-theme=dark] body.team-theme .workspace-table td,html[data-theme=dark] body.team-theme .team-directory td{background:#11151d;color:#e4ecf6;border-color:#344153}
 html[data-theme=dark] body.team-theme .workspace-table td:first-child,html[data-theme=dark] body.team-theme .team-directory td:first-child{background:#1a2330;color:#f2f7ff}
-html[data-theme=dark] body.team-theme .engagement-task,html[data-theme=dark] body.team-theme .proof-row,html[data-theme=dark] body.team-theme .platform-tile,html[data-theme=dark] body.team-theme .submission-desk,html[data-theme=dark] body.team-theme .engagement-progress-summary>div:nth-child(n),html[data-theme=dark] body.team-theme .task-project-summary{background:#151b25;color:#e7effa;border-color:#344153}
+html[data-theme=dark] body.team-theme .engagement-task,html[data-theme=dark] body.team-theme .proof-row,html[data-theme=dark] body.team-theme .platform-tile,html[data-theme=dark] body.team-theme .engagement-progress-summary>div:nth-child(n),html[data-theme=dark] body.team-theme .task-project-summary{background:#151b25;color:#e7effa;border-color:#344153}
+html[data-theme=dark] body.team-theme .engagement-task{box-shadow:0 6px 20px #0002}
+html[data-theme=dark] body.team-theme .task-proof-area{border-color:var(--line)}
 html[data-theme=dark] body.team-theme .submission-history>summary,html[data-theme=dark] body.team-theme .engagement-another>summary,html[data-theme=dark] body.team-theme .engagement-edit>summary{background:#1b2736;color:#9ccfff}
 html[data-theme=dark] body.team-theme .status-row-approved{background:#142b24}html[data-theme=dark] body.team-theme .status-row-rejected,html[data-theme=dark] body.team-theme .status-row-changes-requested{background:#302127}
 html[data-theme=dark] body.team-theme .create-project fieldset,html[data-theme=dark] body.team-theme .project-actions fieldset,html[data-theme=dark] body.team-theme .project-setup .setup-platforms .portal-setting,html[data-theme=dark] body.team-theme .setup-team,html[data-theme=dark] body.team-theme .setup-footer .staffing{background:#171d27;color:#eaf1fa;border-color:#344153}
