@@ -44,6 +44,7 @@ const portals = {
  Careers360: ['careers360.com'], Shiksha: ['shiksha.com'],
  CollegeDekho: ['collegedekho.com'], LinkedIn: ['linkedin.com'], Other: [],
 };
+const selectablePortals=Object.keys(portals).filter(name=>!['Other','Careers360','CollegeDekho'].includes(name));
 function fail(message, status = 400) { throw Object.assign(new Error(message), { status }); }
 function field(value, label, max = 160) {
  const text = typeof value === 'string' ? value.trim() : '';
@@ -336,8 +337,9 @@ async function allocateRoster(id,selections){
  const available=await memberAvailability(plan.start_date,plan.end_date,id);
  const shares=[];
  for(const row of roster){
+  if(plan.task_based)continue;
   const pick=selections?.[row.member]??(row.platforms?JSON.parse(row.platforms):limits.map(p=>p.portal));
-  if(!Array.isArray(pick)||!pick.length||pick.some(p=>!limits.some(l=>l.portal===p)))fail('Select at least one enabled project platform for each member.');
+  if(!Array.isArray(pick)||!pick.length||pick.some(p=>!limits.some(l=>l.portal===p))){const member=await get('SELECT name FROM users WHERE id=?',row.member);fail('Select at least one enabled project platform for '+(member?.name||'this member')+'.');}
   await run('UPDATE project_members SET platforms=? WHERE campaign=? AND member=?',JSON.stringify([...new Set(pick)]),id,row.member);
   if(plan.duration_target==null)continue;
   const daily=limits.filter(limit=>pick.includes(limit.portal)).reduce((sum,limit)=>sum+limit.daily_limit,0);
@@ -490,11 +492,10 @@ const mutations = {
  async campaigns(data) {
   validateProjectDates(data.start,data.end,indiaDay());
   const project=await get('INSERT INTO campaigns(client,title,brief) VALUES(?,?,?) RETURNING id','',field(data.title,'Project'),field(data.brief,'Brief',3000));
-  await savePlatforms(project.id,data.portalLimits);
-  await run('UPDATE campaigns SET platform_plan=1,start_date=?,end_date=? WHERE id=?',data.start,data.end,project.id);
+  if(data.taskBased!==true&&data.taskBased!=='true')await savePlatforms(project.id,data.portalLimits);
+  await run('UPDATE campaigns SET platform_plan=?,start_date=?,end_date=? WHERE id=?',(data.taskBased===true||data.taskBased==='true')?0:1,data.start,data.end,project.id);
   if(data.members?.length)await addProjectMembers({campaign:project.id,members:data.members});
   const taskBased=data.taskBased===true||data.taskBased==='true';
-  if(!taskBased&&(data.target===''||data.target==null))fail('Enter the required link target or choose task-based work.');
   await run('UPDATE campaigns SET duration_target=?,working_days=?,task_based=?,pay_paise=? WHERE id=?',null,null,taskBased?1:0,taskBased?payRate(data.projectPay):null,project.id);
   await allocateRoster(project.id,data.memberPlatforms);
   await validateDurationStaffing(project.id);
@@ -510,8 +511,8 @@ const mutations = {
   const taskBased=data.taskBased===true||data.taskBased==='true';
   await run('DELETE FROM monthly_targets WHERE campaign=? AND month=?',id,data.month);
   await run('UPDATE campaigns SET duration_target=NULL,task_based=?,pay_paise=? WHERE id=?',taskBased?1:0,taskBased?payRate(data.projectPay):null,id);
-  await savePlatforms(id,data.portalLimits);
-  await run('UPDATE campaigns SET platform_plan=1 WHERE id=?',id);
+  if(!taskBased)await savePlatforms(id,data.portalLimits);
+  await run('UPDATE campaigns SET platform_plan=? WHERE id=?',taskBased?0:1,id);
   for(const member of new Set(data.removeMembers||[])){
    const pending=await get("SELECT id FROM tasks WHERE campaign=? AND member=? AND status IN ('Submitted','Changes requested') LIMIT 1",id,Number(member));
    if(pending)fail('Finish reviewing this member’s pending links before removing them.',409);
@@ -530,7 +531,7 @@ const mutations = {
   data.due??=data.endDate;
   const title=field(data.title,'Task name',160);
   const portal=field(data.portal,'Platform');
-  if(!['Instagram','YouTube'].includes(portal))fail('Choose Instagram or YouTube.');
+  if(!Object.hasOwn(portals,portal)||['Other','Careers360','CollegeDekho'].includes(portal))fail('Choose a supported task platform.');
   const taskPay=payRate(data.taskPay);
   const submissionLimit=Number(data.submissionLimit);
   if(!Number.isSafeInteger(submissionLimit)||submissionLimit<1||submissionLimit>1000000)fail('Enter a task limit between 1 and 1,000,000.');
@@ -549,12 +550,6 @@ const mutations = {
   if(!selected.length)fail('Select at least one project member.');
   const roster=await all('SELECT p.member FROM project_members p JOIN users u ON u.id=p.member WHERE p.campaign=? AND u.active=1',project);
   if(selected.some(member=>!roster.some(row=>row.member===member)))fail('Choose active members assigned to this project.');
-  const platform=await get('SELECT daily_limit FROM portal_limits WHERE campaign=? AND portal=?',project,portal);
-  if(!platform)fail('Add this platform to the project and set its daily limit before assigning a task.');
-  for(const member of selected){
-   const assignment=await get('SELECT platforms FROM project_members WHERE campaign=? AND member=?',project,member);
-   if(assignment?.platforms&&!JSON.parse(assignment.platforms).includes(portal))fail('Assign '+portal+' to every selected member in project settings.');
-  }
   const key=randomBytes(16).toString('hex');
   for(const member of selected)await run('INSERT INTO engagement_tasks(campaign,task_key,member,title,portal,target_url,due,submission_mode,submission_limit,urgent_deadline,start_date,end_date,pay_paise) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',project,key,member,title,portal,targetUrl,data.due,submissionMode,submissionLimit,data.urgentDeadline||null,startDate,endDate,taskPay);
  },
@@ -566,10 +561,7 @@ const mutations = {
   const now=indiaDay();
   if((dates.start_date&&now<dates.start_date)||(dates.end_date&&now>dates.end_date)||(task.start_date&&now<task.start_date)||(task.end_date&&now>task.end_date)||(task.urgent_deadline&&Date.now()>Date.parse(task.urgent_deadline+':00+05:30')))fail('This task is outside its submission window.',409);
   if(!['Assigned','Changes requested','Submitted','Approved','Rejected'].includes(task.status))fail('This task is not open for submissions.',409);
-  const assignment=await get('SELECT platforms FROM project_members WHERE campaign=? AND member=?',task.campaign,user.id);
-  const platform=await get('SELECT daily_limit FROM portal_limits WHERE campaign=? AND portal=?',task.campaign,task.portal);
-  if(!assignment||!platform)fail('You are no longer assigned to this project platform.',403);
-  if(assignment.platforms&&!JSON.parse(assignment.platforms).includes(task.portal))fail('This platform is no longer assigned to you.',403);
+  if(!await get('SELECT member FROM project_members WHERE campaign=? AND member=?',task.campaign,user.id))fail('You are no longer assigned to this project.',403);
   const usage=await get('SELECT COUNT(*) AS total FROM engagement_submissions WHERE task=?',task.id);
   if(Number(usage.total)>=task.submission_limit)fail('You have used all submissions for this task.',409);
   const proof=data.preparedProof||await engagementProof(task,data);
@@ -760,7 +752,7 @@ const mutations = {
  },
 };
 const files = {
- '/': ['index.html','text/html'], '/team': ['index.html','text/html'], '/admin': ['index.html','text/html'], '/app.js':['app.js','text/javascript'], '/style.css':['style.css','text/css'], '/headername.webp':['headername.webp','image/webp'], '/Icon5.webp':['Icon5.webp','image/webp'], '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'], '/service-worker.js':['service-worker.js','text/javascript']
+ '/': ['index.html','text/html'], '/team': ['index.html','text/html'], '/admin': ['index.html','text/html'], '/app.js':['app.js','text/javascript'], '/style.css':['style.css','text/css'], '/headername.webp':['headername.webp','image/webp'], '/Icon5.webp':['Icon5.webp','image/webp'], '/icon-192.png':['icon-192.png','image/png'], '/icon-512.png':['icon-512.png','image/png'], '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'], '/service-worker.js':['service-worker.js','text/javascript']
 };
 const server = createServer(async (req,res) => {
  res.setHeader('X-Content-Type-Options','nosniff');

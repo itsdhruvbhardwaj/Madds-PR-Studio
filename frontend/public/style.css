@@ -681,6 +681,19 @@ html[data-theme=dark] body.team-theme .platform-youtube .task-post-action .socia
 @media(max-width:640px){.task-card-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.task-card-facts>span{min-width:0}.task-card-facts>span:last-child{grid-column:1/-1}.engagement-task .task-post-action,.submission-desk .engagement-task .task-post-action{width:100%;justify-content:flex-start}.task-card-header{gap:.65rem}}
 button:disabled{cursor:not-allowed}
 button[aria-busy=true]:disabled{cursor:progress}
+form:has(input[name="taskBased"]:checked) [data-member-platforms]{display:none}
+[data-project-platforms][hidden]{display:none!important}
+/* Project actions stay neutral until a disclosure is opened. */
+body.team-theme .project-toolbar>button,body.team-theme .project-toolbar>.project-actions>form>button,body.team-theme .project-toolbar>.project-actions>details:not([open])>summary,
+body.team-theme .project-toolbar>button:hover,body.team-theme .project-toolbar>.project-actions>form>button:hover,body.team-theme .project-toolbar>.project-actions>details:not([open])>summary:hover{
+ background:transparent;color:var(--ink);border:1px solid var(--line);box-shadow:none;
+}
+body.team-theme .project-toolbar .project-actions>details[open]>summary{background:var(--wash);color:var(--accent);border-color:var(--accent)}
+html[data-theme=dark] body.team-theme .project-toolbar>button,html[data-theme=dark] body.team-theme .project-toolbar>.project-actions>form>button,html[data-theme=dark] body.team-theme .project-toolbar>.project-actions>details:not([open])>summary,
+html[data-theme=dark] body.team-theme .project-toolbar>button:hover,html[data-theme=dark] body.team-theme .project-toolbar>.project-actions>form>button:hover,html[data-theme=dark] body.team-theme .project-toolbar>.project-actions>details:not([open])>summary:hover{
+ background:transparent;color:#dbe6f4;border-color:#405066;box-shadow:none;
+}
+html[data-theme=dark] body.team-theme .project-toolbar .project-actions>details[open]>summary{background:#17365b;color:#cce8ff;border-color:#3697e4}
 /* Inactive navigation remains visually neutral even when hovered or pressed. */
 body.team-theme #workspace-sidebar nav button:not([aria-current=page]):is(:hover,:active,:focus){background:transparent;border-color:transparent;box-shadow:none}
 html[data-theme=dark] body.team-theme #workspace-sidebar nav button:not([aria-current=page]):is(:hover,:active,:focus){background:transparent;border-color:transparent;box-shadow:none}

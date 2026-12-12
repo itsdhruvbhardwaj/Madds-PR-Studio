@@ -7,6 +7,7 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env backend/server.mjs",
+    "dev": "node --watch --env-file-if-exists=.env backend/server.mjs",
     "check": "node --check backend/database.mjs && node --check backend/server.mjs && node --check frontend/public/app.js"
   },
   "dependencies": {

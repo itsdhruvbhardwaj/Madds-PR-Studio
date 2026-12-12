@@ -1,4 +1,4 @@
-const CACHE = 'madds-pr-shell-v2';
+const CACHE = 'madds-pr-shell-v3';
 const SHELL = ['/', '/app.js', '/style.css', '/Icon5.webp', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', event => {
