@@ -600,6 +600,10 @@ html[data-theme=dark] body.team-theme .project-toolbar>.project-actions>details>
 /* Keep the submissions workspace stable as projects change. */
 .workspace-panels .submission-desk{width:100%;max-width:none;margin-inline:0}
 .workspace-panels .submission-desk>.panel{width:100%}
+.workspace-panels .submission-desk>.panel,
+.submission-desk .engagement-task,
+.submission-desk .project-insights,
+.submission-desk .submission-limits{border-radius:1rem;overflow:hidden;background-clip:padding-box}
 @media(min-width:761px){
  .workspace-panels .submission-desk .desk-context{grid-template-columns:minmax(18rem,34rem) minmax(0,1fr)}
  .workspace-panels .submission-desk .desk-context p{max-width:none}
@@ -649,9 +653,31 @@ html[data-theme=dark] body.team-theme .task-platform-mark{background:#243244;col
 html[data-theme=dark] body.team-theme .task-platform-name{color:#a5d9ff}
 html[data-theme=dark] body.team-theme .task-card-facts>span{background:#1b2736;color:#e7effa;border-color:#344153}
 html[data-theme=dark] body.team-theme .task-card-facts strong{color:#a8b9ce}
+/* Navigation marks the current page only; hovering another page does not select it. */
+body.team-theme .workspace-rail nav button:not([aria-current=page]):hover{background:transparent;border-color:transparent;box-shadow:none}
+html[data-theme=dark] body.team-theme .workspace-rail nav button:not([aria-current=page]):hover{background:transparent;border-color:transparent;box-shadow:none}
+/* Shared admin and team navigation: desktop icon rail, mobile sliding drawer. */
+@media(min-width:761px){
+ #app .team-workspace:has(#workspace-sidebar){transition:grid-template-columns .24s ease;grid-template-columns:14rem minmax(0,1fr)}
+ #app .team-workspace.sidebar-collapsed:has(#workspace-sidebar){grid-template-columns:4.5rem minmax(0,1fr)}
+ #workspace-sidebar{width:100%;transition:padding .24s ease}
+ #workspace-sidebar.is-collapsed{padding-inline:.55rem}
+ #workspace-sidebar.is-collapsed .rail-title,#workspace-sidebar.is-collapsed .nav-label,#workspace-sidebar.is-collapsed .mobile-portal-link{display:none}
+ #workspace-sidebar.is-collapsed nav button{justify-content:center;padding-inline:0}
+ #workspace-sidebar.is-collapsed nav button svg{width:21px;height:21px}
+}
+@media(max-width:760px){
+ body.team-theme #workspace-sidebar{display:block!important;position:fixed;top:3.5rem;left:0;bottom:0;z-index:32;width:min(19rem,85vw);max-height:none;min-height:0;overflow-y:auto;padding:1rem .75rem;border-right:1px solid var(--line);border-radius:0;transform:translateX(-105%);visibility:hidden;pointer-events:none;transition:transform .24s ease,visibility .24s}
+ body.team-theme.mobile-menu-open #workspace-sidebar{transform:translateX(0);visibility:visible;pointer-events:auto}
+ body.team-theme #workspace-backdrop{display:block;position:fixed;inset:3.5rem 0 0;z-index:31;width:100%;height:auto;min-height:0;padding:0;border:0;border-radius:0;background:#000a;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .24s ease,visibility .24s}
+ body.team-theme.mobile-menu-open #workspace-backdrop{opacity:1;visibility:visible;pointer-events:auto}
+}
+@media(prefers-reduced-motion:reduce){#app .team-workspace:has(#workspace-sidebar),#workspace-sidebar,body.team-theme #workspace-backdrop{transition:none}}
 html[data-theme=dark] body.team-theme .engagement-task .task-post-action{background:#1b3047;border-color:#43678e;color:#c8e7ff!important}
 html[data-theme=dark] body.team-theme .platform-instagram .task-platform-mark,html[data-theme=dark] body.team-theme .platform-instagram .task-platform-name{color:#f5a5d2}
 html[data-theme=dark] body.team-theme .platform-youtube .task-platform-mark,html[data-theme=dark] body.team-theme .platform-youtube .task-platform-name{color:#ffaaa9}
 html[data-theme=dark] body.team-theme .platform-instagram .task-post-action .social-logo{color:#f5a5d2}
 html[data-theme=dark] body.team-theme .platform-youtube .task-post-action .social-logo{color:#ffaaa9}
 @media(max-width:640px){.task-card-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.task-card-facts>span{min-width:0}.task-card-facts>span:last-child{grid-column:1/-1}.engagement-task .task-post-action,.submission-desk .engagement-task .task-post-action{width:100%;justify-content:flex-start}.task-card-header{gap:.65rem}}
+button:disabled{cursor:not-allowed}
+button[aria-busy=true]:disabled{cursor:progress}

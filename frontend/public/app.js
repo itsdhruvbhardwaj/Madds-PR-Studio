@@ -823,14 +823,23 @@ let menuOpen=!narrowWorkspace.matches;
 function setWorkspaceMenu(open){
  menuOpen=open;
  menuButton.setAttribute('aria-expanded',String(open));
+ menuButton.setAttribute('aria-label',open?'Collapse workspace navigation':'Expand workspace navigation');
  const sidebar=document.querySelector('#workspace-sidebar');
- if(sidebar)sidebar.hidden=!open;
+ if(sidebar){
+  sidebar.classList.toggle('is-collapsed',!open);
+  sidebar.inert=narrowWorkspace.matches&&!open;
+  sidebar.setAttribute('aria-label',open?'Workspace navigation':'Collapsed workspace navigation');
+  sidebar.parentElement.classList.toggle('sidebar-collapsed',!open);
+ }
  document.body.classList.toggle('mobile-menu-open',open&&narrowWorkspace.matches);
 }
 menuButton.addEventListener('click',()=>setWorkspaceMenu(!menuOpen));
 document.addEventListener('click',event=>{if(event.target.id==='workspace-backdrop')setWorkspaceMenu(false);});
 narrowWorkspace.addEventListener('change',()=>setWorkspaceMenu(!narrowWorkspace.matches));
 document.addEventListener('keydown',event=>{
+ if((event.ctrlKey||event.metaKey)&&!event.shiftKey&&!event.altKey&&event.key.toLowerCase()==='b'&&document.querySelector('#workspace-sidebar')&&!event.target.closest('input,textarea,select,[contenteditable="true"]')){
+  event.preventDefault();setWorkspaceMenu(!menuOpen);return;
+ }
  if(event.key==='Escape'&&menuOpen&&narrowWorkspace.matches&&document.querySelector('#workspace-sidebar')&&!document.querySelector('dialog[open]')){
   setWorkspaceMenu(false);
   menuButton.focus();
@@ -843,7 +852,7 @@ function render() {
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';
  account.innerHTML='<span>'+escape(state.user.name)+'</span><a class="portal-link" href="/">Portals</a><button data-logout class="secondary">Sign out</button>';
- const nav=items.map(item=>'<button data-tab="'+item+'" '+(item===tab?'aria-current="page"':'')+'>'+navigationIcon(item)+item+'</button>').join('');
+ const nav=items.map(item=>'<button data-tab="'+item+'" title="'+item+'" aria-label="'+item+'" '+(item===tab?'aria-current="page"':'')+'>'+navigationIcon(item)+'<span class="nav-label">'+item+'</span></button>').join('');
  app.innerHTML='<div class="team-workspace"><button type="button" id="workspace-backdrop" aria-label="Close navigation" tabindex="-1"></button><aside id="workspace-sidebar" class="workspace-rail"><div class="rail-title">'+role+' workspace</div><nav aria-label="'+role+' workspace">'+nav+'<a class="mobile-portal-link" href="/">Portals</a></nav></aside><div class="workspace-main"><div class="workspace-heading"><h1>'+tab+'</h1></div><div class="workspace-panels">'+views[tab]()+'</div></div></div>';
  setWorkspaceMenu(menuOpen);
  const picker=document.querySelector('#workspace-project');
@@ -904,7 +913,7 @@ document.addEventListener('click',async event=>{
  if (!target) return;
  if(target.dataset.teamPage){teamPage+=Number(target.dataset.teamPage);document.querySelector('#team-results').innerHTML=directoryRows();return;}
  if(target.dataset.report||target.hasAttribute('data-salary-sheet')||target.hasAttribute('data-member-report')){
-  target.disabled=true;
+  target.disabled=true;target.setAttribute('aria-busy','true');
   try{
    const project=state.campaigns.find(p=>String(p.id)===target.dataset.report);
    const memberReport=target.hasAttribute('data-member-report');
@@ -918,7 +927,7 @@ document.addEventListener('click',async event=>{
    document.body.append(link);link.click();link.remove();
    setTimeout(()=>URL.revokeObjectURL(url),60000);
   }catch(error){message(error.message);}
-  finally{target.disabled=false;}
+  finally{target.disabled=false;target.removeAttribute('aria-busy');}
   return;
  }
 
