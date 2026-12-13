@@ -17,6 +17,12 @@ themeToggle.addEventListener('click', () => {
 const account = document.querySelector('#account');
 const notice = document.querySelector('#notice');
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+// Format calendar values as entered. Only UTC submission timestamps need a time-zone conversion.
+function displayDate(value){
+ return String(value??'').replace(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?$/,(_,year,month,day,time)=>
+  day+'/'+month+'/'+year+(time?' '+time:'')
+ ).replace(/^(\d{4})-(\d{2})$/,'$2/$1');
+}
 const options = (items, value, label) => items.map(item=>'<option value="'+escape(value(item))+'">'+escape(label(item))+'</option>').join('');
 let state;
 const selectedRole = location.pathname === '/admin' ? 'admin' : location.pathname === '/team' ? 'team' : null;
@@ -39,6 +45,57 @@ function message(text) { notice.textContent=text; }
 function input(label,name,extra='') {
  return '<label>'+label+'<input name="'+name+'" '+extra+' required></label>';
 }
+// Browser date fields follow the device locale. Keep the native picker and ISO
+// form value, but use the same day-first format for typing and reading.
+function dateField(label,{name,type='date',value='',min='',max='',filter}){
+ const format=type==='month'?'MM/YYYY':type==='date'?'DD/MM/YYYY':'DD/MM/YYYY HH:mm';
+ const attributes=name?'name="'+name+'" required':filter?'data-review-filter="'+filter+'"':'data-salary-month';
+ return '<div class="date-field"><label>'+label+
+  '<input type="text" data-date-text inputmode="numeric" autocomplete="off" placeholder="'+format+'" maxlength="'+format.length+'" value="'+escape(displayDate(value))+'"'+(name?' required':'')+'></label>'+
+  '<span class="date-picker"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 11h18"/></svg>'+
+  '<input type="'+type+'" '+attributes+' tabindex="-1" aria-label="Choose '+escape(label)+'" value="'+escape(value)+'" min="'+escape(min)+'" max="'+escape(max)+'"></span></div>';
+}
+function syncDateField(event){
+ const field=event.target.closest('.date-field');
+ if(!field)return;
+ const text=field.querySelector('[data-date-text]');
+ const picker=field.querySelector('.date-picker input');
+ if(event.target===picker){
+  text.value=displayDate(picker.value);
+  text.setCustomValidity('');
+  return;
+ }
+ if(event.target!==text)return;
+ const format=text.placeholder;
+ const digits=text.value.replace(/\D/g,'');
+ const before=text.value.slice(0,text.selectionStart).replace(/\D/g,'').length;
+ let value='',index=0,caret=0;
+ for(const char of format){
+  if(index>=digits.length)break;
+  value+=/[DMYHm]/.test(char)?digits[index++]:char;
+  if(index===before)caret=value.length;
+ }
+ text.value=value;
+ text.setSelectionRange(caret,caret);
+ const parts=value.split(/[\/ :]/);
+ const type=picker.getAttribute('type');
+ const iso=type==='month'?parts[1]+'-'+parts[0]:
+  parts[2]+'-'+parts[1]+'-'+parts[0]+(type==='datetime-local'?'T'+parts[3]+':'+parts[4]:'');
+ picker.value=value.length===format.length?iso:'';
+ const invalid=value&&(displayDate(picker.value)!==value||(type==='month'&&!/^(0[1-9]|1[0-2])\//.test(value)));
+ text.setCustomValidity(invalid?'Enter a valid '+(type==='month'?'month':'date')+' in '+format+' format.':'');
+ if(event.type!=='change'||picker.name)return;
+ if(!text.reportValidity()||!picker.reportValidity())return;
+ picker.dispatchEvent(new Event('change',{bubbles:true}));
+}
+app.addEventListener('input',syncDateField);
+app.addEventListener('change',syncDateField);
+app.addEventListener('keydown',event=>{
+ if(event.altKey&&event.key==='ArrowDown'&&event.target.matches('[data-date-text]')){
+  const picker=event.target.closest('.date-field').querySelector('.date-picker input');
+  if(picker.showPicker){event.preventDefault();picker.showPicker();}
+ }
+});
 function textarea(label,name,max) {
  return '<label>'+label+'<textarea name="'+name+'" maxlength="'+max+'" required></textarea></label>';
 }
@@ -122,7 +179,7 @@ function history(task,admin){
 }
 function taskCard(task,admin) {
  const submit=!admin&&['Assigned','Changes requested'].includes(task.status) ? form('submit','<input type="hidden" name="task" value="'+task.id+'">'+input('Live URL','link','type="url" maxlength="1800" placeholder="https://"'),'Submit link'):'';
- return '<article class="task platform-task platform-card-'+platformKey(task.portal)+' platform-'+platformKey(task.portal)+'"><div class="task-top"><span>'+escape(task.campaignTitle)+'</span>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+platformChip(task.portal)+' <span class="due-label">Due '+escape(task.due)+'</span>'+(admin?' <span class="task-assignee">'+escape(task.name)+'</span>':'')+'</p><details><summary>Campaign brief</summary><p>'+escape(task.brief)+'</p></details>'+history(task,admin)+submit+'</article>';
+ return '<article class="task platform-task platform-card-'+platformKey(task.portal)+' platform-'+platformKey(task.portal)+'"><div class="task-top"><span>'+escape(task.campaignTitle)+'</span>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+platformChip(task.portal)+' <span class="due-label">Due '+escape(displayDate(task.due))+'</span>'+(admin?' <span class="task-assignee">'+escape(task.name)+'</span>':'')+'</p><details><summary>Campaign brief</summary><p>'+escape(task.brief)+'</p></details>'+history(task,admin)+submit+'</article>';
 }
 const reviewFilters={project:'',platform:'',from:'',until:''};
 let reviewPage=0;
@@ -151,7 +208,7 @@ function reviewQueue(){
  const submissions=state.submissions.filter(s=>s.status==='Submitted' && tasks.has(s.task));
  const platforms=[...new Set([...tasks.values(),...reviewablePosts(reviewFilters.project)].map(t=>t.portal))].sort();
  const platform=reviewSelect('platform','Platform',platforms.map(p=>[p,p]),'All platforms');
- const timeField=(key,label)=>'<label>'+label+' (IST)<input type="datetime-local" data-review-filter="'+key+'" value="'+escape(reviewFilters[key])+'"></label>';
+ const timeField=(key,label)=>dateField(label+' (IST)',{type:'datetime-local',filter:key,value:reviewFilters[key]});
  const filters='<div class="review-filters">'+platform+timeField('from','From')+timeField('until','Through')+'</div>';
  const start=reviewFilters.from?Date.parse(reviewFilters.from+':00+05:30'):-Infinity;
  const end=reviewFilters.until?Date.parse(reviewFilters.until+':00+05:30')+59999:Infinity;
@@ -162,7 +219,7 @@ function reviewQueue(){
  }).sort((a,b)=>b.created.localeCompare(a.created)||b.id-a.id);
  reviewPage=Math.min(reviewPage,Math.max(0,Math.ceil(matches.length/reviewPageSize)-1));
  const offset=reviewPage*reviewPageSize;
- const formatter=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
+ const formatter=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
  const rows=matches.slice(offset,offset+reviewPageSize).map(s=>{
   const task=tasks.get(s.task);
   const decision=form('review','<input type="hidden" name="submission" value="'+s.id+'"><select required name="status" aria-label="Review decision"><option value="">Choose decision</option>'+options(['Approved','Changes requested','Rejected'],x=>x,x=>x)+'</select><input hidden disabled name="feedback" maxlength="1500" aria-label="Feedback" placeholder="Required feedback">','Save');
@@ -175,7 +232,7 @@ function reviewQueue(){
 function engagementReviewQueue(projectId){
  const tasks=reviewablePosts(projectId);
  const groups=[...new Map(tasks.map(t=>[t.task_key,t])).values()];
- const taskOptions=groups.map(t=>'<option value="'+escape(t.task_key)+'" '+(t.task_key===engagementReviewFilters.task?'selected':'')+'>'+reviewedTaskTitle(t)+' &middot; '+escape(t.portal)+' &middot; '+escape(t.due)+'</option>').join('');
+ const taskOptions=groups.map(t=>'<option value="'+escape(t.task_key)+'" '+(t.task_key===engagementReviewFilters.task?'selected':'')+'>'+reviewedTaskTitle(t)+' &middot; '+escape(t.portal)+' &middot; '+escape(displayDate(t.due))+'</option>').join('');
  const task='<label>Task<select data-engagement-filter="task"><option value="">All project tasks</option>'+taskOptions+'</select></label>';
  const members=[...new Map(tasks.filter(t=>!engagementReviewFilters.task||t.task_key===engagementReviewFilters.task).map(t=>[t.member,t.name])).entries()];
  const memberOptions=members.map(([id,name])=>'<option value="'+id+'" '+(String(id)===engagementReviewFilters.member?'selected':'')+'>'+escape(name)+'</option>').join('');
@@ -193,7 +250,7 @@ function engagementReviewQueue(projectId){
  return '<section class="panel">'+filters+(rows?'<div class="table-scroll"><table class="workspace-table review-table engagement-review"><thead><tr><th>Task</th><th>Member</th><th>Platform</th><th>Target post</th><th>Proof</th><th>Decision</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty(tasks.length?'No pending task submissions match these filters.':'No tasks have been created for this project.'))+'</section>';
 }
 function monthLabel(){
- return new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(state.today+'T00:00:00Z'));
+ return displayDate(state.today.slice(0,7));
 }
 function postProofs(project,member=null){
  return state.engagementSubmissions.filter(proof=>proof.campaign===project.id&&(member==null||String(proof.member)===String(member)));
@@ -252,7 +309,7 @@ function projectTeam(project){
 }
 function urgentTaskForm(project){
  const base='<input type="hidden" name="campaign" value="'+project.id+'">';
- const deadline=input('Deadline (India time)','deadline','type="datetime-local"');
+ const deadline=dateField('Deadline (India time)',{name:'deadline',type:'datetime-local'});
  const link=base+'<input type="hidden" name="kind" value="link">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(state.portals,p=>p,p=>p))+deadline;
  const post=base+'<input type="hidden" name="kind" value="post">'+input('Task name','title','maxlength="160"')+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" required')+select('Required proof','submissionMode',options([['link','Link only'],['screenshot','Screenshot only'],['both','Link and screenshot']],x=>x[0],x=>x[1]))+'<label>Task pay per approved proof (Rs)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" placeholder="Default Rs 2.50"></label>'+input('Submissions per member','submissionLimit','type="number" min="1" max="1000000" value="1"')+deadline;
  return '<details class="urgent-create"><summary>Add urgent task</summary><p>Assign to all active project members.</p><div class="urgent-task-choices"><section><h3>Link request</h3>'+form('urgentTask',link,'Assign link request')+'</section><section><h3>Post proof request</h3>'+form('urgentTask',post,'Assign post request')+'</section></div></details>';
@@ -283,7 +340,7 @@ function engagementTaskCard(task){
  const canSubmit=!project?.stopped&&remaining>0&&taskWindowOpen(task,project);
  const submissionForm=canSubmit?form('submitEngagement','<input type="hidden" name="task" value="'+task.id+'">'+engagementProofFields(task),submissions.length?'Submit proof':'Submit first proof'):'<p class="task-limit-message">'+(project?.stopped?'This campaign is stopped.':!taskWindowOpen(task,project)?'The submission window for this task has ended.':'Submission limit reached for this task.')+'</p>';
  const submit=submissions.length?(canSubmit?'<details class="engagement-another"><summary><span aria-hidden="true">+</span> Submit another for this post</summary>'+submissionForm+'</details>':submissionForm):'<div class="first-proof">'+submissionForm+'</div>';
- return '<article class="task engagement-task platform-card-'+platformKey(task.portal)+' platform-'+platformKey(task.portal)+'"><div class="task-card-header"><span class="task-platform-mark">'+socialLogo(task.portal)+'</span><div class="task-card-title"><span class="task-platform-name">'+escape(task.portal)+' task</span><h3>'+escape(task.title)+'</h3></div></div><div class="task-card-facts"><span><strong>Work dates</strong>'+escape(task.start_date||task.due)+' to '+escape(task.end_date||task.due)+'</span><span><strong>Pay per approval</strong>'+salaryMoney((task.effective_pay_paise??250)/100)+'</span><span><strong>Submissions</strong>'+submissions.length+' / '+task.submission_limit+' used &middot; '+remaining+' left</span></div><a class="target-post-link task-post-action" href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer">'+socialLogo(task.portal)+'<span>Open '+escape(task.portal)+' post</span><span class="task-action-arrow" aria-hidden="true">&nearr;</span></a><div class="task-proof-area">'+submit+(submissions.length?history:'')+'</div></article>';
+ return '<article class="task engagement-task platform-card-'+platformKey(task.portal)+' platform-'+platformKey(task.portal)+'"><div class="task-card-header"><span class="task-platform-mark">'+socialLogo(task.portal)+'</span><div class="task-card-title"><span class="task-platform-name">'+escape(task.portal)+' task</span><h3>'+escape(task.title)+'</h3></div></div><div class="task-card-facts"><span><strong>Expiry date</strong>'+escape(displayDate(task.end_date||task.due))+'</span><span><strong>Pay per approval</strong>'+salaryMoney((task.effective_pay_paise??250)/100)+'</span><span><strong>Submissions</strong>'+submissions.length+' / '+task.submission_limit+' used &middot; '+remaining+' left</span></div><a class="target-post-link task-post-action" href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer">'+socialLogo(task.portal)+'<span>Open '+escape(task.portal)+' post</span><span class="task-action-arrow" aria-hidden="true">&nearr;</span></a><div class="task-proof-area">'+submit+(submissions.length?history:'')+'</div></article>';
 }
 function urgentTasks(){
  const urgent=state.tasks.filter(task=>task.urgent_deadline).sort((a,b)=>a.urgent_deadline.localeCompare(b.urgent_deadline));
@@ -292,7 +349,7 @@ function urgentTasks(){
   const posts=(state.engagementTasks||[]).filter(task=>task.campaign===project.id&&task.urgent_deadline&&taskWindowOpen(task,project));
   if(!tasks.length&&!posts.length)return '';
   return panel(escape(project.title),tasks.map(task=>{
-   const deadline=escape(task.urgent_deadline.replace('T',' '))+' IST';
+   const deadline=escape(displayDate(task.urgent_deadline))+' IST';
    const open=['Assigned','Changes requested'].includes(task.status);
    const late=open && Date.parse(task.urgent_deadline+':00+05:30')<Date.now();
    const entry=open?form('submit','<input type="hidden" name="task" value="'+task.id+'">'+input('Published link','link','type="url" maxlength="1800" placeholder="https://"'),'Submit link'):'';
@@ -341,9 +398,10 @@ function postTaskFields(project,assignments=[]){
   return '<label><input type="checkbox" name="members" value="'+m.id+'" '+(checked?'checked ':'')+(counts.has(m.id)?'disabled':'')+'> '+escape(m.name)+(unavailable?' (inactive)':'')+'</label>';
  }).join('');
  const firstDay=project.start_date>state.today?project.start_date:state.today;
- const dates=input('Start date','startDate','type="date" min="'+escape(task?.start_date<firstDay?task.start_date:firstDay)+'" max="'+escape(project.end_date||'')+'" value="'+escape(task?.start_date||firstDay)+'"')+
-  (task?.urgent_deadline?input('Deadline (India time)','urgentDeadline','type="datetime-local" value="'+escape(task.urgent_deadline)+'"'):
-   input('End date','endDate','type="date" min="'+escape(task?.end_date<firstDay?task.end_date:firstDay)+'" max="'+escape(project.end_date||'')+'" value="'+escape(task?.end_date||firstDay)+'"'));
+ const max=project.end_date||'';
+ const dates=dateField('Start date',{name:'startDate',min:task?.start_date<firstDay?task.start_date:firstDay,max,value:task?.start_date||firstDay})+
+  (task?.urgent_deadline?dateField('Deadline (India time)',{name:'urgentDeadline',type:'datetime-local',value:task.urgent_deadline}):
+   dateField('End date',{name:'endDate',min:task?.end_date<firstDay?task.end_date:firstDay,max,value:task?.end_date||firstDay}));
  const price=task?.pay_paise==null?'':(task.pay_paise/100).toFixed(2);
  const proofOptions=[['link','Link only'],['screenshot','Screenshot only'],['both','Link and screenshot']];
  return '<input type="hidden" name="campaign" value="'+project.id+'">'+
@@ -371,7 +429,7 @@ function projectPostTasks(project){
  if(!groups.size)return '';
  const rows=[...groups.values()].map(group=>{
   const task=group[0];
-  const dates=task.urgent_deadline?'Urgent · '+task.urgent_deadline.replace('T',' ')+' IST':task.start_date+' to '+task.end_date;
+  const dates=task.urgent_deadline?'Urgent \u00b7 '+displayDate(task.urgent_deadline)+' IST':displayDate(task.start_date)+' to '+displayDate(task.end_date);
   return '<li class="platform-'+platformKey(task.portal)+'"><span class="task-platform-mark">'+socialLogo(task.portal)+'</span>'+
    '<div><strong>'+escape(task.title)+'</strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+'</small></div>'+
    '<span class="task-assignment-info">'+group.length+' member'+(group.length===1?'':'s')+' &middot; '+salaryMoney(task.effective_pay_paise/100)+' per approval</span>'+
@@ -433,14 +491,13 @@ function projectCard(project){
  const duration=inclusiveDays(project.start_date,project.end_date)||new Date(Date.UTC(Number(state.today.slice(0,4)),Number(state.today.slice(5,7)),0)).getUTCDate();
  const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label class="task-mode-toggle"><input type="checkbox" name="taskBased" value="true" '+(project.taskBased?'checked':'')+'> Task-based project (create post tasks instead of link targets)</label><fieldset data-project-platforms '+(project.taskBased?'hidden':'')+'><legend>Platforms and daily limits</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset><legend>'+(fixed?'Platforms by team member':'Project members')+'</legend>'+(checks||empty('No assigned members.'))+'</fieldset>';
  const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields,'Save project changes')+'</details>'+urgentTaskForm(project)+(project.taskBased?form('campaignStatus','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="stop" value="'+(project.stopped?'0':'1')+'">',project.stopped?'Resume campaign':'Stop campaign')+(project.stopped?'':engagementTaskForm(project)):'')+'</div>';
- return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(project.start_date)+' to '+escape(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+projectTeam(project)+'<div class="project-toolbar"><button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'</div>'+projectPostTasks(project)+'<div class="delete-project"><button type="button" class="delete-trigger" data-delete-dialog aria-haspopup="dialog">Delete project</button><dialog class="delete-dialog" aria-labelledby="delete-title-'+project.id+'"><h2 id="delete-title-'+project.id+'">Delete '+escape(project.title)+'?</h2><p>This permanently deletes this project and its assignments, drafts and submitted links.</p><form data-action="deleteProject"><input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"')+'<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="confirm-delete" disabled>Delete permanently</button></div></form></dialog></div></section>';
+ return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(displayDate(project.start_date))+' to '+escape(displayDate(project.end_date))+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+projectTeam(project)+'<div class="project-toolbar"><button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'</div>'+projectPostTasks(project)+'<div class="delete-project"><button type="button" class="delete-trigger" data-delete-dialog aria-haspopup="dialog">Delete project</button><dialog class="delete-dialog" aria-labelledby="delete-title-'+project.id+'"><h2 id="delete-title-'+project.id+'">Delete '+escape(project.title)+'?</h2><p>This permanently deletes this project and its assignments, drafts and submitted links.</p><form data-action="deleteProject"><input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"')+'<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="confirm-delete" disabled>Delete permanently</button></div></form></dialog></div></section>';
 }
 function projectDates(project){
  const {start_date:start,end_date:end}=project;
  if(!start||!end)return '<p>Project dates have not been set.</p>';
- const format=new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
  const days=inclusiveDays(start,end);
- return '<p>Project duration &middot; '+format.format(new Date(start))+' to '+format.format(new Date(end))+' &middot; '+days+' calendar '+(days===1?'day':'days')+'</p>';
+ return '<p>Project duration &middot; '+escape(displayDate(start))+' to '+escape(displayDate(end))+' &middot; '+days+' calendar '+(days===1?'day':'days')+'</p>';
 }
 function inclusiveDays(start,end){
  return Math.max(0,(Date.parse(end)-Date.parse(start))/86400000+1)||0;
@@ -454,7 +511,7 @@ function platformInputs(limits){
 function campaigns(){
  const choices=memberRows(null);
  const platformFields=platformInputs({});
- const dates='<div class="project-dates">'+input('Start date','start','type="date" min="'+state.today+'" value="'+state.today+'"')+input('End date','end','type="date" min="'+state.today+'"')+'</div><output class="duration" aria-live="polite">Select an end date to see the duration.</output>';
+ const dates='<div class="project-dates">'+dateField('Start date',{name:'start',min:state.today,value:state.today})+dateField('End date',{name:'end',min:state.today})+'</div><output class="duration" aria-live="polite">Select an end date to see the duration.</output>';
  const brief='<section class="setup-section"><h3>Project details</h3>'+input('Project name','title','maxlength="160"')+textarea('Project brief','brief',3000)+'</section>';
  const schedule='<section class="setup-section"><h3>Schedule</h3>'+dates+'<div class="project-dates"><label class="task-mode-toggle"><input type="checkbox" name="taskBased" value="true" checked> Task-based project (assign post tasks instead of link targets)</label></div></section>';
  const platforms='<section class="setup-section" data-project-platforms hidden><h3>Platforms and daily limits</h3><div class="setup-platforms">'+platformFields+'</div></section>';
@@ -489,7 +546,7 @@ function linkAssignments(){
  }
  const rows=Array.from(groups.values(),({task,platforms})=>{
   const coverage=Array.from(platforms,([label,count])=>'<li>'+escape(label)+(count>1?' &times; '+count:'')+'</li>').join('');
-  return '<tr><td><strong>'+escape(task.campaignTitle)+'</strong><p>'+escape(task.title)+'</p></td><td>'+escape(task.name)+'</td><td>'+escape(task.due)+'</td><td><ul class="coverage">'+coverage+'</ul></td></tr>';
+  return '<tr><td><strong>'+escape(task.campaignTitle)+'</strong><p>'+escape(task.title)+'</p></td><td>'+escape(task.name)+'</td><td>'+escape(displayDate(task.due))+'</td><td><ul class="coverage">'+coverage+'</ul></td></tr>';
  }).join('');
  const statuses=['All statuses','Assigned','Submitted','Changes requested','Approved','Rejected'];
  const selector='<label class="filter">Status<select id="status-filter">'+options(statuses,s=>s,s=>s)+'</select></label>';
@@ -691,7 +748,7 @@ app.addEventListener('input',event=>{
  }
  const form=event.target.closest('form[data-action="campaigns"],form[data-action="editProject"]');
  if(!form)return;
- if(form.dataset.action==='campaigns'&&['start','end'].includes(event.target.name)){
+ if(form.dataset.action==='campaigns'&&event.target.closest('.date-field')){
   const start=form.elements.start,end=form.elements.end;
   end.min=start.value||state.today;
   const duration=start.validity.valid&&end.validity.valid?inclusiveDays(start.value,end.value):0;
@@ -809,7 +866,7 @@ function submissionLimits(project,proofLabel='links'){
  return '<section class="submission-limits" aria-label="Daily submission limits"><h3>Submission limits today <small>IST</small></h3>'+(badges?'<ul aria-label="'+(project.platform_plan||project.taskBased?'Your platform limits':'Shared project platform limits')+'">'+badges+'</ul>':'')+allowance+'</section>';
 }
 function linkEditor(project,portals,capacity){
- const date=escape(state.today.split('-').reverse().join('/'));
+ const date=escape(displayDate(state.today));
  const saved=state.drafts[project.id]??[];
  const drafts=saved.length?saved:[{link:'',portal:''}];
  const row=drafts.map((draft,index)=>'<tr><td>'+date+'</td><td><span class="row-number">'+(index+1)+'</span></td><td><input required type="url" name="link" maxlength="1800" aria-label="Published link" placeholder="https://" value="'+escape(draft.link)+'"></td><td><select required name="portal" aria-label="Platform"><option value="">Select platform</option>'+portals.map(p=>'<option '+(p===draft.portal?'selected':'')+' value="'+escape(p)+'">'+escape(p)+(project.portalLimits[p]!=null?' ('+project.usedToday[p]+'/'+project.portalLimits[p]+' submitted)':'')+'</option>').join('')+'</select></td><td><button type="button" class="secondary" data-remove '+(drafts.length===1?'hidden':'')+' aria-label="Remove row">&times;</button></td></tr>').join('');
@@ -870,7 +927,7 @@ function claimHistory(admin){
  const rows=state.claims.map(c=>{
   const paid=c.status==='Paid';
   const action=admin&&!paid?form('markSalaryPaid','<input type="hidden" name="id" value="'+escape(c.id)+'">','Mark paid'):'';
-  return '<tr>'+(admin?'<th>'+escape(c.name)+'</th>':'')+'<td>'+escape(c.months.join(', '))+'</td><td>'+escape(c.date)+'</td><td>'+c.approved+'</td><td>'+salaryMoney(c.amount)+'</td><td><span class="badge '+(paid?'approved':'submitted')+'">'+escape(c.status)+'</span></td>'+(admin?'<td>'+action+'</td>':'')+'</tr>';
+  return '<tr>'+(admin?'<th>'+escape(c.name)+'</th>':'')+'<td>'+escape(c.months.map(displayDate).join(', '))+'</td><td>'+escape(displayDate(c.date))+'</td><td>'+c.approved+'</td><td>'+salaryMoney(c.amount)+'</td><td><span class="badge '+(paid?'approved':'submitted')+'">'+escape(c.status)+'</span></td>'+(admin?'<td>'+action+'</td>':'')+'</tr>';
  }).join('');
  return rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr>'+(admin?'<th>Member</th>':'')+'<th>Months</th><th>Claim date</th><th>Approved submissions</th><th>Amount</th><th>Status</th>'+(admin?'<th>Payment</th>':'')+'</tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No salary claims yet.');
 }
@@ -881,7 +938,7 @@ let salaryMonth='';
 function salary(){
  const current=state.today.slice(0,7);
  const month=salaryMonth||current;
- const picker='<label>Salary month<input type="month" data-salary-month value="'+escape(month)+'" max="'+current+'"></label>';
+ const picker=dateField('Salary month',{type:'month',value:month,max:current});
  const record=state.salary.find(row=>row.month===month);
  const count=record?.approved||0,amount=record?.amount||0;
  const prior=state.claims.find(c=>c.months.includes(month));
@@ -889,12 +946,13 @@ function salary(){
  const status=prior?prior.status:!closed?'Month in progress':amount>0?'Ready to claim':'No approved submissions';
  const total=state.salary.reduce((sum,r)=>sum+r.amount,0);
  const threshold=picker+'<p class="salary-status">'+escape(status)+'</p><strong class="salary-amount">'+salaryMoney(amount)+'</strong><p>'+count+' approved submissions</p>';
- const fields='<p>'+escape(month)+' &middot; '+count+' approved submissions &middot; '+salaryMoney(amount)+'</p><input type="hidden" name="month" value="'+escape(month)+'">'+select('Bank','bank',options(state.salaryBanks,x=>x,x=>x))+'<label hidden>Other bank name<input disabled name="otherBank" maxlength="100"></label>'+input('Account holder name','holder','maxlength="120"')+input('Account number','accountNumber','inputmode="numeric" pattern="[0-9]{6,24}" maxlength="24"')+input('IFSC code','ifsc','pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" maxlength="11"')+input('Branch','branch','maxlength="120"');
+ const fields='<p>'+escape(displayDate(month))+' &middot; '+count+' approved submissions &middot; '+salaryMoney(amount)+'</p><input type="hidden" name="month" value="'+escape(month)+'">'+select('Bank','bank',options(state.salaryBanks,x=>x,x=>x))+'<label hidden>Other bank name<input disabled name="otherBank" maxlength="100"></label>'+input('Account holder name','holder','maxlength="120"')+input('Account number','accountNumber','inputmode="numeric" pattern="[0-9]{6,24}" maxlength="24"')+input('IFSC code','ifsc','pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" maxlength="11"')+input('Branch','branch','maxlength="120"');
  const claim=closed&&!prior&&amount>0?'<details><summary>Claim salary</summary>'+form('claimSalary',fields,'Submit claim for '+salaryMoney(amount))+'</details>' : (!closed?'<p>Claims open on the first day of the following month (IST).</p>':'');
- const rows=state.salary.map(r=>'<tr><th>'+escape(r.month)+'</th><td>'+r.approved+'</td><td>'+salaryMoney(r.amount)+'</td></tr>').join('');
+ const rows=state.salary.map(r=>'<tr><th>'+escape(displayDate(r.month))+'</th><td>'+r.approved+'</td><td>'+salaryMoney(r.amount)+'</td></tr>').join('');
  return panel('Withdraw salary',threshold+claim)+panel('Total earnings', '<strong class="salary-amount">'+salaryMoney(total)+'</strong><p>Includes task-specific rates; otherwise &#8377;2.50 per approved submission.</p>'+(rows?'<div class="table-scroll salary-table"><table class="workspace-table"><thead><tr><th>Month</th><th>Approved submissions</th><th>Earnings</th></tr></thead><tbody>'+rows+'</tbody></table></div>':''))+panel('Claim history',claimHistory(false));
 }
 const navigationPaths={
+ Email:'M3 5h18v14H3z M3 6l9 7 9-7',
  Salary:'M3 7h18v13H3z M3 7V5l14-2v4 M16 12h5v4h-5z',
  Overview:'M3 10l9-7 9 7 M5 9v12h5v-7h4v7h5V9',
  Projects:'M3 6h7l2 3h9v11H3z',
@@ -938,7 +996,7 @@ document.addEventListener('keydown',event=>{
 });
 function render() {
  const admin=state.user.role==='admin';
- const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',[...state.tasks.filter(t=>t.urgent_deadline),...(state.engagementTasks||[]).filter(t=>t.urgent_deadline)].map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(t.urgent_deadline.replace('T',' '))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Team':team,'Salary':adminSalary} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Urgent tasks':urgentTasks,'Salary':salary};
+ const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',[...state.tasks.filter(t=>t.urgent_deadline),...(state.engagementTasks||[]).filter(t=>t.urgent_deadline)].map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(displayDate(t.urgent_deadline))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Team':team,'Email':()=>'<div id="team-mail"></div>','Salary':adminSalary} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Urgent tasks':urgentTasks,'Salary':salary};
  const items=Object.keys(views);
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';
@@ -946,6 +1004,13 @@ function render() {
  const nav=items.map(item=>'<button data-tab="'+item+'" title="'+item+'" aria-label="'+item+'" '+(item===tab?'aria-current="page"':'')+'>'+navigationIcon(item)+'<span class="nav-label">'+item+'</span></button>').join('');
  app.innerHTML='<div class="team-workspace"><button type="button" id="workspace-backdrop" aria-label="Close navigation" tabindex="-1"></button><aside id="workspace-sidebar" class="workspace-rail"><div class="rail-title">'+role+' workspace</div><nav aria-label="'+role+' workspace">'+nav+'<a class="mobile-portal-link" href="/">Portals</a></nav></aside><div class="workspace-main"><div class="workspace-heading"><h1>'+tab+'</h1></div><div class="workspace-panels">'+views[tab]()+'</div></div></div>';
  setWorkspaceMenu(menuOpen);
+ if(admin&&tab==='Email'){
+  const root=app.querySelector('#team-mail');
+  root.textContent='Loading email…';
+  import('./team-mail.js').then(({mountMail})=>{
+   if(root.isConnected)return mountMail(root,state,request,escape);
+  }).catch(()=>{root.textContent='Email could not load. Refresh the page or check the server version.';});
+ }
  const picker=document.querySelector('#workspace-project');
  if(picker)picker.value=projectId;
  const statusFilter=document.querySelector('#status-filter');
@@ -1016,7 +1081,8 @@ document.addEventListener('click',async event=>{
    const url=URL.createObjectURL(await response.blob());
    const link=document.createElement('a');
    link.href=url;
-   link.download=memberReport?'member-'+assignmentMember+'-breakdown-'+state.today+'.xlsx':target.hasAttribute('data-salary-sheet')?'salary-claims-'+state.today+'.xlsx':project.title.replace(/[^a-z0-9_-]+/gi,'-')+'-progress-'+state.today+'.xlsx';
+   const fileDate=displayDate(state.today).replaceAll('/','-');
+   link.download=memberReport?'member-'+assignmentMember+'-breakdown-'+fileDate+'.xlsx':target.hasAttribute('data-salary-sheet')?'salary-claims-'+fileDate+'.xlsx':project.title.replace(/[^a-z0-9_-]+/gi,'-')+'-progress-'+fileDate+'.xlsx';
    document.body.append(link);link.click();link.remove();
    setTimeout(()=>URL.revokeObjectURL(url),60000);
   }catch(error){message(error.message);}
@@ -1071,7 +1137,10 @@ document.addEventListener('change',async event=>{
   const key=event.target.dataset.reviewFilter;
   reviewFilters[key]=event.target.value;
   if(key==='project'){Object.assign(reviewFilters,{platform:'',from:'',until:''});Object.assign(engagementReviewFilters,{task:'',member:''});}
-  reviewPage=0;render();app.querySelector('[data-review-filter="'+key+'"]')?.focus();return;
+  reviewPage=0;render();
+  const control=app.querySelector('[data-review-filter="'+key+'"]');
+  (control?.closest('.date-field')?.querySelector('[data-date-text]')||control)?.focus();
+  return;
  }
  if(event.target.matches('form[data-action="review"] select[name="status"],form[data-action="reviewEngagement"] select[name="status"]')){
   const feedback=event.target.form.elements.feedback;

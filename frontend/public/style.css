@@ -242,7 +242,16 @@ body.team-theme .post-task-actions button[data-delete-task]:hover,body.team-them
 .engagement-review td{vertical-align:top}
 .engagement-review td:last-child form{min-width:10rem}
 .engagement-review td:last-child form button{padding:.4rem .65rem}
-.engagement-create input[type=date]{max-width:15rem}
+.date-field{position:relative;min-width:0;max-width:100%}
+.date-field label{min-width:0}
+.date-field input[data-date-text]{min-width:0;padding-right:2.8rem;font-variant-numeric:tabular-nums}
+.date-picker{position:absolute;right:1px;bottom:1px;width:2.6rem;height:2.55rem;display:grid;place-items:center;border-radius:.45rem}
+.date-picker svg{width:1.15rem;height:1.15rem;pointer-events:none}
+.date-picker input{position:absolute;inset:0;opacity:0;width:100%;height:100%;min-height:0;margin:0;padding:0;cursor:pointer}
+.date-picker input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;cursor:pointer}
+.date-picker:focus-within{outline:2px solid var(--violet);outline-offset:-3px}
+.review-filters .date-field{width:15rem}
+.date-field:has([data-salary-month]){max-width:19rem}
 .team-theme .engagement-create input,.team-theme .engagement-create textarea,.team-theme .engagement-create select{background:white;color:#20253a}
 @media(max-width:740px){.engagement-review td{min-width:8rem}}
 /* Team groups */
@@ -747,3 +756,56 @@ body.team-theme #workspace-sidebar nav button:not([aria-current=page]):is(:hover
 html[data-theme=dark] body.team-theme #workspace-sidebar nav button:not([aria-current=page]):is(:hover,:active,:focus){background:transparent;border-color:transparent;box-shadow:none}
 /* Clip nested surfaces at both right corners of project and submission cards. */
 body.team-theme :is(.project-card,.project-record,.project-setup,.submission-desk>.panel,.submission-desk .engagement-task){border-radius:1rem;overflow:hidden;isolation:isolate}
+.brand-divider{width:1px;height:1.25em;background:currentColor;opacity:.4;font-size:1em;overflow:hidden;text-indent:2em;flex:none}
+#team-mail{display:grid;gap:1rem;min-width:0;container-type:inline-size}
+#team-mail [hidden],#team-mail .mail-result:empty{display:none}
+#team-mail :is(h2,p){margin:0}
+#team-mail :is(input,select,textarea,label,section,form){min-width:0;max-width:100%}
+#team-mail .mail-compose{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(17rem,1fr);gap:1.25rem 0}
+.mail-editor,.mail-people{display:flex;flex-direction:column;gap:1rem;min-width:0}
+.mail-editor{padding-right:clamp(1rem,2.5cqw,2rem)}
+.mail-editor label:last-child{display:flex;flex-direction:column;flex:1}
+#team-mail textarea{flex:1;min-height:12rem;line-height:1.55;resize:vertical}
+.mail-sender,.mail-row,.mail-footer{display:flex;align-items:center;gap:.75rem;min-width:0;overflow-wrap:anywhere}
+.mail-row,.mail-footer{justify-content:space-between;flex-wrap:wrap}
+.mail-sender svg{color:var(--violet);flex:none}
+#team-mail small{display:block;font-size:.85rem;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
+.mail-people{border-left:1px solid var(--line);padding-left:clamp(1rem,2.5cqw,2rem)}
+.mail-count{color:var(--violet);font-size:.9rem}
+.mail-list{max-height:15rem;overflow:auto;border-radius:.75rem;border:1px solid var(--line);flex:1}
+.mail-list p{padding:.85rem;font-size:.9rem}
+#team-mail .mail-person{padding:.65rem .8rem;display:flex;align-items:center;gap:.7rem;font-weight:600;overflow-wrap:anywhere}
+.mail-person+.mail-person{border-top:1px solid var(--line)}
+label.mail-person{cursor:pointer}
+label.mail-person:has(:checked){background:color-mix(in srgb,var(--violet) 10%,transparent)}
+#team-mail .mail-person input{flex:none;margin:0;padding:0;width:1.1rem;height:1.1rem;min-height:0;accent-color:var(--violet)}
+.mail-footer{grid-column:1/-1;border-top:1px solid var(--line);padding-top:1rem}
+.mail-footer p,.mail-result,.mail-content p{font-size:.93rem}
+#team-mail .mail-result{color:var(--violet);font-weight:600}
+.mail-preview{width:min(38rem,94vw);max-height:88dvh;overflow-y:auto;border:1px solid var(--line);border-radius:1rem;padding:clamp(1rem,3vw,1.5rem);color:inherit;background:var(--panel)}
+.mail-preview::backdrop{background:rgb(7 12 23 / 58%)}
+.mail-preview .dialog-actions{position:sticky;bottom:0;padding-block:.85rem .25rem;background:inherit;border-top:1px solid var(--line)}
+.mail-content{display:grid;gap:.5rem;padding-block:1rem;overflow-wrap:anywhere}
+#team-mail .mail-content .mail-body{color:inherit;white-space:pre-wrap}
+#team-mail .mail-content h3{border-top:1px solid var(--line);padding-top:1rem;margin:.5rem 0 0}
+#team-mail .mail-addresses summary{cursor:pointer;color:var(--violet);font-weight:600}
+.mail-addresses ul{max-height:10rem;overflow:auto;padding-left:1.25rem}
+.mail-records{margin-top:1rem;display:grid;gap:.75rem;overflow-wrap:anywhere;min-width:0}
+#team-mail .mail-entry{border-top:1px solid var(--line);color:inherit;padding-top:.75rem}
+#team-mail .mail-entry>summary{color:inherit;cursor:pointer;display:grid;grid-template-columns:1rem minmax(0,1fr) auto auto;align-items:center;gap:.8rem;font-weight:600}
+.mail-entry>summary:before{content:'›';font-size:1.3rem;color:var(--violet);text-align:center}
+.mail-entry[open]>summary:before{transform:rotate(90deg)}
+.mail-entry time{font-size:.85rem;color:var(--muted);font-weight:400}
+.mail-status{font-size:.85rem;color:var(--violet)}
+.mail-accepted{color:var(--teal)}
+#team-mail .mail-problem,.mail-failed,.mail-unconfirmed{color:var(--rose)}
+@container (max-width:44rem){
+ #team-mail .mail-compose{grid-template-columns:minmax(0,1fr)}
+ .mail-editor{padding-right:0}
+ .mail-people{padding:1rem 0 0;border-left:0;border-top:1px solid var(--line)}
+ .mail-list{flex:auto;max-height:12rem}
+ .mail-footer button{width:100%}
+ #team-mail .mail-entry>summary{grid-template-columns:.8rem minmax(0,1fr) auto;gap:.4rem}
+ .mail-entry time{grid-area:2/2/3/4}
+ .mail-preview .dialog-actions button{flex:1;padding-inline:.5rem}
+}

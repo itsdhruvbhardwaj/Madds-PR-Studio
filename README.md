@@ -1,4 +1,4 @@
-# Madds PR Studio
+# Madds | Socials
 
 Requires Node.js 24. Run npm.cmd ci once, then run npm.cmd start or double-click Start-PR-Desk.cmd, then open http://127.0.0.1:5190/.
 
@@ -11,6 +11,12 @@ Requires Node.js 24. Run npm.cmd ci once, then run npm.cmd start or double-click
 5. Choose Admin login from the homepage. Under Team, grant access to a team member's Google email. For an existing member, use Link existing team member to preserve assignments. Members choose Team login and use the exact email granted access.
 
 Firebase authenticates Google accounts. The local database controls roles and retains campaign, task, and submission data. The app listens on loopback. On Render, the app uses Render's HTTPS URL automatically. Add the deployed hostname to Firebase authorized domains before using it with a remote team.
+
+## Admin email
+
+Set RESEND_API_KEY to a sending key for the verified domain in the server environment. RESEND_FROM_NAME and RESEND_FROM_EMAIL default to Madds Socials and team@maddsofficial.com. Receiving replies at that address requires an inbox or forwarding. Admins can also choose their signed-in email for replies.
+
+In Admin > Email, choose individual members, a project, a group or all active members. Review the recipients and message before sending. Each recipient gets a private copy. Email history contains message text, recipient addresses and Resend acceptance results, visible to admins only. Check the Resend dashboard for delivery and bounce details, particularly before retrying an unconfirmed send.
 
 ## Project layout
 The browser application lives in frontend/public. The Node API and database access live in backend. One server hosts both on the same origin so Google sign-in and session cookies work without cross-origin configuration.

@@ -1,7 +1,7 @@
 {
-  "name": "Madds PR Studio",
-  "short_name": "Madds PR",
-  "description": "Madds PR team and admin workspace",
+  "name": "Madds | Socials",
+  "short_name": "Madds | Socials",
+  "description": "Madds Socials team and admin workspace",
   "id": "/",
   "start_url": "/",
   "scope": "/",
