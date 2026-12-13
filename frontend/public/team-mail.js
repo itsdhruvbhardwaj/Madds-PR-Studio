@@ -18,6 +18,7 @@ export async function mountMail(root, state, request, escape) {
  }
  if (!root.isConnected) return;
  const sender = initial.sender;
+ const replyAddresses = [...new Set([sender.defaultReplyTo,sender.email,state.user.email].filter(Boolean))];
  const from = sender.name+' <'+sender.email+'>';
  root.innerHTML = `
   <form class="mail-compose panel">
@@ -40,8 +41,7 @@ export async function mountMail(root, state, request, escape) {
     <input type="search" name="search" aria-label="Search members" placeholder="Search by name or email">
     <div class="mail-list" role="group" aria-label="Team members"></div>
     <label>Replies go to<select name="replyTo">
-     <option value="${escape(sender.email)}">${escape(sender.email)}</option>
-     <option value="${escape(state.user.email)}">My email · ${escape(state.user.email)}</option>
+     ${replyAddresses.map(email=>`<option value="${escape(email)}">${email===state.user.email && email!==sender.defaultReplyTo?'My email &middot; ':''}${escape(email)}</option>`).join('')}
     </select></label>
    </div>
    <div class="mail-footer">

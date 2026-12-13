@@ -660,6 +660,17 @@ function myProjects(){
 }
 let teamSearch='';
 let teamPage=0;
+async function openProfile(root,memberId){
+ if(!memberId)root.textContent='Loading profile...';
+ try{
+  const {showProfile}=await import('./member-profile.js');
+  if(root.isConnected&&tab===(memberId?'Team':'Profile'))await showProfile(root,memberId,request,escape,socialLogo);
+ }catch(error){
+  if(error.status===401){await login();return;}
+  if(memberId)message(error.message);
+  else root.textContent=error.message;
+ }
+}
 function directoryRows(){
  const query=teamSearch.trim().toLowerCase();
  const matches=state.members.filter(m=>[m.name,m.email].some(v=>v?.toLowerCase().includes(query)));
@@ -670,7 +681,8 @@ function directoryRows(){
  const rows=matches.slice(start,start+size).map(m=>{
   const id='<input type="hidden" name="member" value="'+m.id+'">';
   const access=form('memberAccess',id+'<input type="hidden" name="active" value="'+(!m.active)+'">',m.active?'Revoke access':'Restore access');
-  return '<tr><th scope="row">'+escape(m.name)+'</th><td>'+escape(m.email||'Email pending')+'</td><td>'+(m.active?'Active':'Revoked')+'</td><td>'+access+'</td></tr>';
+  const profile='<button type="button" class="secondary" data-member-profile="'+m.id+'" aria-label="View profile for '+escape(m.name)+'">View profile</button>';
+  return '<tr><th scope="row">'+escape(m.name)+'</th><td>'+escape(m.email||'Email pending')+'</td><td>'+(m.active?'Active':'Revoked')+'</td><td><div class="directory-actions">'+profile+access+'</div></td></tr>';
  }).join('');
  const pages=matches.length>size?'<div class="review-pages"><span>'+ (start+1)+'&ndash;'+Math.min(start+size,matches.length)+' of '+matches.length+'</span><button class="secondary" data-team-page="-1" '+(!start?'disabled':'')+'>Previous</button><button class="secondary" data-team-page="1" '+(start+size>=matches.length?'disabled':'')+'>Next</button></div>':'';
  return '<div class="table-scroll"><table class="workspace-table team-directory"><thead><tr><th>Name</th><th>Google email</th><th>Access</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages;
@@ -952,6 +964,7 @@ function salary(){
  return panel('Withdraw salary',threshold+claim)+panel('Total earnings', '<strong class="salary-amount">'+salaryMoney(total)+'</strong><p>Includes task-specific rates; otherwise &#8377;2.50 per approved submission.</p>'+(rows?'<div class="table-scroll salary-table"><table class="workspace-table"><thead><tr><th>Month</th><th>Approved submissions</th><th>Earnings</th></tr></thead><tbody>'+rows+'</tbody></table></div>':''))+panel('Claim history',claimHistory(false));
 }
 const navigationPaths={
+ Profile:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M15.5 9.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M5.5 19.5a7 7 0 0 1 13 0',
  Email:'M3 5h18v14H3z M3 6l9 7 9-7',
  Salary:'M3 7h18v13H3z M3 7V5l14-2v4 M16 12h5v4h-5z',
  Overview:'M3 10l9-7 9 7 M5 9v12h5v-7h4v7h5V9',
@@ -996,7 +1009,7 @@ document.addEventListener('keydown',event=>{
 });
 function render() {
  const admin=state.user.role==='admin';
- const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',[...state.tasks.filter(t=>t.urgent_deadline),...(state.engagementTasks||[]).filter(t=>t.urgent_deadline)].map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(displayDate(t.urgent_deadline))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Team':team,'Email':()=>'<div id="team-mail"></div>','Salary':adminSalary} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Urgent tasks':urgentTasks,'Salary':salary};
+ const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',[...state.tasks.filter(t=>t.urgent_deadline),...(state.engagementTasks||[]).filter(t=>t.urgent_deadline)].map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(displayDate(t.urgent_deadline))+' IST &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Team':team,'Email':()=>'<div id="team-mail"></div>','Salary':adminSalary} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Urgent tasks':urgentTasks,'Salary':salary,'Profile':()=>'<div id="profile-page"></div>'};
  const items=Object.keys(views);
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';
@@ -1004,6 +1017,7 @@ function render() {
  const nav=items.map(item=>'<button data-tab="'+item+'" title="'+item+'" aria-label="'+item+'" '+(item===tab?'aria-current="page"':'')+'>'+navigationIcon(item)+'<span class="nav-label">'+item+'</span></button>').join('');
  app.innerHTML='<div class="team-workspace"><button type="button" id="workspace-backdrop" aria-label="Close navigation" tabindex="-1"></button><aside id="workspace-sidebar" class="workspace-rail"><div class="rail-title">'+role+' workspace</div><nav aria-label="'+role+' workspace">'+nav+'<a class="mobile-portal-link" href="/">Portals</a></nav></aside><div class="workspace-main"><div class="workspace-heading"><h1>'+tab+'</h1></div><div class="workspace-panels">'+views[tab]()+'</div></div></div>';
  setWorkspaceMenu(menuOpen);
+ if(!admin&&tab==='Profile')openProfile(app.querySelector('#profile-page'));
  if(admin&&tab==='Email'){
   const root=app.querySelector('#team-mail');
   root.textContent='Loading email…';
@@ -1069,6 +1083,7 @@ document.addEventListener('click',async event=>{
  if (!target) return;
  if(target.dataset.editTask){openTaskEditor(Number(target.dataset.editTask));return;}
  if(target.dataset.deleteTask){confirmTaskDeletion(Number(target.dataset.deleteTask));return;}
+ if(target.dataset.memberProfile){openProfile(app,Number(target.dataset.memberProfile));return;}
  if(target.dataset.teamPage){teamPage+=Number(target.dataset.teamPage);document.querySelector('#team-results').innerHTML=directoryRows();return;}
  if(target.dataset.report||target.hasAttribute('data-salary-sheet')||target.hasAttribute('data-member-report')){
   target.disabled=true;target.setAttribute('aria-busy','true');

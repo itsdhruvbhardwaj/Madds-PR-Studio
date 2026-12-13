@@ -20,7 +20,7 @@ function configuration() {
  const name = process.env.RESEND_FROM_NAME?.trim() || 'Madds Socials';
  const email = process.env.RESEND_FROM_EMAIL?.trim() || 'team@maddsofficial.com';
  const ready = Boolean(process.env.RESEND_API_KEY?.trim()) && address.test(email) && !/[\r\n<>]/.test(name);
- return {name, email, ready};
+ return {name, email, ready, defaultReplyTo:'madds.support@gmail.com'};
 }
 
 export async function mailHistory(db, page) {
@@ -78,13 +78,13 @@ function providerError(status) {
 export async function sendTeamMail(db, admin, data) {
  const sender = configuration();
  if (!sender.ready) reject('Email is unavailable. Check the Resend settings on the server.', 503);
- const {requestId, scope, target, recipients, replyTo} = data;
+ const {requestId, scope, target, recipients, replyTo=sender.defaultReplyTo} = data;
  const subject = typeof data.subject==='string' ? data.subject.trim() : '';
  const message = typeof data.message==='string' ? data.message.trim() : '';
  if (typeof requestId!=='string' || !/^[a-f0-9-]{36}$/i.test(requestId)) reject('Invalid email request ID.');
  if (!subject || subject.length>180 || /[\r\n\0]/.test(subject)) reject('Enter a single-line subject up to 180 characters.');
  if (!message || message.length>10000) reject('Enter a message up to 10,000 characters.');
- if (![admin.email,sender.email].includes(replyTo) || !address.test(replyTo)) reject('Choose a valid reply address.');
+ if (![sender.defaultReplyTo, sender.email, admin.email].includes(replyTo) || !address.test(replyTo)) reject('Choose a valid reply address.');
  if (!Array.isArray(recipients) || !recipients.length || recipients.some(p=>!Number.isSafeInteger(p?.id) || typeof p.email!=='string')) reject('Choose active team members.');
  if (['project','group'].includes(scope) && !Number.isSafeInteger(target)) reject('Choose a project or group.');
  const from = `${sender.name} <${sender.email}>`;

@@ -2,6 +2,7 @@ import { uploadProof,destroyProof } from './proof-storage.mjs';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
+import { readProfile, saveProfile } from './member-profile.mjs';
 import { mailSchema, mailHistory, sendTeamMail } from './team-mail.mjs';
 import { openDatabase } from './database.mjs';
 
@@ -90,7 +91,7 @@ await db.transaction(async ()=>{
  await db.exec('CREATE INDEX IF NOT EXISTS submissions_created ON submissions(created)');
  await db.exec('CREATE INDEX IF NOT EXISTS engagement_submissions_created ON engagement_submissions(created)');
  await db.exec('CREATE TABLE IF NOT EXISTS proof_cleanup(public_id TEXT PRIMARY KEY)');
- await ensureColumns('users',{monthly_capacity:'INTEGER NOT NULL DEFAULT 800',daily_capacity:'INTEGER',email:'TEXT',firebase_uid:'TEXT',active:'INTEGER NOT NULL DEFAULT 1'});
+ await ensureColumns('users',{mobile:'TEXT',social_accounts:'TEXT',monthly_capacity:'INTEGER NOT NULL DEFAULT 800',daily_capacity:'INTEGER',email:'TEXT',firebase_uid:'TEXT',active:'INTEGER NOT NULL DEFAULT 1'});
  await ensureColumns('campaigns',{stopped:'INTEGER NOT NULL DEFAULT 0',start_date:'TEXT',end_date:'TEXT',duration_target:'INTEGER',working_days:'INTEGER',platform_plan:'INTEGER NOT NULL DEFAULT 0',daily_limit:'INTEGER',demo:'INTEGER NOT NULL DEFAULT 0',task_based:'INTEGER NOT NULL DEFAULT 0',pay_paise:'INTEGER'});
  await db.exec('CREATE TABLE IF NOT EXISTS salary_months(member INTEGER NOT NULL REFERENCES users(id),month TEXT NOT NULL,approved INTEGER NOT NULL,PRIMARY KEY(member,month))');
  await ensureColumns('salary_months',{paise:'INTEGER'});
@@ -497,6 +498,7 @@ async function saveEngagementTask(data,taskKey=null){
 }
 
 const mutations = {
+ saveProfile(data,user){return saveProfile(db,user,data);},
  async claimSalary(data,user){
   const month=data.month;
   if(typeof month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))fail('Choose a valid salary month.');
@@ -817,7 +819,7 @@ const mutations = {
  },
 };
 const files = {
- '/': ['index.html','text/html'], '/team': ['index.html','text/html'], '/admin': ['index.html','text/html'], '/app.js':['app.js','text/javascript'], '/team-mail.js':['team-mail.js','text/javascript'], '/style.css':['style.css','text/css'], '/headername.webp':['headername.webp','image/webp'], '/Icon5.webp':['Icon5.webp','image/webp'], '/icon-192.png':['icon-192.png','image/png'], '/icon-512.png':['icon-512.png','image/png'], '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'], '/service-worker.js':['service-worker.js','text/javascript']
+ '/': ['index.html','text/html'], '/team': ['index.html','text/html'], '/admin': ['index.html','text/html'], '/app.js':['app.js','text/javascript'], '/team-mail.js':['team-mail.js','text/javascript'], '/member-profile.js':['member-profile.js','text/javascript'], '/style.css':['style.css','text/css'], '/headername.webp':['headername.webp','image/webp'], '/Icon5.webp':['Icon5.webp','image/webp'], '/icon-192.png':['icon-192.png','image/png'], '/icon-512.png':['icon-512.png','image/png'], '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'], '/service-worker.js':['service-worker.js','text/javascript']
 };
 const server = createServer(async (req,res) => {
  res.setHeader('X-Content-Type-Options','nosniff');
@@ -884,6 +886,9 @@ const server = createServer(async (req,res) => {
    return res.end(Buffer.from(match[2],'base64'));
   }
   const admin = user.role === 'admin';
+  if(req.method==='GET'&&path==='/api/profile'){
+   return json(res,200,await readProfile(db,user,routeURL.searchParams.get('member')));
+  }
   if(path==='/api/team-mail'){
    if(!admin)fail('Admin access required.',403);
    if(req.method==='GET')return json(res,200,await mailHistory(db,Number(routeURL.searchParams.get('page')||0)));
@@ -1024,7 +1029,7 @@ const server = createServer(async (req,res) => {
   }
   const action = path.slice(5);
   if (req.method !== 'POST' || !path.startsWith('/api/') || !Object.hasOwn(mutations,action)) fail('Page not found.',404);
-  if (['claimSalary','saveDraft','submit','submitBatch','submitProject','editLink','submitEngagement','editEngagement'].includes(action) === admin) fail('This action is unavailable for your role.',403);
+  if (['saveProfile','claimSalary','saveDraft','submit','submitBatch','submitProject','editLink','submitEngagement','editEngagement'].includes(action) === admin) fail('This action is unavailable for your role.',403);
   const data = await body(req);
   data.createdAssets=[];
   delete data.preparedProof;

@@ -61,6 +61,20 @@ test('one private copy per active member and one batch on repeated confirmation'
  assert.ok(!JSON.stringify(history).includes('mock-only'));
 });
 
+test('replies default to Madds support while the sender stays the same',async t=>{
+ const {db,transport}=setup(t);
+ const {sender}=await mailHistory(db,0);
+ assert.equal(sender.defaultReplyTo,'madds.support@gmail.com');
+ for (const replyTo of [undefined,sender.defaultReplyTo,sender.email]) {
+  await sendTeamMail(db,admin,message({replyTo}));
+  const [copy]=JSON.parse(transport.mock.calls.at(-1).arguments[1].body);
+  assert.equal(copy.from,'Madds Socials <team@maddsofficial.com>');
+  assert.equal(copy.reply_to,replyTo??sender.defaultReplyTo);
+ }
+ const {items}=await mailHistory(db,0);
+ assert.equal(items.filter(item=>item.reply_to===sender.defaultReplyTo).length,2);
+});
+
 test('project and group selections match the reviewed active roster',async t=>{
  const {db,transport} = setup(t);
  await sendTeamMail(db,admin,message({scope:'project',target:1}));

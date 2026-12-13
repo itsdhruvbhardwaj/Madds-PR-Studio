@@ -1,5 +1,5 @@
-const CACHE = 'madds-socials-shell-v4';
-const SHELL = ['/', '/app.js', '/team-mail.js', '/style.css', '/Icon5.webp', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
+const CACHE = 'madds-socials-shell-v5';
+const SHELL = ['/', '/app.js', '/team-mail.js', '/member-profile.js', '/style.css', '/Icon5.webp', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)));

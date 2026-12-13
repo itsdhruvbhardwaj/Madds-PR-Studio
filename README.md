@@ -14,7 +14,7 @@ Firebase authenticates Google accounts. The local database controls roles and re
 
 ## Admin email
 
-Set RESEND_API_KEY to a sending key for the verified domain in the server environment. RESEND_FROM_NAME and RESEND_FROM_EMAIL default to Madds Socials and team@maddsofficial.com. Receiving replies at that address requires an inbox or forwarding. Admins can also choose their signed-in email for replies.
+Set RESEND_API_KEY to a sending key for the verified domain in the server environment. RESEND_FROM_NAME and RESEND_FROM_EMAIL default to Madds Socials and team@maddsofficial.com. Replies go to madds.support@gmail.com by default. Admins can also direct replies to their signed-in email or to the sender address if it has an inbox or forwarding.
 
 In Admin > Email, choose individual members, a project, a group or all active members. Review the recipients and message before sending. Each recipient gets a private copy. Email history contains message text, recipient addresses and Resend acceptance results, visible to admins only. Check the Resend dashboard for delivery and bounce details, particularly before retrying an unconfirmed send.
 
