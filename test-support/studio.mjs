@@ -56,7 +56,9 @@ export async function studio(){
    cookies[id]='pr_session_'+role+'='+token;
   }
   function api(id,path,data){
-   const headers={'X-PR-Portal':id===1?'admin':'team',cookie:cookies[id],origin,'Content-Type':'application/json'};
+   const headers={'X-PR-Portal':id===1?'admin':'team',cookie:cookies[id],origin};
+   if(data instanceof FormData)return fetch(origin+'/api/'+path,{headers,method:'POST',body:data});
+   headers['Content-Type']='application/json';
    return fetch(origin+'/api/'+path,{headers,method:data?'POST':'GET',body:JSON.stringify(data)});
   }
   const today=new Date(Date.now()+19800000).toISOString().slice(0,10);

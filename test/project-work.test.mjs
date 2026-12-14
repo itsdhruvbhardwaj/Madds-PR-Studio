@@ -29,6 +29,67 @@ async function setup(t){
  return {...server,call};
 }
 
+test('admins can add, edit and clear instructions on every assigned copy of a post task',async t=>{
+ const {call,today}=await setup(t);
+ const draft={campaign:10,title:'Post review',portal:'Instagram',targetUrl:'https://www.instagram.com/p/example/',
+  startDate:today,endDate:today,submissionLimit:2,members:[2]};
+ const instructions='Read the whole post.\nInclude your username & full comment in the screenshot.';
+ const {taskKey}=await call(1,'engagementTask',{...draft,instructions});
+ const tasks=async id=>(await call(id,'state')).engagementTasks.filter(t=>t.task_key===taskKey);
+ assert.equal((await tasks(2))[0].instructions,instructions);
+ assert.equal((await tasks(3)).length,0);
+ const edit={...draft,taskKey,members:[2,3]};
+ await call(2,'editEngagementTask',{...edit,instructions:'Changed'},403);
+ await call(1,'editEngagementTask',{...edit,instructions:'x'.repeat(1501)},400);
+ await call(1,'editEngagementTask',{...edit,instructions:[]},400);
+ await call(1,'editEngagementTask',edit);
+ assert.equal((await tasks(3))[0].instructions,instructions);
+ await call(1,'editEngagementTask',{...edit,instructions:'  Show your full comment.  '});
+ for(const id of [2,3])assert.equal((await tasks(id))[0].instructions,'Show your full comment.');
+ await call(1,'editEngagementTask',{...edit,instructions:''});
+ assert.deepEqual((await tasks(1)).map(t=>t.instructions),['','']);
+});
+
+test('binary proof uploads check the selected author on retries and return the saved workspace row',async t=>{
+ const {call,today,db}=await setup(t);
+ const {taskKey}=await call(1,'engagementTask',{campaign:10,title:'Comments',portal:'Instagram',
+  targetUrl:'https://www.instagram.com/p/example/',startDate:today,endDate:today,submissionLimit:3,commentsPerId:2,members:[2]});
+ const task=db.prepare('SELECT id FROM engagement_tasks WHERE member=2 AND task_key=?').get(taskKey).id;
+ await call(2,'saveProfile',{mobile:'',accounts:[{platform:'Instagram',username:'@Demo'},{platform:'Instagram',username:'Other'}]});
+ const form=new FormData();
+ const image=Buffer.from((await screenshot('Demo')).split(',')[1],'base64');
+ form.set('task',String(task));
+ form.set('username','@Demo');
+ form.set('preparedProof','forged');
+ form.set('screenshotFile',new Blob([image],{type:'image/jpeg'}),'proof.jpg');
+ await call(2,'submitEngagement',form,400);
+ form.set('screenshotFile',new Blob([Buffer.alloc(2*1024*1024+1)],{type:'image/png'}),'proof.png');
+ await call(2,'submitEngagement',form,400);
+ form.set('screenshotFile',new Blob([image],{type:'image/png'}),'proof.png');
+ await call(2,'saveProfile',form,415);
+ form.set('username','Other');
+ await call(2,'submitEngagement',form,422);
+ form.set('username','@Demo');
+ const result=await call(2,'submitEngagement',form);
+ const view=await call(2,'state');
+ assert.equal(result.accountUsage,1);
+ assert.equal(result.proof.comment_text,'Great post!');
+ assert.equal(result.proof.evidence,null);
+ assert.deepEqual(result.proof,view.engagementSubmissions[0]);
+ assert.equal(result.proof.task_status,'Submitted');
+ assert.equal(result.proof.cloud_id,undefined);
+ form.set('username','Other');
+ await call(2,'submitEngagement',form,422);
+ form.delete('username');
+ form.delete('task');
+ form.set('submission',String(result.proof.id));
+ const edited=await call(2,'editEngagement',form);
+ assert.equal(edited.accountUsage,1);
+ assert.deepEqual(edited.proof,(await call(2,'state')).engagementSubmissions[0]);
+ db.prepare('UPDATE campaigns SET stopped=1 WHERE id=10').run();
+ await call(2,'editEngagement',form,409);
+});
+
 test('post proofs require a profile handle and screenshot and enforce the shared per-task cap atomically',async t=>{
  const {db,today,call,api}=await setup(t);
  const draft={campaign:10,title:'Comments',portal:'Instagram',targetUrl:'https://www.instagram.com/p/example/',
@@ -117,9 +178,10 @@ test('urgent posts and existing link-only posts require account and screenshot f
  const {db,call,today}=await setup(t);
  const tomorrow=new Date(Date.parse(today)+86400000).toISOString().slice(0,10);
  const draft={campaign:10,kind:'post',portal:'YouTube',title:'Video comment',targetUrl:'https://youtu.be/example',
-  deadline:tomorrow+'T12:00',submissionMode:'screenshot',submissionLimit:6,commentsPerId:3};
+  deadline:tomorrow+'T12:00',submissionMode:'screenshot',submissionLimit:6,commentsPerId:3,instructions:'Watch the video first.'};
  await call(1,'urgentTask',draft);
  const {engagementTasks}=await call(2,'state');
+ assert.equal(engagementTasks[0].instructions,draft.instructions);
  assert.equal(engagementTasks[0].comments_per_id,3);
  const proof={task:engagementTasks[0].id,username:'@Video',screenshot:await screenshot('@Video','Thank you for sharing!',true,'webp')};
  await call(2,'submitEngagement',proof,403);

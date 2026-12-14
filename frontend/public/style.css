@@ -698,6 +698,8 @@ html[data-theme=dark] body.team-theme .salary-status{color:#91caff}
 .social-logo{display:block;width:1.35rem;height:1.35rem;flex:none}
 .task-platform-mark .social-logo{width:1.7rem;height:1.7rem}
 .task-card-title{min-width:0}
+.task-instructions{margin-top:1rem;min-width:0;font-size:.95rem;line-height:1.5}
+.task-instructions p{white-space:pre-wrap;overflow-wrap:anywhere;margin:.2rem 0 0;color:inherit}
 .task-platform-name{font-size:.78rem;font-weight:750;color:var(--platform-color)}
 .engagement-task .task-card-title h3{margin:.1rem 0;color:inherit;font-size:1.1rem;line-height:1.3}
 .task-card-facts{display:flex;flex-wrap:wrap;gap:.55rem;margin:1rem 0}

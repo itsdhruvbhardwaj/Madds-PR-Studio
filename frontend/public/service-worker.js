@@ -1,4 +1,4 @@
-const CACHE = 'madds-socials-shell-v8';
+const CACHE = 'madds-socials-shell-v10';
 const SHELL = ['/', '/app.js', '/team-mail.js', '/member-profile.js', '/finance.js', '/style.css', '/Icon5.webp', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', event => {

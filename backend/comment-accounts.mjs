@@ -38,7 +38,7 @@ export async function commentOptions(db,member){
  return accounts.map(({platform,username})=>({platform,username,usage:usage.get(platform+'/'+accountKey(username))||{}}));
 }
 
-export async function commentIdentity(db,member,task,username,prior=null){
+export function commentIdentity(task,username,prior=null){
  // An edited proof is still for the original comment, even if the profile later changes.
  if(prior?.account_key){
   if(username!==undefined&&username!==prior.username)fail('The username on an existing comment cannot be changed.',409);
@@ -46,12 +46,9 @@ export async function commentIdentity(db,member,task,username,prior=null){
  }
  const key=accountKey(username);
  if(!key)fail('Choose the username you used to comment.');
- const account=(await profileAccounts(db,member)).find(a=>a.platform===task.portal&&a.username===username);
+ const account=JSON.parse(task.social_accounts||'[]').find(a=>a.platform===task.portal&&a.username===username);
  if(!account)fail('Choose a saved '+task.portal+' username from your profile.',403);
- const row=await db.get(`SELECT COUNT(*) AS used FROM engagement_submissions s
-  JOIN engagement_tasks t ON t.id=s.task
-  WHERE t.campaign=? AND t.task_key=? AND t.portal=? AND s.account_key=?`,task.campaign,task.task_key,task.portal,key);
- const used=Number(row.used);
+ const used=Number(task.comments_used);
  if(used>=task.comments_per_id)fail(account.username+' has already made '+used+' comment'+(used===1?'':'s')+' on this task. Choose another username.',409);
  return {username:account.username,key};
 }

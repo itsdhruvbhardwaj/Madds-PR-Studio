@@ -3,8 +3,8 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { financeSchema, projectFinance, recordTransaction, voidTransaction } from './finance.mjs';
-import { verifyScreenshot } from './comment-ocr.mjs';
-import { commentOptions, commentIdentity, commentLimit, checkLimitChange } from './comment-accounts.mjs';
+import { verifyScreenshot, warmScreenshotReader } from './comment-ocr.mjs';
+import { accountKey, commentOptions, commentIdentity, commentLimit, checkLimitChange } from './comment-accounts.mjs';
 import { readProfile, saveProfile } from './member-profile.mjs';
 import { mailSchema, mailHistory, sendTeamMail } from './team-mail.mjs';
 import { openDatabase } from './database.mjs';
@@ -83,7 +83,7 @@ await db.transaction(async ()=>{
  }
  await ensureColumns('project_members',{platforms:'TEXT',allocation:'INTEGER',joined_on:'TEXT'});
  await ensureColumns('tasks',{urgent_deadline:'TEXT'});
- await ensureColumns('engagement_tasks',{comments_per_id:'INTEGER NOT NULL DEFAULT 1',deleted:'INTEGER NOT NULL DEFAULT 0',submission_limit:'INTEGER',submission_mode:"TEXT NOT NULL DEFAULT 'legacy'",urgent_deadline:'TEXT',start_date:'TEXT',end_date:'TEXT',pay_paise:'INTEGER'});
+ await ensureColumns('engagement_tasks',{instructions:"TEXT NOT NULL DEFAULT ''",comments_per_id:'INTEGER NOT NULL DEFAULT 1',deleted:'INTEGER NOT NULL DEFAULT 0',submission_limit:'INTEGER',submission_mode:"TEXT NOT NULL DEFAULT 'legacy'",urgent_deadline:'TEXT',start_date:'TEXT',end_date:'TEXT',pay_paise:'INTEGER'});
  await run("UPDATE engagement_tasks SET start_date=substr(created,1,10) WHERE start_date IS NULL");
  await run("UPDATE engagement_tasks SET end_date=due WHERE end_date IS NULL");
  await run(`UPDATE engagement_tasks SET submission_limit=CASE
@@ -234,28 +234,49 @@ async function engagementProof(task,data,identity,previous){
   return {format:mode,evidence:previous.evidence,evidenceHash:previous.image_hash,link,cloudId:previous.cloud_id,imageHash:previous.image_hash,comment:previous.comment_text};
  }
  if(!newImage&&previous)fail('Upload a screenshot showing your username and full comment so we can check this proof.',422);
- const screenshot=newImage;
- const match=typeof screenshot==='string'&&screenshot.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/);
+ // Installed clients may still send a JSON data URL. New clients upload the original file.
+ const file=newImage instanceof File;
+ const match=file ? /^image\/(png|jpeg|webp)$/.exec(newImage.type)
+  : typeof newImage==='string'&&newImage.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/);
  if(!match)fail('Upload a PNG, JPG, or WebP screenshot.');
- const bytes=Buffer.from(match[2],'base64');
+ const bytes=file?Buffer.from(await newImage.arrayBuffer()):Buffer.from(match[2],'base64');
  if(!bytes.length||bytes.length>2*1024*1024)fail('Screenshot must be 2 MB or smaller.');
  const signatures={png:bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),jpeg:bytes[0]===255&&bytes[1]===216&&bytes[2]===255,webp:bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP'};
  if(!signatures[match[1]])fail('The uploaded file does not match its image type.');
  const imageHash=createHash('sha256').update(bytes).digest('hex');
- const comment=await verifyScreenshot(bytes,identity.username,task.portal);
- const asset=await uploadProof(task.campaign,screenshot);
+ const comment=await verifyScreenshot(bytes,identity.username,task.portal,task.member,imageHash);
+ const asset=await uploadProof(task.campaign,file?newImage:new Blob([bytes],{type:'image/'+match[1]}));
  data.createdAssets.push(asset.id);
  return {format:mode,evidence:asset.url,evidenceHash:imageHash,imageHash,cloudId:asset.id,link,comment};
 }
-async function body(req) {
- if (req.headers['content-type']?.split(';')[0] !== 'application/json') fail('Expected JSON.',415);
- let data = '';
+async function body(req,allowScreenshot=false) {
+ const contentType=req.headers['content-type'];
+ const type=contentType?.split(';')[0];
+ const multipart=allowScreenshot&&type==='multipart/form-data';
+ if(multipart)warmScreenshotReader();
+ if (!multipart&&type!=='application/json') fail('Expected JSON.',415);
+ const chunks=[];
+ let size=0;
  for await (const chunk of req.iterator({ destroyOnReturn:false })) {
-  data += chunk;
-  if (data.length > 3000000) { req.resume(); fail('Request is too large. Screenshot files must be 2 MB or smaller.',413); }
+  size+=chunk.length;
+  if (size>3000000) { req.resume(); fail('Request is too large. Screenshot files must be 2 MB or smaller.',413); }
+  chunks.push(chunk);
+ }
+ const data=Buffer.concat(chunks,size);
+ if(multipart){
+  let form;
+  try{form=await new Response(data,{headers:{'Content-Type':contentType}}).formData();}
+  catch{fail('Invalid screenshot form.');}
+  const screenshot=form.get('screenshotFile');
+  if(!(screenshot instanceof File))fail('Choose a screenshot.');
+  const result={screenshot};
+  for(const name of ['task','submission','username','link']){
+   if(typeof form.get(name)==='string')result[name]=form.get(name);
+  }
+  return result;
  }
  let parsed;
- try { parsed = JSON.parse(data); } catch { fail('Invalid JSON.'); }
+ try { parsed = JSON.parse(data.toString('utf8')); } catch { fail('Invalid JSON.'); }
  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) fail('Invalid request.');
  return parsed;
 }
@@ -445,6 +466,8 @@ async function saveEngagementTask(data,taskKey=null){
   if(!campaign.task_based&&!data.urgentDeadline)fail('Mark this project as task-based before creating post tasks.');
  }
  const title=field(data.title,'Task name');
+ const instructions=data.instructions===undefined?(previous?.instructions??''):data.instructions;
+ if(typeof instructions!=='string'||instructions.length>1500)fail('Task instructions must be text up to 1,500 characters.');
  const portal=field(data.portal,'Platform');
  if(!selectablePortals.includes(portal))fail('Choose a supported task platform.');
  const taskPay=payRate(data.taskPay);
@@ -488,16 +511,16 @@ async function saveEngagementTask(data,taskKey=null){
  }
 
  const key=taskKey||randomBytes(16).toString('hex');
- const values=[title,portal,targetUrl,endDate,submissionMode,submissionLimit,commentsPerId,deadline,startDate,endDate,taskPay];
+ const values=[title,instructions.trim(),portal,targetUrl,endDate,submissionMode,submissionLimit,commentsPerId,deadline,startDate,endDate,taskPay];
  if(previous){
   for(const row of assignments){
    if(!selected.has(row.member))await run('DELETE FROM engagement_tasks WHERE id=?',row.id);
    selected.delete(row.member);
   }
-  await run('UPDATE engagement_tasks SET title=?,portal=?,target_url=?,due=?,submission_mode=?,submission_limit=?,comments_per_id=?,urgent_deadline=?,start_date=?,end_date=?,pay_paise=? WHERE campaign=? AND task_key=? AND deleted=0',...values,project,key);
+  await run('UPDATE engagement_tasks SET title=?,instructions=?,portal=?,target_url=?,due=?,submission_mode=?,submission_limit=?,comments_per_id=?,urgent_deadline=?,start_date=?,end_date=?,pay_paise=? WHERE campaign=? AND task_key=? AND deleted=0',...values,project,key);
  }
  for(const member of selected){
-  await run('INSERT INTO engagement_tasks(campaign,task_key,member,title,portal,target_url,due,submission_mode,submission_limit,comments_per_id,urgent_deadline,start_date,end_date,pay_paise) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',project,key,member,...values);
+  await run('INSERT INTO engagement_tasks(campaign,task_key,member,title,instructions,portal,target_url,due,submission_mode,submission_limit,comments_per_id,urgent_deadline,start_date,end_date,pay_paise) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',project,key,member,...values);
  }
  return {taskKey:key};
 }
@@ -507,19 +530,22 @@ async function checkComment(data,user,editing){
  const prior=editing?await get('SELECT s.* FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE s.id=? AND t.member=? AND t.deleted=0',Number(data.submission),user.id):null;
  if(editing&&!prior)fail('Task submission unavailable.',404);
  if(editing&&!['Submitted','Changes requested'].includes(prior.status))fail('This task submission is no longer editable.',409);
- const task=await get('SELECT * FROM engagement_tasks WHERE id=? AND member=? AND deleted=0',editing?prior.task:Number(data.task),user.id);
+ // Keep these checks in one round trip, including when rechecking under the write lock.
+ const task=await get(`SELECT t.*,c.stopped,c.start_date AS project_start,c.end_date AS project_end,u.social_accounts,
+  EXISTS(SELECT 1 FROM project_members m WHERE m.campaign=t.campaign AND m.member=t.member) AS assigned,
+  (SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=t.id) AS submissions_used,
+  (SELECT COUNT(*) FROM engagement_submissions s JOIN engagement_tasks other ON other.id=s.task
+   WHERE other.campaign=t.campaign AND other.task_key=t.task_key AND other.portal=t.portal AND s.account_key=?) AS comments_used
+  FROM engagement_tasks t JOIN campaigns c ON c.id=t.campaign JOIN users u ON u.id=t.member
+  WHERE t.id=? AND t.member=? AND t.deleted=0`,prior?.account_key||accountKey(data.username),editing?prior.task:Number(data.task),user.id);
  if(!task)fail('Task unavailable.',404);
- await requireRunning(task.campaign);
- const dates=await get('SELECT start_date,end_date FROM campaigns WHERE id=?',task.campaign);
+ if(task.stopped)fail('This campaign has stopped accepting work.',409);
  const now=indiaDay();
- if((dates.start_date&&now<dates.start_date)||(dates.end_date&&now>dates.end_date)||(task.start_date&&now<task.start_date)||(task.end_date&&now>task.end_date)||(task.urgent_deadline&&Date.now()>Date.parse(task.urgent_deadline+':00+05:30')))fail('This task is outside its submission window.',409);
+ if((task.project_start&&now<task.project_start)||(task.project_end&&now>task.project_end)||(task.start_date&&now<task.start_date)||(task.end_date&&now>task.end_date)||(task.urgent_deadline&&Date.now()>Date.parse(task.urgent_deadline+':00+05:30')))fail('This task is outside its submission window.',409);
  if(!['Assigned','Changes requested','Submitted','Approved','Rejected'].includes(task.status))fail('This task is not open for submissions.',409);
- if(!await get('SELECT member FROM project_members WHERE campaign=? AND member=?',task.campaign,user.id))fail('You are no longer assigned to this project.',403);
- const identity=await commentIdentity(db,user.id,task,data.username,prior);
- if(!editing){
-  const usage=await get('SELECT COUNT(*) AS total FROM engagement_submissions WHERE task=?',task.id);
-  if(Number(usage.total)>=task.submission_limit)fail('You have used all submissions for this task.',409);
- }
+ if(!task.assigned)fail('You are no longer assigned to this project.',403);
+ const identity=commentIdentity(task,data.username,prior);
+ if(!editing&&Number(task.submissions_used)>=task.submission_limit)fail('You have used all submissions for this task.',409);
  const uploadTask=data.preparedProof?.task;
  if(uploadTask&&(identity.key!==data.preparedProof.accountKey||prior?.image_hash!==data.preparedProof.previousHash)){
   fail('The account or proof changed during verification. Refresh and check your submission.',409);
@@ -528,6 +554,21 @@ async function checkComment(data,user,editing){
   fail('The task changed during upload. Refresh and check the post before submitting.',409);
  }
  return {task,prior,identity};
+}
+
+// Share the workspace projection so the save response never exposes storage credentials or private URLs.
+const proofQuery=`SELECT s.id,s.task,s.format,s.username,s.comment_text,
+ COALESCE(s.link,CASE WHEN s.format='link' THEN s.evidence END) AS evidence,s.link,s.evidence_hash,s.status,s.feedback,s.created,
+ t.task_key,t.deleted AS task_deleted,t.urgent_deadline,t.campaign,t.member,t.title,t.portal,t.target_url,t.due,t.submission_mode,
+ t.status AS task_status,u.name,c.title AS "campaignTitle",
+ EXISTS(SELECT 1 FROM engagement_submissions d JOIN engagement_tasks dt ON d.task=dt.id
+  WHERE dt.task_key=t.task_key AND d.evidence_hash=s.evidence_hash AND d.id<>s.id AND dt.member<>t.member) AS duplicate
+ FROM engagement_submissions s JOIN engagement_tasks t ON s.task=t.id JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id `;
+
+async function savedProof(task,id,prior){
+ const proof=await get(proofQuery+'WHERE s.id=? AND t.member=?',id,task.member);
+ const accountUsage=Number(task.comments_used)+(prior?.account_key?0:1);
+ return {ok:true,proof,accountUsage};
 }
 
 const mutations = {
@@ -653,16 +694,17 @@ const mutations = {
  async submitEngagement(data,user){
   const {task,identity}=await checkComment(data,user,false);
   const proof=data.preparedProof;
-  await run('INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,link,cloud_id,image_hash,username,account_key,comment_text) VALUES(?,?,?,?,?,?,?,?,?,?)',task.id,proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,identity.username,identity.key,proof.comment);
+  const inserted=await get('INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,link,cloud_id,image_hash,username,account_key,comment_text) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id',task.id,proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,identity.username,identity.key,proof.comment);
   await run("UPDATE engagement_tasks SET status='Submitted' WHERE id=?",task.id);
+  return savedProof(task,inserted.id);
  },
  async editEngagement(data,user){
   const {task,identity,prior:submission}=await checkComment(data,user,true);
   const proof=data.preparedProof;
   await run("UPDATE engagement_submissions SET format=?,evidence=?,evidence_hash=?,link=?,cloud_id=?,image_hash=?,username=?,account_key=?,comment_text=?,status='Submitted',feedback='' WHERE id=?",proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,identity.username,identity.key,proof.comment,submission.id);
   if(submission.cloud_id&&submission.cloud_id!==proof.cloudId)await enqueueCleanup(submission.cloud_id);
-  const latest=await get('SELECT id FROM engagement_submissions WHERE task=? ORDER BY id DESC LIMIT 1',submission.task);
-  if(latest?.id===submission.id)await run('UPDATE engagement_tasks SET status=\'Submitted\' WHERE id=?',submission.task);
+  await run("UPDATE engagement_tasks SET status='Submitted' WHERE id=? AND ?=(SELECT MAX(id) FROM engagement_submissions WHERE task=?)",submission.task,submission.id,submission.task);
+  return savedProof(task,submission.id,submission);
  },
  async reviewEngagement(data){
   const submission=await get('SELECT * FROM engagement_submissions WHERE id=?',Number(data.submission));
@@ -710,7 +752,7 @@ const mutations = {
   await requireRunning(project);
   const members=await all('SELECT p.member FROM project_members p JOIN users u ON u.id=p.member WHERE p.campaign=? AND u.active=1',project);
   if(!members.length)fail('Add an active project member first.');
-  if(data.kind==='post')return mutations.engagementTask({campaign:project,title:data.title,portal:data.portal,targetUrl:data.targetUrl,submissionMode:data.submissionMode,submissionLimit:data.submissionLimit,commentsPerId:data.commentsPerId,taskPay:data.taskPay,due:data.deadline?.slice(0,10),urgentDeadline:data.deadline,members:members.map(row=>row.member)});
+  if(data.kind==='post')return mutations.engagementTask({campaign:project,title:data.title,instructions:data.instructions,portal:data.portal,targetUrl:data.targetUrl,submissionMode:data.submissionMode,submissionLimit:data.submissionLimit,commentsPerId:data.commentsPerId,taskPay:data.taskPay,due:data.deadline?.slice(0,10),urgentDeadline:data.deadline,members:members.map(row=>row.member)});
   if(data.kind && data.kind!=='link')fail('Choose a link or post task.');
   const title=field(data.title,'Client instructions',1500);
   const portal=field(data.portal,'Platform');
@@ -1044,7 +1086,7 @@ const server = createServer(async (req,res) => {
     tasks:await all('SELECT t.*,c.client,c.title AS "campaignTitle",c.brief,u.name FROM tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY t.id DESC',...scope),
     submissions:await all('SELECT s.*, '+(admin?'EXISTS(SELECT 1 FROM submissions d WHERE d.canonical=s.canonical AND d.task<>s.task)':'FALSE')+' AS duplicate FROM submissions s JOIN tasks t ON t.id=s.task '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope),
     engagementTasks:await all('SELECT t.*,COALESCE(t.pay_paise,c.pay_paise,250) AS effective_pay_paise,c.title AS "campaignTitle",u.name FROM engagement_tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id WHERE t.deleted=0 '+(admin?'':'AND t.member=? ')+'ORDER BY t.id DESC',...scope),
-    engagementSubmissions:await all('SELECT s.id,s.task,s.format,s.username,s.comment_text,COALESCE(s.link,CASE WHEN s.format=\'link\' THEN s.evidence END) AS evidence,s.link,s.evidence_hash,s.status,s.feedback,s.created,t.task_key,t.deleted AS task_deleted,t.urgent_deadline,t.campaign,t.member,t.title,t.portal,t.target_url,t.due,t.submission_mode,t.status AS task_status,u.name,c.title AS "campaignTitle",EXISTS(SELECT 1 FROM engagement_submissions d JOIN engagement_tasks dt ON d.task=dt.id WHERE dt.task_key=t.task_key AND d.evidence_hash=s.evidence_hash AND d.id<>s.id AND dt.member<>t.member) AS duplicate FROM engagement_submissions s JOIN engagement_tasks t ON s.task=t.id JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope)
+    engagementSubmissions:await all(proofQuery+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope)
    });
   }
   if (req.method === 'POST' && path === '/api/logout') {
@@ -1055,12 +1097,13 @@ const server = createServer(async (req,res) => {
   const action = path.slice(5);
   if (req.method !== 'POST' || !path.startsWith('/api/') || !Object.hasOwn(mutations,action)) fail('Page not found.',404);
   if (['saveProfile','claimSalary','saveDraft','submit','submitBatch','submitProject','editLink','submitEngagement','editEngagement'].includes(action) === admin) fail('This action is unavailable for your role.',403);
-  const data = await body(req);
+  const isProof=action==='submitEngagement'||action==='editEngagement';
+  const data = await body(req,isProof);
   data.createdAssets=[];
   delete data.preparedProof;
   let result;
   try {
-   if(action==='submitEngagement'||action==='editEngagement'){
+   if(isProof){
     const current=await findSessionUser();
     if(!current)fail('Your session ended. Sign in again.',401);
     const {task,prior,identity}=await checkComment(data,current,action==='editEngagement');

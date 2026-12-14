@@ -34,8 +34,9 @@ let historyPage=0;
 
 async function request(path, data) {
  const headers = selectedRole ? {'X-PR-Portal':selectedRole} : {};
+ const multipart=data instanceof FormData;
  const response = await fetch('/api/'+path, data === undefined ? {headers} : {
-  method:'POST', headers:{...headers,'Content-Type':'application/json'}, body:JSON.stringify(data)
+  method:'POST', headers:multipart?headers:{...headers,'Content-Type':'application/json'}, body:multipart?data:JSON.stringify(data)
  });
  const payload = await response.json();
  if (!response.ok) throw Object.assign(new Error(payload.error),{status:response.status});
@@ -320,11 +321,14 @@ function syncProofSelector(fields){
  if(instagram)fields.submissionMode.value='screenshot';
  fields.submissionMode.disabled=instagram||fields.portal.disabled;
 }
+function taskInstructionsField(task){
+ return '<label>Task instructions (optional)<textarea name="instructions" rows="3" maxlength="1500" placeholder="Describe what members should do and what to include in their proof.">'+escape(task?.instructions)+'</textarea></label>';
+}
 function urgentTaskForm(project){
  const base='<input type="hidden" name="campaign" value="'+project.id+'">';
  const deadline=dateField('Deadline (India time)',{name:'deadline',type:'datetime-local'});
  const link=base+'<input type="hidden" name="kind" value="link">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(state.portals,p=>p,p=>p))+deadline;
- const post=base+'<input type="hidden" name="kind" value="post">'+input('Task name','title','maxlength="160"')+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" required')+proofSelector()+'<label>Task pay per approved proof (Rs)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" placeholder="Default Rs 2.50"></label>'+input('Submissions per member','submissionLimit','type="number" min="1" max="1000000" value="1"')+commentLimitInput()+deadline;
+ const post=base+'<input type="hidden" name="kind" value="post">'+input('Task name','title','maxlength="160"')+taskInstructionsField()+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" required')+proofSelector()+'<label>Task pay per approved proof (Rs)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" placeholder="Default Rs 2.50"></label>'+input('Submissions per member','submissionLimit','type="number" min="1" max="1000000" value="1"')+commentLimitInput()+deadline;
  return '<details class="urgent-create"><summary>Add urgent task</summary><p>Assign to all active project members.</p><div class="urgent-task-choices"><section><h3>Link request</h3>'+form('urgentTask',link,'Assign link request')+'</section><section><h3>Post proof request</h3>'+form('urgentTask',post,'Assign post request')+'</section></div></details>';
 }
 function engagementMode(task){
@@ -363,7 +367,7 @@ function engagementEntry(task,prior=null){
  }
  if(engagementMode(task)==='both')fields+=input('Published comment link','link','type="url" maxlength="1800" placeholder="https://" value="'+escape(prior?.link||prior?.evidence||'')+'"');
  const keepImage=prior?.comment_text&&['both','screenshot'].includes(prior.format);
- fields+='<label class="comment-image">Screenshot proof<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp" '+(keepImage?'':'required')+'><small>PNG, JPG or WebP up to 2 MB. '+(keepImage?'Leave blank to keep the current proof.':'Show your username and full comment together. We check both before submission.')+'</small></label>';
+ fields+='<label class="comment-image">Screenshot proof<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp" '+(keepImage?'':'required')+'><small>PNG, JPG or WebP up to 2 MB. '+(keepImage?'Leave blank to keep the current proof.':'For a faster check, crop the screenshot to your username and full comment.')+'</small></label>';
  fields+='<p class="proof-error" role="alert"></p>';
  const id=prior?'name="submission" value="'+prior.id+'"':'name="task" value="'+task.id+'"';
  return form(prior?'editEngagement':'submitEngagement','<input type="hidden" '+id+'>'+fields,prior?'Save and resubmit':'Submit proof');
@@ -385,8 +389,11 @@ function engagementTaskCard(task){
  const remaining=Math.max(0,task.submission_limit-submissions.length);
  const canSubmit=!project?.stopped&&remaining>0&&taskWindowOpen(task,project);
  const submissionForm=canSubmit?engagementEntry(task):'<p class="task-limit-message">'+(project?.stopped?'This campaign is stopped.':!taskWindowOpen(task,project)?'The submission window for this task has ended.':'Submission limit reached for this task.')+'</p>';
+ const instructions=task.instructions?'<div class="task-instructions"><strong>Task instructions</strong><p>'+escape(task.instructions)+'</p></div>':'';
  const submit=submissions.length?(canSubmit?'<details class="engagement-another"><summary><span aria-hidden="true">+</span> Submit another for this post</summary>'+submissionForm+'</details>':submissionForm):'<div class="first-proof">'+submissionForm+'</div>';
- return '<article class="task engagement-task platform-card-'+platformKey(task.portal)+' platform-'+platformKey(task.portal)+'"><div class="task-card-header"><span class="task-platform-mark">'+socialLogo(task.portal)+'</span><div class="task-card-title"><span class="task-platform-name">'+escape(task.portal)+' task</span><h3>'+escape(task.title)+'</h3></div></div><div class="task-card-facts"><span><strong>Expiry date</strong>'+escape(displayDate(task.end_date||task.due))+'</span><span><strong>Pay per approval</strong>'+salaryMoney((task.effective_pay_paise??250)/100)+'</span><span><strong>Submissions</strong>'+submissions.length+' / '+task.submission_limit+' used &middot; '+remaining+' left</span></div><p class="comment-cap">'+task.comments_per_id+' comment'+(task.comments_per_id===1?'':'s')+' per username for this task</p><a class="target-post-link task-post-action" href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer">'+socialLogo(task.portal)+'<span>Open '+escape(task.portal)+' post</span><span class="task-action-arrow" aria-hidden="true">&nearr;</span></a><div class="task-proof-area">'+submit+(submissions.length?history:'')+'</div></article>';
+ return '<article class="task engagement-task platform-card-'+platformKey(task.portal)+' platform-'+platformKey(task.portal)+'"><div class="task-card-header"><span class="task-platform-mark">'+socialLogo(task.portal)+'</span><div class="task-card-title"><span class="task-platform-name">'+escape(task.portal)+' task</span><h3>'+escape(task.title)+'</h3></div></div>'+
+  instructions+
+  '<div class="task-card-facts"><span><strong>Expiry date</strong>'+escape(displayDate(task.end_date||task.due))+'</span><span><strong>Pay per approval</strong>'+salaryMoney((task.effective_pay_paise??250)/100)+'</span><span><strong>Submissions</strong>'+submissions.length+' / '+task.submission_limit+' used &middot; '+remaining+' left</span></div><p class="comment-cap">'+task.comments_per_id+' comment'+(task.comments_per_id===1?'':'s')+' per username for this task</p><a class="target-post-link task-post-action" href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer">'+socialLogo(task.portal)+'<span>Open '+escape(task.portal)+' post</span><span class="task-action-arrow" aria-hidden="true">&nearr;</span></a><div class="task-proof-area">'+submit+(submissions.length?history:'')+'</div></article>';
 }
 function urgentTasks(){
  const urgent=state.tasks.filter(task=>task.urgent_deadline).sort((a,b)=>a.urgent_deadline.localeCompare(b.urgent_deadline));
@@ -452,6 +459,7 @@ function postTaskFields(project,assignments=[]){
  return '<input type="hidden" name="campaign" value="'+project.id+'">'+
   (task?'<input type="hidden" name="taskKey" value="'+escape(task.task_key)+'">':'')+
   input('Task name','title','maxlength="160" value="'+escape(task?.title||'')+'"')+
+  taskInstructionsField(task)+
   '<div class="task-field-pair">'+select('Platform','portal',options(state.portals,p=>p,p=>p))+
   proofSelector()+'</div>'+
   input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" value="'+escape(task?.target_url||'')+'" '+(counts.size?'readonly':''))+
@@ -1086,6 +1094,29 @@ function render() {
  if(statusFilter) statusFilter.value=filter;
 }
 let refreshing=false;
+function applySavedProof({proof,accountUsage}){
+ if(!proof||state?.user.role!=='team'||proof.member!==state.user.id)return false;
+ const task=state.engagementTasks.find(t=>t.id===proof.task&&t.task_key===proof.task_key);
+ if(!task)return false;
+ task.status=proof.task_status;
+ const account=state.commentAccounts.find(a=>a.platform===proof.portal&&a.username===proof.username);
+ if(account)account.usage[proof.task_key]=accountUsage;
+ const rows=state.engagementSubmissions;
+ const index=rows.findIndex(row=>row.id===proof.id);
+ if(index<0){
+  rows.unshift(proof);
+  const project=state.campaigns.find(p=>p.id===task.campaign);
+  if(project?.portalLimits[proof.portal]!=null){
+   const used=++project.usedToday[proof.portal];
+   project.remaining[proof.portal]=Math.max(0,project.portalLimits[proof.portal]-used);
+  }
+ }else rows[index]=proof;
+ for(const row of rows)if(row.task===task.id)row.task_status=task.status;
+ // Invalidate any older refresh in flight. Keep the revision so polling reconciles other updates.
+ state={...state};
+ render();
+ return true;
+}
 function editingWorkspace(){
  return pending||!!app.querySelector("dialog[open]")||app.contains(document.activeElement)&&document.activeElement.matches('input,select,textarea')||
   [...app.querySelectorAll('form[data-edited]')].some(form=>form.getClientRects().length>0)||!!app.querySelector('details[open]');
@@ -1284,28 +1315,25 @@ app.addEventListener('submit',async event=>{
  button.disabled=true;
  message('');
  try {
-  if(action==='submitEngagement'||action==='editEngagement'){
+  const isProof=action==='submitEngagement'||action==='editEngagement';
+  let payload=data;
+  if(isProof){
    form.querySelector('.proof-error').textContent='';
    const file=form.elements.screenshotFile.files[0];
    if(file){
     if(file.size>2*1024*1024)throw new Error('Screenshot must be 2 MB or smaller.');
     button.textContent='Checking username and comment…';
     form.inert=true;
-    data.screenshot=await new Promise((resolve,reject)=>{
-     const reader=new FileReader();
-     reader.onload=()=>resolve(reader.result);
-     reader.onerror=()=>reject(new Error('Could not read the screenshot. Choose the image again.'));
-     reader.readAsDataURL(file);
-    });
+    payload=fields;
    }
    delete data.screenshotFile;
   }
   if(action==='submitBatch'){await flushDraft();form.inert=true;}
-  const result=await request(action,data);
+  const result=await request(action,payload);
   if(['deleteProject','editEngagementTask','deleteEngagementTask'].includes(action))form.closest('dialog').close();
   if(action==='submitBatch'){try{localStorage.removeItem(draftKey(data.project));}catch{}}
 
-  await load();
+  if(!isProof||!applySavedProof(result))await load();
   if(result.taskKey&&tab==='Projects'){
    const project=app.querySelector('[data-project-id="'+Number(data.campaign)+'"]');
    const task=state?.engagementTasks.find(t=>t.campaign===Number(data.campaign)&&t.task_key===result.taskKey);
