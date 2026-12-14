@@ -246,7 +246,7 @@ function engagementReviewQueue(projectId){
   const link=(mode==='link'||mode==='both')&&s.evidence?'<a href="'+escape(s.evidence)+'" target="_blank" rel="noopener noreferrer">Open submitted link</a>':'';
   const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+s.id+'&portal=admin" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
   const decision=reviewDecision('reviewEngagement',s.id,s.status,s.task_deleted);
-  return '<tr><td>'+reviewedTaskTitle(s)+'</td><td>'+escape(s.name)+commentName(s)+'</td><td>'+platformChip(s.portal)+'</td><td><a href="'+escape(s.target_url)+'" target="_blank" rel="noopener noreferrer">Open post</a></td><td>'+link+' '+image+(s.duplicate?' <span class="warning">Duplicate evidence</span>':'')+'</td><td>'+decision+'</td></tr>';
+  return '<tr><td>'+reviewedTaskTitle(s)+'</td><td>'+escape(s.name)+commentName(s)+'</td><td>'+platformChip(s.portal)+'</td><td><a href="'+escape(s.target_url)+'" target="_blank" rel="noopener noreferrer">Open post</a></td><td>'+link+' '+image+extractedComment(s)+(s.duplicate?' <span class="warning">Duplicate evidence</span>':'')+'</td><td>'+decision+'</td></tr>';
  }).join('');
  return '<section class="panel">'+filters+(rows?'<div class="table-scroll"><table class="workspace-table review-table engagement-review"><thead><tr><th>Task</th><th>Member</th><th>Platform</th><th>Target post</th><th>Proof</th><th>Decision</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty(tasks.length?'No pending task submissions match these filters.':'No tasks have been created for this project.'))+'</section>';
 }
@@ -314,6 +314,12 @@ function commentLimitInput(task){
 function proofSelector(){
  return '<label>Required proof<select name="submissionMode" required><option value="screenshot">Screenshot</option><option value="both">Link and screenshot</option></select></label>';
 }
+function syncProofSelector(fields){
+ if(!fields?.submissionMode)return;
+ const instagram=fields.portal.value==='Instagram';
+ if(instagram)fields.submissionMode.value='screenshot';
+ fields.submissionMode.disabled=instagram||fields.portal.disabled;
+}
 function urgentTaskForm(project){
  const base='<input type="hidden" name="campaign" value="'+project.id+'">';
  const deadline=dateField('Deadline (India time)',{name:'deadline',type:'datetime-local'});
@@ -323,10 +329,13 @@ function urgentTaskForm(project){
 }
 function engagementMode(task){
  if(task.format)return task.format;
- return task.submission_mode==='screenshot'||(task.submission_mode==='legacy'&&task.portal==='Instagram')?'screenshot':'both';
+ return task.portal==='Instagram'||task.submission_mode==='screenshot'?'screenshot':'both';
 }
 function commentName(proof){
  return proof.username?'<span class="proof-username">'+escape(proof.username)+'</span>':'';
+}
+function extractedComment(proof){
+ return proof.comment_text?'<div class="proof-text"><strong>Comment from screenshot</strong><span>'+escape(proof.comment_text)+'</span></div>':'';
 }
 function commentAlert(account,count){
  return escape(account.username)+' has already made '+count+' comment'+(count===1?'':'s')+' on this task.';
@@ -353,8 +362,9 @@ function engagementEntry(task,prior=null){
   fields=feedback+picker;
  }
  if(engagementMode(task)==='both')fields+=input('Published comment link','link','type="url" maxlength="1800" placeholder="https://" value="'+escape(prior?.link||prior?.evidence||'')+'"');
- const keepImage=prior&&['both','screenshot'].includes(prior.format);
- fields+='<label class="comment-image">Screenshot proof<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp" '+(keepImage?'':'required')+'><small>PNG, JPG or WebP up to 2 MB. '+(keepImage?'Leave blank to keep the current proof.':'Include your username and comment.')+'</small></label>';
+ const keepImage=prior?.comment_text&&['both','screenshot'].includes(prior.format);
+ fields+='<label class="comment-image">Screenshot proof<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp" '+(keepImage?'':'required')+'><small>PNG, JPG or WebP up to 2 MB. '+(keepImage?'Leave blank to keep the current proof.':'Show your username and full comment together. We check both before submission.')+'</small></label>';
+ fields+='<p class="proof-error" role="alert"></p>';
  const id=prior?'name="submission" value="'+prior.id+'"':'name="task" value="'+task.id+'"';
  return form(prior?'editEngagement':'submitEngagement','<input type="hidden" '+id+'>'+fields,prior?'Save and resubmit':'Submit proof');
 }
@@ -368,7 +378,7 @@ function engagementTaskCard(task){
   const mode=engagementMode(item),links=(mode==='link'||mode==='both')&&item.evidence?'<a target="_blank" rel="noopener noreferrer" href="'+escape(item.evidence)+'">Open submitted link</a>':'',image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+item.id+'&portal=team" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
   const editable=taskWindowOpen(task,state.campaigns.find(project=>project.id===task.campaign))&&['Submitted','Changes requested'].includes(item.status);
   const edit=editable?'<details class="engagement-edit"><summary>Edit submission</summary>'+engagementEntry(task,item)+'</details>':'';
-  return '<article class="proof-row status-row-'+statusKey(item.status)+'"><div class="proof-row-heading"><span class="proof-number">#'+(index+1)+'</span>'+badge(item.status)+commentName(item)+'<span class="proof-id">Submission '+item.id+'</span></div><div class="engagement-proof-links">'+links+image+'</div>'+(item.duplicate?'<span class="warning">Possible duplicate proof</span>':'')+(item.feedback?'<p class="proof-feedback"><strong>Admin feedback:</strong> '+escape(item.feedback)+'</p>':'')+edit+'</article>';
+  return '<article class="proof-row status-row-'+statusKey(item.status)+'"><div class="proof-row-heading"><span class="proof-number">#'+(index+1)+'</span>'+badge(item.status)+commentName(item)+'<span class="proof-id">Submission '+item.id+'</span></div><div class="engagement-proof-links">'+links+image+'</div>'+extractedComment(item)+(item.duplicate?'<span class="warning">Possible duplicate proof</span>':'')+(item.feedback?'<p class="proof-feedback"><strong>Admin feedback:</strong> '+escape(item.feedback)+'</p>':'')+edit+'</article>';
  }).join('');
  const history=submissions.length?'<details class="submission-history"><summary><strong>Submission history</strong><span class="history-count">'+submissions.length+'</span><span class="history-hint">'+submissions.filter(x=>x.status==='Approved').length+' approved</span></summary><div class="proof-list">'+records+'</div></details>':'<p class="no-proof">No submissions yet. Submit the required proof below.</p>';
  const project=state.campaigns.find(item=>item.id===task.campaign);
@@ -503,7 +513,8 @@ function openTaskEditor(id){
  const fields=dialog.querySelector('form').elements;
  fields.portal.value=task.portal;
  fields.submissionMode.value=engagementMode(task);
- fields.portal.disabled=fields.submissionMode.disabled=fields.targetUrl.readOnly;
+ fields.portal.disabled=fields.targetUrl.readOnly;
+ syncProofSelector(fields);
  dialog.querySelector('button[type="button"]').addEventListener('click',()=>dialog.close());
  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
  app.append(dialog);
@@ -611,7 +622,7 @@ function assignments(){
   const link=(mode==='link'||mode==='both')&&proof.evidence?'<a href="'+escape(proof.evidence)+'" target="_blank" rel="noopener noreferrer">Open link</a>':'';
   const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+proof.id+'&portal=admin" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
   const decision=reviewDecision('reviewEngagement',proof.id,proof.status,proof.task_deleted);
-  return '<tr><td>'+escape(proof.campaignTitle)+'</td><td>'+reviewedTaskTitle(proof)+'</td><td>'+escape(proof.name)+commentName(proof)+'</td><td>'+platformChip(proof.portal)+'</td><td>'+badge(proof.status)+'</td><td>'+link+' '+image+'</td><td>'+decision+'</td></tr>';
+  return '<tr><td>'+escape(proof.campaignTitle)+'</td><td>'+reviewedTaskTitle(proof)+'</td><td>'+escape(proof.name)+commentName(proof)+'</td><td>'+platformChip(proof.portal)+'</td><td>'+badge(proof.status)+'</td><td>'+link+' '+image+extractedComment(proof)+'</td><td>'+decision+'</td></tr>';
  }).join('');
  const table=rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Project</th><th>Task</th><th>Member</th><th>Platform</th><th>Status</th><th>Proof</th><th>Change status</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No task submissions match these filters.');
  const summary='<section class="panel"><div class="assignment-filters">'+projectSelect+memberSelect+statusSelect+'</div><div class="assignment-summary"><p><strong>'+approved+' approved</strong> &middot; '+proofs.length+' task submissions</p><button type="button" class="secondary" data-member-report '+(assignmentMember?'':'disabled title="Select a member first"')+'>Download member breakdown (.xlsx)</button></div>'+table+'</section>';
@@ -1160,6 +1171,9 @@ document.addEventListener('click',async event=>{
  }
 });
 document.addEventListener('change',async event=>{
+ if(event.target.name==='portal')syncProofSelector(event.target.form?.elements);
+ const proofError=event.target.form?.querySelector('.proof-error');
+ if(proofError)proofError.textContent='';
  if(event.target.dataset.assignmentFilter){
   if(event.target.dataset.assignmentFilter==='project'){
    assignmentProject=event.target.value;
@@ -1260,16 +1274,32 @@ app.addEventListener('submit',async event=>{
   data.submissionMode=form.elements.submissionMode.value;
   if(data.urgentDeadline)data.endDate=data.urgentDeadline.slice(0,10);
  }
- if(action==='submitEngagement'||action==='editEngagement'){const file=form.elements.screenshotFile?.files?.[0];if(file){if(file.size>2*1024*1024){message('Screenshot must be 2 MB or smaller.');return;}data.screenshot=await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>resolve('');reader.readAsDataURL(file);});if(!data.screenshot){message('Could not read the screenshot.');return;}}delete data.screenshotFile;}
  if(action==='tasks'){
   data.platforms=fields.getAll('platforms');
   data.portalLimits=Object.fromEntries(Array.from(form.querySelectorAll('[data-limit]:enabled'),input=>[input.dataset.limit,input.value]));
  }
  pending=true;
  const button=form.querySelector('button[type="submit"]');
+ const buttonLabel=button.textContent;
  button.disabled=true;
  message('');
  try {
+  if(action==='submitEngagement'||action==='editEngagement'){
+   form.querySelector('.proof-error').textContent='';
+   const file=form.elements.screenshotFile.files[0];
+   if(file){
+    if(file.size>2*1024*1024)throw new Error('Screenshot must be 2 MB or smaller.');
+    button.textContent='Checking username and comment…';
+    form.inert=true;
+    data.screenshot=await new Promise((resolve,reject)=>{
+     const reader=new FileReader();
+     reader.onload=()=>resolve(reader.result);
+     reader.onerror=()=>reject(new Error('Could not read the screenshot. Choose the image again.'));
+     reader.readAsDataURL(file);
+    });
+   }
+   delete data.screenshotFile;
+  }
   if(action==='submitBatch'){await flushDraft();form.inert=true;}
   const result=await request(action,data);
   if(['deleteProject','editEngagementTask','deleteEngagementTask'].includes(action))form.closest('dialog').close();
@@ -1298,11 +1328,17 @@ app.addEventListener('submit',async event=>{
   message(action==='teamGroup'?'Team group saved.':action==='deleteTeamGroup'?'Team group deleted.':action==='engagementTask'?'Task assigned.':action==='editEngagementTask'?'Task updated.':action==='submitEngagement'?'Task evidence submitted for review.':action==='editEngagement'?'Task submission updated and sent for review.':action==='reviewEngagement'?'Task review saved.':action==='submitBatch'?(data.rows.length===1?'Link submitted for review.':data.rows.length+' links submitted for review.'):action==='editLink'?'Link updated.':action==='review'?'Review saved.':action==='members'?'Google access saved.':'Saved.');
  } catch(error){
   if(error.status===401)await load();
-  const alert=form.querySelector('.delete-error,.task-edit-error');
+  form.inert=false;
+  const alert=form.querySelector('.delete-error,.task-edit-error,.proof-error');
   if(alert&&form.isConnected)alert.textContent=error.message;
   else message(error.message);
  }
- finally{pending=false;button.disabled=false;form.inert=false;}
+ finally{
+  pending=false;
+  if(button.textContent!==buttonLabel)button.textContent=buttonLabel;
+  button.disabled=false;
+  form.inert=false;
+ }
 });
 load();
 

@@ -38,12 +38,12 @@ export async function memberWorkbook({member, project, links, posts, today, orig
   record.getCell(13).numFmt = '#,##0.00';
  }
 
- const taskSheet = sheet('Post tasks', [['Project', 28], ['Member', 22], ['Task ID', 12], ['Proof ID', 14], ['Platform', 18], ['Task', 42], ['Start date', 16], ['End date', 16], ['Due date', 16], ['Target post', 60], ['Submitted (UTC)', 23], ['Status', 22], ['Published link', 60], ['Screenshot proof', 68], ['Review feedback', 60], ['Approval month', 18], ['Task rate (INR)', 18], ['Earned (INR)', 18], ['Comment username', 24]]);
+ const taskSheet = sheet('Post tasks', [['Project', 28], ['Member', 22], ['Task ID', 12], ['Proof ID', 14], ['Platform', 18], ['Task', 42], ['Start date', 16], ['End date', 16], ['Due date', 16], ['Target post', 60], ['Submitted (UTC)', 23], ['Status', 22], ['Published link', 60], ['Screenshot proof', 68], ['Review feedback', 60], ['Approval month', 18], ['Task rate (INR)', 18], ['Earned (INR)', 18], ['Comment username', 24], ['Comment (OCR)', 60]]);
  for (const row of posts) {
   const screenshot = row.submission_id && ['screenshot', 'both'].includes(row.format)
    ? `${origin}/api/engagement-evidence?id=${row.submission_id}&portal=admin` : '';
   const link = row.link || (row.format === 'link' ? row.evidence : '');
-  const record = taskSheet.addRow([row.project_title, member.name, row.task_id, row.submission_id || '', row.portal, row.title, row.start_date || '', row.end_date || '', row.due, url(row.target_url), row.created || '', row.status || row.task_status, url(link), url(screenshot), row.feedback || '', reportMonth(row.approved_month), Number(row.effective_pay_paise) / 100, row.status === 'Approved' ? Number(row.awarded_paise ?? 250) / 100 : 0, row.username || '']);
+  const record = taskSheet.addRow([row.project_title, member.name, row.task_id, row.submission_id || '', row.portal, row.title, row.start_date || '', row.end_date || '', row.due, url(row.target_url), row.created || '', row.status || row.task_status, url(link), url(screenshot), row.feedback || '', reportMonth(row.approved_month), Number(row.effective_pay_paise) / 100, row.status === 'Approved' ? Number(row.awarded_paise ?? 250) / 100 : 0, row.username || '', row.comment_text || '']);
   for(const column of [7,8,9,11])formatReportDate(record.getCell(column));
   record.getCell(17).numFmt = '#,##0.00';
   record.getCell(18).numFmt = '#,##0.00';

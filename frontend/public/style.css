@@ -891,6 +891,12 @@ body.team-theme .member-details :is(li,dd) a{color:var(--violet)}
 .engagement-task .comment-unavailable{display:grid;gap:.4rem;padding-top:.6rem}
 .comment-unavailable button{justify-self:start}
 .proof-username,.comment-account,.comment-limit{overflow-wrap:anywhere}
+.proof-text{display:grid;gap:.15rem;margin-top:.4rem;line-height:1.5;white-space:normal;overflow-wrap:anywhere;text-align:left;font-size:.9rem}
+.proof-text strong{color:var(--muted);font-size:.8rem}
+.workspace-table td .proof-text{min-width:10rem;max-width:24rem}
+.engagement-task .proof-text{grid-column:1/-1;margin:.15rem 0}
+body.team-theme .engagement-task .proof-error{grid-column:1/-1;margin:0;line-height:1.5;overflow-wrap:anywhere;color:var(--rose);font-weight:600;font-size:.9rem}
+.proof-error:empty{display:none}
 .proof-username{display:block;white-space:normal;font-weight:600;font-size:.9em;color:var(--violet)}
 body.team-theme .engagement-task p.comment-limit{color:var(--rose);font-weight:600}
 .engagement-task form>label:has([name=username]):not(:has(~label [name=link])){grid-column:1/-1}

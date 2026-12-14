@@ -22,8 +22,8 @@ export async function studio(){
   const id=body.get('public_id');
   return Response.json({public_id:id,secure_url:'https://example.com/'+id+'.webp',result:'ok'});
  };
- await import('./backend/server.mjs');`;
- const child=spawn(process.execPath,['--input-type=module','-e',script],{
+ import('./backend/server.mjs');`;
+ const child=spawn(process.execPath,['-e',script],{
   cwd:fileURLToPath(new URL('../',import.meta.url)),windowsHide:true,stdio:['ignore','pipe','inherit'],
   env:{...process.env,PORT:String(port),PR_ORIGIN:origin,RENDER:'false',PR_DATA_DIR:directory,DATABASE_URL:'',
    PR_ADMIN_EMAILS:'admin@example.com',CLOUDINARY_CLOUD_NAME:'mock',CLOUDINARY_API_KEY:'mock',CLOUDINARY_API_SECRET:'mock'}

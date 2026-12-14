@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { financeSchema, projectFinance, recordTransaction, voidTransaction } from './finance.mjs';
+import { verifyScreenshot } from './comment-ocr.mjs';
 import { commentOptions, commentIdentity, commentLimit, checkLimitChange } from './comment-accounts.mjs';
 import { readProfile, saveProfile } from './member-profile.mjs';
 import { mailSchema, mailHistory, sendTeamMail } from './team-mail.mjs';
@@ -89,7 +90,7 @@ await db.transaction(async ()=>{
   WHEN (SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=engagement_tasks.id)>COALESCE((SELECT daily_limit FROM portal_limits p WHERE p.campaign=engagement_tasks.campaign AND p.portal=engagement_tasks.portal),1)
   THEN (SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=engagement_tasks.id)
   ELSE COALESCE((SELECT daily_limit FROM portal_limits p WHERE p.campaign=engagement_tasks.campaign AND p.portal=engagement_tasks.portal),1) END WHERE submission_limit IS NULL`);
- await ensureColumns('engagement_submissions',{username:'TEXT',account_key:'TEXT',link:'TEXT',cloud_id:'TEXT',image_hash:'TEXT',approved_month:'TEXT',awarded_paise:'INTEGER'});
+ await ensureColumns('engagement_submissions',{comment_text:'TEXT',username:'TEXT',account_key:'TEXT',link:'TEXT',cloud_id:'TEXT',image_hash:'TEXT',approved_month:'TEXT',awarded_paise:'INTEGER'});
  await db.exec('CREATE INDEX IF NOT EXISTS comment_usage ON engagement_submissions(task,account_key)');
  await ensureColumns('submissions',{approved_month:'TEXT'});
  await db.exec('CREATE INDEX IF NOT EXISTS submissions_created ON submissions(created)');
@@ -214,11 +215,11 @@ async function checkDuplicate(canonical,editingId=0){
  if(existing)fail('This link has already been submitted. Enter a different link.',409);
 }
 function proofMode(task){
- // A previous link-only task now requires a screenshot alongside the link.
- const mode=task.submission_mode==='legacy'?(task.portal==='Instagram'?'screenshot':'link'):task.submission_mode;
- return mode==='link'?'both':mode;
+ // Also cover Instagram tasks created when admins could request a comment URL.
+ if(task.portal==='Instagram')return 'screenshot';
+ return ['legacy','link'].includes(task.submission_mode)?'both':task.submission_mode;
 }
-async function engagementProof(task,data,previous=null){
+async function engagementProof(task,data,identity,previous){
  const mode=proofMode(task);
  if(!['screenshot','both'].includes(mode))fail('This task has an unsupported submission requirement.');
  const needsLink=mode==='both';
@@ -229,10 +230,11 @@ async function engagementProof(task,data,previous=null){
   canonicalize(link,task.portal);
  }
  const newImage=data.screenshot||(typeof data.evidence==='string'&&data.evidence.startsWith('data:image/')?data.evidence:'');
- const screenshot=newImage||(previous&&['screenshot','both'].includes(previous.format)?previous.evidence:'');
- if(!newImage&&previous?.cloud_id){
-  return {format:mode,evidence:previous.evidence,evidenceHash:previous.image_hash,link,cloudId:previous.cloud_id,imageHash:previous.image_hash};
+ if(!newImage&&previous?.cloud_id&&previous.comment_text&&previous.account_key===identity.key){
+  return {format:mode,evidence:previous.evidence,evidenceHash:previous.image_hash,link,cloudId:previous.cloud_id,imageHash:previous.image_hash,comment:previous.comment_text};
  }
+ if(!newImage&&previous)fail('Upload a screenshot showing your username and full comment so we can check this proof.',422);
+ const screenshot=newImage;
  const match=typeof screenshot==='string'&&screenshot.match(/^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/);
  if(!match)fail('Upload a PNG, JPG, or WebP screenshot.');
  const bytes=Buffer.from(match[2],'base64');
@@ -240,9 +242,10 @@ async function engagementProof(task,data,previous=null){
  const signatures={png:bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),jpeg:bytes[0]===255&&bytes[1]===216&&bytes[2]===255,webp:bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP'};
  if(!signatures[match[1]])fail('The uploaded file does not match its image type.');
  const imageHash=createHash('sha256').update(bytes).digest('hex');
+ const comment=await verifyScreenshot(bytes,identity.username,task.portal);
  const asset=await uploadProof(task.campaign,screenshot);
  data.createdAssets.push(asset.id);
- return {format:mode,evidence:asset.url,evidenceHash:imageHash,imageHash,cloudId:asset.id,link};
+ return {format:mode,evidence:asset.url,evidenceHash:imageHash,imageHash,cloudId:asset.id,link,comment};
 }
 async function body(req) {
  if (req.headers['content-type']?.split(';')[0] !== 'application/json') fail('Expected JSON.',415);
@@ -448,7 +451,7 @@ async function saveEngagementTask(data,taskKey=null){
  const submissionLimit=Number(data.submissionLimit);
  if(!Number.isSafeInteger(submissionLimit)||submissionLimit<1||submissionLimit>1000000)fail('Enter a task limit between 1 and 1,000,000.');
  const commentsPerId=commentLimit(data.commentsPerId??previous?.comments_per_id??1);
- const submissionMode=field(data.submissionMode,'Submission proof');
+ const submissionMode=portal==='Instagram'?'screenshot':field(data.submissionMode,'Submission proof');
  if(!['screenshot','both'].includes(submissionMode))fail('Require a screenshot or a link and screenshot.');
  const targetUrl=field(data.targetUrl,'Post link',1800);
  canonicalize(targetUrl,portal);
@@ -518,6 +521,9 @@ async function checkComment(data,user,editing){
   if(Number(usage.total)>=task.submission_limit)fail('You have used all submissions for this task.',409);
  }
  const uploadTask=data.preparedProof?.task;
+ if(uploadTask&&(identity.key!==data.preparedProof.accountKey||prior?.image_hash!==data.preparedProof.previousHash)){
+  fail('The account or proof changed during verification. Refresh and check your submission.',409);
+ }
  if(uploadTask&&(task.task_key!==uploadTask.task_key||task.portal!==uploadTask.portal||task.target_url!==uploadTask.target_url||proofMode(task)!==proofMode(uploadTask))){
   fail('The task changed during upload. Refresh and check the post before submitting.',409);
  }
@@ -646,14 +652,14 @@ const mutations = {
  },
  async submitEngagement(data,user){
   const {task,identity}=await checkComment(data,user,false);
-  const proof=data.preparedProof||await engagementProof(task,data);
-  await run('INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,link,cloud_id,image_hash,username,account_key) VALUES(?,?,?,?,?,?,?,?,?)',task.id,proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,identity.username,identity.key);
+  const proof=data.preparedProof;
+  await run('INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,link,cloud_id,image_hash,username,account_key,comment_text) VALUES(?,?,?,?,?,?,?,?,?,?)',task.id,proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,identity.username,identity.key,proof.comment);
   await run("UPDATE engagement_tasks SET status='Submitted' WHERE id=?",task.id);
  },
  async editEngagement(data,user){
   const {task,identity,prior:submission}=await checkComment(data,user,true);
-  const proof=data.preparedProof||await engagementProof(task,data,submission);
-  await run("UPDATE engagement_submissions SET format=?,evidence=?,evidence_hash=?,link=?,cloud_id=?,image_hash=?,username=?,account_key=?,status='Submitted',feedback='' WHERE id=?",proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,identity.username,identity.key,submission.id);
+  const proof=data.preparedProof;
+  await run("UPDATE engagement_submissions SET format=?,evidence=?,evidence_hash=?,link=?,cloud_id=?,image_hash=?,username=?,account_key=?,comment_text=?,status='Submitted',feedback='' WHERE id=?",proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,identity.username,identity.key,proof.comment,submission.id);
   if(submission.cloud_id&&submission.cloud_id!==proof.cloudId)await enqueueCleanup(submission.cloud_id);
   const latest=await get('SELECT id FROM engagement_submissions WHERE task=? ORDER BY id DESC LIMIT 1',submission.task);
   if(latest?.id===submission.id)await run('UPDATE engagement_tasks SET status=\'Submitted\' WHERE id=?',submission.task);
@@ -929,7 +935,7 @@ const server = createServer(async (req,res) => {
     const filter=projectId===null?'':' AND t.campaign=?';
     const args=projectId===null?[memberId]:[memberId,projectId];
     const links=await all('SELECT c.title AS project_title,t.id AS task_id,t.title,t.portal,t.due,t.status AS task_status,s.id AS submission_id,s.created,s.status,s.link,s.feedback,s.approved_month FROM tasks t JOIN campaigns c ON c.id=t.campaign LEFT JOIN submissions s ON s.task=t.id WHERE t.member=?'+filter+' ORDER BY t.campaign,t.id,s.id',...args);
-    const posts=await all('SELECT c.title AS project_title,t.id AS task_id,t.title,t.portal,t.start_date,t.end_date,t.due,t.target_url,t.submission_mode,t.status AS task_status,COALESCE(t.pay_paise,c.pay_paise,250) AS effective_pay_paise,s.id AS submission_id,s.created,s.status,s.username,s.link,s.format,s.evidence,s.feedback,s.approved_month,s.awarded_paise FROM engagement_tasks t JOIN campaigns c ON c.id=t.campaign LEFT JOIN engagement_submissions s ON s.task=t.id WHERE (t.deleted=0 OR s.id IS NOT NULL) AND t.member=?'+filter+' ORDER BY t.campaign,t.id,s.id',...args);
+    const posts=await all('SELECT c.title AS project_title,t.id AS task_id,t.title,t.portal,t.start_date,t.end_date,t.due,t.target_url,t.submission_mode,t.status AS task_status,COALESCE(t.pay_paise,c.pay_paise,250) AS effective_pay_paise,s.id AS submission_id,s.created,s.status,s.username,s.comment_text,s.link,s.format,s.evidence,s.feedback,s.approved_month,s.awarded_paise FROM engagement_tasks t JOIN campaigns c ON c.id=t.campaign LEFT JOIN engagement_submissions s ON s.task=t.id WHERE (t.deleted=0 OR s.id IS NOT NULL) AND t.member=?'+filter+' ORDER BY t.campaign,t.id,s.id',...args);
     return {member,project,links,posts};
    });
    const {memberWorkbook}=await import('./member-report.mjs');
@@ -967,7 +973,7 @@ const server = createServer(async (req,res) => {
     const submissions=await all(`SELECT s.id,s.link,s.status,s.created,t.portal,t.due,t.urgent_deadline,u.name
      FROM submissions s JOIN tasks t ON t.id=s.task JOIN users u ON u.id=t.member
      WHERE t.campaign=? AND s.status='Approved'`,id);
-    const posts=await all(`SELECT t.title,t.target_url,t.portal,t.due,t.urgent_deadline,u.name,s.id AS proof_id,s.status,s.created,s.username,s.link,s.format,s.evidence,s.cloud_id
+    const posts=await all(`SELECT t.title,t.target_url,t.portal,t.due,t.urgent_deadline,u.name,s.id AS proof_id,s.status,s.created,s.username,s.comment_text,s.link,s.format,s.evidence,s.cloud_id
      FROM engagement_tasks t JOIN users u ON u.id=t.member JOIN engagement_submissions s ON s.task=t.id
      WHERE t.campaign=? AND s.status='Approved'`,id);
     return {project,submissions,posts,today};
@@ -1038,7 +1044,7 @@ const server = createServer(async (req,res) => {
     tasks:await all('SELECT t.*,c.client,c.title AS "campaignTitle",c.brief,u.name FROM tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY t.id DESC',...scope),
     submissions:await all('SELECT s.*, '+(admin?'EXISTS(SELECT 1 FROM submissions d WHERE d.canonical=s.canonical AND d.task<>s.task)':'FALSE')+' AS duplicate FROM submissions s JOIN tasks t ON t.id=s.task '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope),
     engagementTasks:await all('SELECT t.*,COALESCE(t.pay_paise,c.pay_paise,250) AS effective_pay_paise,c.title AS "campaignTitle",u.name FROM engagement_tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id WHERE t.deleted=0 '+(admin?'':'AND t.member=? ')+'ORDER BY t.id DESC',...scope),
-    engagementSubmissions:await all('SELECT s.id,s.task,s.format,s.username,COALESCE(s.link,CASE WHEN s.format=\'link\' THEN s.evidence END) AS evidence,s.link,s.evidence_hash,s.status,s.feedback,s.created,t.task_key,t.deleted AS task_deleted,t.urgent_deadline,t.campaign,t.member,t.title,t.portal,t.target_url,t.due,t.submission_mode,t.status AS task_status,u.name,c.title AS "campaignTitle",EXISTS(SELECT 1 FROM engagement_submissions d JOIN engagement_tasks dt ON d.task=dt.id WHERE dt.task_key=t.task_key AND d.evidence_hash=s.evidence_hash AND d.id<>s.id AND dt.member<>t.member) AS duplicate FROM engagement_submissions s JOIN engagement_tasks t ON s.task=t.id JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope)
+    engagementSubmissions:await all('SELECT s.id,s.task,s.format,s.username,s.comment_text,COALESCE(s.link,CASE WHEN s.format=\'link\' THEN s.evidence END) AS evidence,s.link,s.evidence_hash,s.status,s.feedback,s.created,t.task_key,t.deleted AS task_deleted,t.urgent_deadline,t.campaign,t.member,t.title,t.portal,t.target_url,t.due,t.submission_mode,t.status AS task_status,u.name,c.title AS "campaignTitle",EXISTS(SELECT 1 FROM engagement_submissions d JOIN engagement_tasks dt ON d.task=dt.id WHERE dt.task_key=t.task_key AND d.evidence_hash=s.evidence_hash AND d.id<>s.id AND dt.member<>t.member) AS duplicate FROM engagement_submissions s JOIN engagement_tasks t ON s.task=t.id JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope)
    });
   }
   if (req.method === 'POST' && path === '/api/logout') {
@@ -1054,12 +1060,12 @@ const server = createServer(async (req,res) => {
   delete data.preparedProof;
   let result;
   try {
-   if((action==='submitEngagement'||action==='editEngagement')&&data.screenshot){
+   if(action==='submitEngagement'||action==='editEngagement'){
     const current=await findSessionUser();
     if(!current)fail('Your session ended. Sign in again.',401);
-    const {task,prior}=await checkComment(data,current,action==='editEngagement');
-    data.preparedProof=await engagementProof(task,data,prior);
-    data.preparedProof.task=task;
+    const {task,prior,identity}=await checkComment(data,current,action==='editEngagement');
+    const proof=await engagementProof(task,data,identity,prior);
+    data.preparedProof={...proof,task,accountKey:identity.key,previousHash:prior?.image_hash};
    }
    result = await db.transaction(async ()=>{
    const current=await findSessionUser();

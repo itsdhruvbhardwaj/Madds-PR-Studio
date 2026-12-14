@@ -14,15 +14,17 @@ Firebase authenticates Google accounts. The local database controls roles and re
 
 ## Post tasks and comment limits
 
-In **Team > Profile**, save the usernames you use on each platform. For each post task, choose the account you used and attach a screenshot showing the username and comment. If the task requires a link, include it too. Ordinary link submissions are unchanged.
+In **Team > Profile**, save the usernames you use on each platform. For each post task, choose the account you used and attach a screenshot showing the username and comment. Instagram post tasks require only the username and screenshot. For other platforms, include a published link if requested. Ordinary link submissions are unchanged.
 
 Admins can set **Comments per username** on each regular or urgent post task. It defaults to one and works alongside **Submissions per member**. The same handle shares its allowance across all members on that task, ignoring case and a leading @. Pending and rejected comments count. Editing a proof keeps the original username and uses no additional slot. Earlier proofs without a recorded username remain in history and cannot count towards a specific account.
 
-Review the screenshot against the selected username in **Assignments**. The portal checks saved usernames and counts submissions. It does not verify ownership of a social account or read text from an image.
+Before uploading a new or replacement screenshot to Cloudinary, the server reads it with Tesseract using English and Hindi models installed with npm. A readable comment and a matching author are required. The check ignores capitalization and a leading @, and keeps periods, underscores and digits significant. If the check fails, choose the correct account or crop the image to one complete comment with the author visible. A failed check uses no submission slot.
+
+Members can see the extracted text in submission history. Admins should compare it with the screenshot in **Assignments** before approving work. OCR can misread text and cannot establish account ownership or screenshot authenticity. Existing proofs keep their history. To edit a proof that predates OCR, attach a new screenshot.
 
 ## Client reports and project finances
 
-Download the client report from **Admin > Projects**. The summary counts approved work. Each platform with approved work has a worksheet combining published links and task proofs.
+Download the client report from **Admin > Projects**. The summary counts approved work. Each platform with approved work has a worksheet combining published links and task proofs. Both client and member reports include the comment text extracted from task screenshots when available.
 
 In **Admin > Finance**, select a project and record each client payment and any expenses outside team pay. Voiding an incorrect entry removes it from totals and keeps it in the history. Permanently deleting a project also deletes its finance entries.
 

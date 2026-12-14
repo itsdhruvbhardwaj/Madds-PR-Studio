@@ -8,10 +8,14 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env backend/server.mjs",
     "dev": "node --watch --env-file-if-exists=.env backend/server.mjs",
-    "check": "node --check backend/database.mjs && node --check backend/server.mjs && node --check backend/team-mail.mjs && node --check backend/member-profile.mjs && node --check frontend/public/app.js && node --check frontend/public/team-mail.js && node --check frontend/public/member-profile.js && node --check backend/comment-accounts.mjs && node --check backend/finance.mjs && node --check frontend/public/finance.js && node --check backend/member-report.mjs && node --check backend/project-report.mjs && node --check frontend/public/service-worker.js"
+    "check": "node --check backend/database.mjs && node --check backend/server.mjs && node --check backend/team-mail.mjs && node --check backend/member-profile.mjs && node --check frontend/public/app.js && node --check frontend/public/team-mail.js && node --check frontend/public/member-profile.js && node --check backend/comment-accounts.mjs && node --check backend/comment-ocr.mjs && node --check backend/comment-text.mjs && node --check backend/finance.mjs && node --check frontend/public/finance.js && node --check backend/member-report.mjs && node --check backend/project-report.mjs && node --check frontend/public/service-worker.js"
   },
   "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/hin": "1.0.0",
     "exceljs": "^4.4.0",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "sharp": "0.34.5",
+    "tesseract.js": "7.0.0"
   }
 }
