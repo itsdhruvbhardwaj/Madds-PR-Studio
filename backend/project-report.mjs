@@ -1,11 +1,15 @@
 import ExcelJS from 'exceljs';
 import { formatReportDate } from './report-dates.mjs';
 
-export async function projectWorkbook(project, today, _goal, _tasks, submissions, posts = []) {
+export async function projectWorkbook({project,today,submissions,posts}) {
  const book = new ExcelJS.Workbook();
  book.creator = 'Madds Socials';
- const approvedLinks = submissions.filter(item => item.status === 'Approved');
- const approvedTasks = posts.filter(item => item.proof_id && item.status === 'Approved');
+ const platforms=new Map();
+ for(const item of [...submissions,...posts]){
+  if(item.status!=='Approved'||!(item.id||item.proof_id))continue;
+  if(!platforms.has(item.portal))platforms.set(item.portal,[]);
+  platforms.get(item.portal).push(item);
+ }
  const sheet = (name, columns) => {
   const ws = book.addWorksheet(name, {views: [{state: 'frozen', ySplit: 1}]});
   ws.columns = columns.map(([header, width]) => ({header, width}));
@@ -15,43 +19,45 @@ export async function projectWorkbook(project, today, _goal, _tasks, submissions
   heading.fill = {type: 'pattern', pattern: 'solid', fgColor: {argb: 'FF5834A1'}};
   return ws;
  };
- const istOffsetMinutes = 330;
- const url = (value, label) => value ? {text: label, hyperlink: value} : null;
-
- const summary = sheet('Summary', [['Metric', 36], ['Value', 65]]);
- summary.addRows([
-  ['Project', project.title],
-  ['Reporting date (IST)', today],
-  ['Approved links', approvedLinks.length],
-  ['Approved task proofs', approvedTasks.length]
- ]);
- formatReportDate(summary.getCell('B3'));
-
- const links = sheet('Approved links', [['Submission ID', 18], ['Submitted (IST)', 24], ['Platform', 20], ['Type', 16], ['Due date', 16], ['Published URL', 80]]);
- for (const item of approvedLinks) {
-  const row = links.addRow([item.id, item.created, item.portal, item.urgent_deadline ? 'Urgent' : 'Regular', item.due, url(item.link, item.link)]);
-  formatReportDate(row.getCell(2),istOffsetMinutes);
-  formatReportDate(row.getCell(5));
-  row.getCell(6).font = {color: {argb: 'FF5834A1'}, underline: true};
- }
- links.autoFilter = {from: 'A1', to: 'F1'};
-
- if (project.task_based || posts.length) {
-  const tasks = sheet('Approved tasks', [['Task', 32], ['Platform', 18], ['Assigned member', 24], ['Target post', 32], ['Due date', 16], ['Submission ID', 18], ['Submitted (IST)', 24], ['Published link', 28], ['Screenshot proof', 30]]);
-  for (const item of approvedTasks) {
-   const link = item.link || (item.format === 'link' ? item.evidence : null);
-   const row = tasks.addRow([item.title, item.portal, item.name, url(item.target_url, 'Open target post'), item.due, item.proof_id, item.created, url(link, 'Open published link'), item.cloud_id ? url(item.evidence, 'View screenshot') : null]);
-   formatReportDate(row.getCell(5));
-   formatReportDate(row.getCell(7),istOffsetMinutes);
-   const legacy = item.evidence?.match(/^data:image\/(png|jpeg);base64,(.+)$/);
-   if (legacy) {
-    const image = book.addImage({base64: legacy[2], extension: legacy[1]});
-    row.height = 85;
-    tasks.addImage(image, {tl: {col: 8, row: row.number - 1}, br: {col: 9, row: row.number}, editAs: 'oneCell'});
+ const summary=sheet('Summary',[['Project',34],[project.title,32],['',19],['',20]]);
+ summary.addRow(['Reporting date (IST)',today]);
+ formatReportDate(summary.getCell('B2'));
+ summary.addRow([]);
+ const heading=summary.addRow(['Platform','Approved links','Approved tasks','Total approved']);
+ heading.font={bold:true};
+ const url=(value,label)=>value?{text:label||value,hyperlink:value}:null;
+ let total=0,linkCount=0;
+ for(const [platform,items] of [...platforms].sort(([a],[b])=>a.localeCompare(b))){
+  const links=items.filter(item=>!item.proof_id).length;
+  summary.addRow([platform,links,items.length-links,items.length]);
+  total+=items.length;
+  linkCount+=links;
+  // Platform names come from the portal list. Excel doesn't allow slashes in sheet names.
+  const name=platform==='X / Twitter'?'X':platform;
+  const ws=sheet(name,[['Submitted (IST)',24],['Work type',18],['Member',24],['Username',24],['Task',34],['Target post',24],['Published link',42],['Screenshot',26],['Due date',16],['Reference',18]]);
+  ws.autoFilter='A1:J1';
+  for(const item of items.sort((a,b)=>a.created.localeCompare(b.created)||(a.proof_id||a.id)-(b.proof_id||b.id))){
+   const post=Boolean(item.proof_id);
+   const type=(item.urgent_deadline?'Urgent ':'')+(post?'Task':'Link');
+   const link=item.link||(item.format==='link'?item.evidence:null);
+   const row=ws.addRow([item.created,type,item.name,item.username||'',item.title||'',
+    url(item.target_url,'Open post'),url(link),item.cloud_id?url(item.evidence,'View screenshot'):null,
+    item.due,post?'Task-'+item.proof_id:'Link-'+item.id]);
+   formatReportDate(row.getCell(1),330);
+   formatReportDate(row.getCell(9));
+   for(const column of [6,7,8]){
+    const cell=row.getCell(column);
+    if(cell.value)cell.font={color:{argb:'FF285C9B'},underline:true};
    }
-   if (item.evidence?.startsWith('data:image/webp;')) row.getCell(9).value = 'Legacy WebP: view in the portal';
+   const legacy=item.evidence?.match(/^data:image\/(png|jpeg);base64,(.+)$/);
+   if(legacy){
+    const image=book.addImage({base64:legacy[2],extension:legacy[1]});
+    row.height=85;
+    ws.addImage(image,{tl:{col:7,row:row.number-1},br:{col:8,row:row.number},editAs:'oneCell'});
+   }
+   if(item.evidence?.startsWith('data:image/webp;'))row.getCell(8).value='Legacy WebP: view in the portal';
   }
-  tasks.autoFilter = {from: 'A1', to: 'I1'};
  }
+ summary.addRow(['All platforms',linkCount,total-linkCount,total]).font={bold:true};
  return book.xlsx.writeBuffer();
 }

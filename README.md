@@ -12,6 +12,22 @@ Requires Node.js 24. Run npm.cmd ci once, then run npm.cmd start or double-click
 
 Firebase authenticates Google accounts. The local database controls roles and retains campaign, task, and submission data. The app listens on loopback. On Render, the app uses Render's HTTPS URL automatically. Add the deployed hostname to Firebase authorized domains before using it with a remote team.
 
+## Post tasks and comment limits
+
+In **Team > Profile**, save the usernames you use on each platform. For each post task, choose the account you used and attach a screenshot showing the username and comment. If the task requires a link, include it too. Ordinary link submissions are unchanged.
+
+Admins can set **Comments per username** on each regular or urgent post task. It defaults to one and works alongside **Submissions per member**. The same handle shares its allowance across all members on that task, ignoring case and a leading @. Pending and rejected comments count. Editing a proof keeps the original username and uses no additional slot. Earlier proofs without a recorded username remain in history and cannot count towards a specific account.
+
+Review the screenshot against the selected username in **Assignments**. The portal checks saved usernames and counts submissions. It does not verify ownership of a social account or read text from an image.
+
+## Client reports and project finances
+
+Download the client report from **Admin > Projects**. The summary counts approved work. Each platform with approved work has a worksheet combining published links and task proofs.
+
+In **Admin > Finance**, select a project and record each client payment and any expenses outside team pay. Voiding an incorrect entry removes it from totals and keeps it in the history. Permanently deleting a project also deletes its finance entries.
+
+Approved work is included in team costs at the rate earned. When a salary claim is marked paid, each project counts only its share of that claim. **Spent** includes paid team earnings and other expenses. Cash balance subtracts spent from receipts. **After all costs** also deducts unpaid team earnings. Avoid entering team pay again as an expense.
+
 ## Admin email
 
 Set RESEND_API_KEY to a sending key for the verified domain in the server environment. RESEND_FROM_NAME and RESEND_FROM_EMAIL default to Madds Socials and team@maddsofficial.com. Replies go to madds.support@gmail.com by default. Admins can also direct replies to their signed-in email or to the sender address if it has an inbox or forwarding.

@@ -1,0 +1,138 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import ExcelJS from 'exceljs';
+import { studio } from '../test-support/studio.mjs';
+
+async function setup(t){
+ const server=await studio();
+ t.after(server.close);
+ async function call(id,path,body,status=200){
+  const response=await server.api(id,path,body);
+  const value=await response.json();
+  assert.equal(response.status,status,path+' '+(value.error||''));
+  return value;
+ }
+ return {...server,call};
+}
+
+test('post proofs require a profile handle and screenshot and enforce the shared per-task cap atomically',async t=>{
+ const {db,today,call,api}=await setup(t);
+ const draft={campaign:10,title:'Comments',portal:'Instagram',targetUrl:'https://www.instagram.com/p/example/',
+  startDate:today,endDate:today,submissionMode:'screenshot',submissionLimit:6,commentsPerId:2,members:[2,3],taskPay:'4.35'};
+ await call(1,'engagementTask',{...draft,commentsPerId:0},400);
+ const {taskKey}=await call(1,'engagementTask',draft);
+ const rows=db.prepare('SELECT id FROM engagement_tasks ORDER BY member').all();
+ const task=rows[0].id;
+ await call(2,'saveProfile',{mobile:'',accounts:[{platform:'Instagram',username:'@Demo'},{platform:'YouTube',username:'video'}]});
+ await call(3,'saveProfile',{mobile:'',accounts:[{platform:'Instagram',username:'DEMO'}]});
+ const proof={task,username:'@Demo',screenshot:'data:image/png;base64,iVBORw0KGgo='};
+ await call(2,'submitEngagement',{task,username:proof.username},400);
+ await call(2,'submitEngagement',{...proof,username:''},400);
+ await call(2,'submitEngagement',{...proof,username:'video'},403);
+ await call(2,'submitEngagement',{...proof,username:'fake'},403);
+ await call(2,'submitEngagement',proof);
+ const submission=db.prepare('SELECT id FROM engagement_submissions').get().id;
+ await call(2,'editEngagement',{submission,username:'other'},409);
+ await call(2,'editEngagement',{submission});
+ const simultaneous=await Promise.all([api(2,'submitEngagement',proof),api(2,'submitEngagement',proof)]);
+ assert.deepEqual(simultaneous.map(response=>response.status).sort(),[200,409]);
+ const blocked=await call(3,'submitEngagement',{...proof,task:rows[1].id,username:'DEMO'},409);
+ assert.match(blocked.error,/already made 2 comments/);
+ assert.equal((await call(3,'state')).commentAccounts[0].usage[taskKey],2);
+ await call(1,'editEngagementTask',{...draft,taskKey,commentsPerId:1},409);
+ await call(1,'reviewEngagement',{submission,status:'Approved'});
+ await call(1,'editEngagementTask',{...draft,taskKey,taskPay:'20'});
+ assert.equal((await call(1,'finance?project=10')).earned,435);
+ await call(1,'reviewEngagement',{submission,status:'Rejected',feedback:'Incorrect'});
+ assert.equal((await call(1,'finance?project=10')).earned,0);
+ await call(2,'submitEngagement',proof,409);
+ await call(1,'engagementTask',{...draft,title:'Another task',commentsPerId:1,submissionMode:'both'});
+ const next=db.prepare('SELECT MAX(id) AS id FROM engagement_tasks WHERE member=2').get().id;
+ await call(2,'submitEngagement',{...proof,task:next},400);
+ const linkProof={...proof,task:next,link:'https://instagram.com/p/example/c/123'};
+ await call(2,'submitEngagement',linkProof);
+ assert.match((await call(2,'submitEngagement',linkProof,409)).error,/already made 1 comment/);
+ await call(2,'saveProfile',{mobile:'',accounts:[]});
+ assert.equal((await call(1,'state')).engagementSubmissions[0].username,'@Demo');
+});
+
+test('urgent posts and existing link-only posts require account and screenshot for new work',async t=>{
+ const {db,call,today}=await setup(t);
+ const tomorrow=new Date(Date.parse(today)+86400000).toISOString().slice(0,10);
+ const draft={campaign:10,kind:'post',portal:'YouTube',title:'Video comment',targetUrl:'https://youtu.be/example',
+  deadline:tomorrow+'T12:00',submissionMode:'screenshot',submissionLimit:6,commentsPerId:3};
+ await call(1,'urgentTask',draft);
+ const {engagementTasks}=await call(2,'state');
+ assert.equal(engagementTasks[0].comments_per_id,3);
+ const proof={task:engagementTasks[0].id,username:'@Video',screenshot:'data:image/png;base64,iVBORw0KGgo='};
+ await call(2,'submitEngagement',proof,403);
+ await call(2,'saveProfile',{mobile:'',accounts:[{platform:'YouTube',username:'@Video'}]});
+ await call(2,'submitEngagement',proof);
+ db.exec(`INSERT INTO engagement_tasks(id,campaign,member,task_key,portal,title,target_url,due,submission_mode,submission_limit)
+  VALUES (40,10,2,'old','YouTube','Video','https://youtu.be/example','2099-03-10','link',5);
+  INSERT INTO engagement_submissions(id,task,format,evidence,evidence_hash) VALUES(45,40,'link','https://youtu.be/example?lc=1','hash');`);
+ const old={task:40,link:'https://youtu.be/example?lc=2',username:'@Video'};
+ await call(2,'submitEngagement',old,400);
+ await call(2,'submitEngagement',{...old,screenshot:proof.screenshot});
+ await call(2,'editEngagement',{submission:45,username:'@Video',screenshot:proof.screenshot},409);
+ const work=(await call(2,'state')).engagementSubmissions.filter(item=>item.task===40);
+ assert.deepEqual(work.map(item=>item.format),['both','link']);
+ assert.equal(work[1].evidence,'https://youtu.be/example?lc=1');
+});
+
+test('Finance separates cash and approved costs, project shares of a paid month, and voided entries',async t=>{
+ const {db,today,call}=await setup(t);
+ const get=()=>call(1,'finance?project=10');
+ const receipt={campaign:10,entryId:randomUUID(),amount:'500.35',postedOn:today,kind:'receipt'};
+ const expense={...receipt,entryId:randomUUID(),kind:'expense',note:'Design',amount:'100.10'};
+ await call(2,'finance?project=10',undefined,403);
+ await call(2,'recordTransaction',receipt,403);
+ for(const amount of ['-1','0','0.001','NaN'])await call(1,'recordTransaction',{...receipt,amount},400);
+ await call(1,'recordTransaction',{...receipt,postedOn:'2025-02-30'},400);
+ await call(1,'recordTransaction',receipt);
+ await call(1,'recordTransaction',receipt,409);
+ await call(1,'recordTransaction',expense);
+ db.exec(`INSERT INTO tasks(id,campaign,member,portal,title,due) VALUES(1,10,2,'Medium','Blog','2025-05-01'),(2,20,2,'Medium','Other','2025-05-01');
+  INSERT INTO submissions(task,link,canonical,summary,status,approved_month) VALUES
+  (1,'a','a','','Approved','2025-05'),(2,'b','b','','Approved','2025-05'),(1,'c','c','','Rejected',NULL);
+  INSERT INTO salary_months VALUES(2,'2025-05',2,500);`);
+ const pending=await get();
+ assert.deepEqual([pending.received,pending.spent,pending.owed,pending.cash,pending.remaining],[50035,10010,250,40025,39775]);
+ await call(2,'claimSalary',{month:'2025-05',bank:'HDFC Bank',holder:'Test',accountNumber:'12345678',ifsc:'HDFC0000001',branch:'Test'});
+ assert.equal((await get()).paid,0);
+ await call(1,'markSalaryPaid',{id:db.prepare('SELECT claim_id FROM salary_claims').get().claim_id});
+ const paid=await get();
+ assert.deepEqual([paid.paid,paid.spent,paid.owed,paid.cash,paid.remaining],[250,10260,0,39775,39775]);
+ assert.equal((await call(1,'finance?project=20')).received,0);
+ await call(2,'voidTransaction',expense,403);
+ await call(1,'voidTransaction',{...expense,campaign:20},409);
+ await call(1,'voidTransaction',expense);
+ assert.equal((await get()).remaining,49785);
+ assert.equal((await get()).entries.length,2);
+});
+
+test('client workbook combines approved tasks and links on each platform and preserves proof links',async t=>{
+ const {db,api}=await setup(t);
+ db.exec(`INSERT INTO tasks(id,campaign,member,portal,title,due) VALUES
+  (1,10,2,'Instagram','Link','2025-05-01'),(2,10,2,'X / Twitter','Link','2025-05-01'),(3,10,3,'YouTube','Video','2025-05-01');
+  INSERT INTO submissions(task,link,canonical,summary,status) VALUES
+  (1,'https://instagram.com/example','a','','Approved'),(2,'https://x.com/example','b','','Approved'),
+  (1,'hidden','c','','Rejected'),(3,'https://youtube.com/video','d','','Approved');
+  INSERT INTO engagement_tasks(id,campaign,task_key,member,portal,title,target_url,due) VALUES
+  (8,10,'group1',2,'Instagram','Comment','https://instagram.com/p/test','2025-05-01');
+  INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,status,cloud_id,username) VALUES
+  (8,'screenshot','https://example.com/image','aa','Approved','asset','@Example'),
+  (8,'screenshot','https://example.com/pending','bb','Submitted','other','@Hidden');`);
+ const response=await api(1,'project-report?project=10');
+ assert.equal(response.status,200);
+ const book=new ExcelJS.Workbook();
+ await book.xlsx.load(await response.arrayBuffer());
+ assert.deepEqual(book.worksheets.map(ws=>ws.name),['Summary','Instagram','X','YouTube']);
+ const sheet=book.getWorksheet('Instagram');
+ assert.equal(sheet.rowCount,3);
+ const row=[sheet.getRow(2),sheet.getRow(3)].find(row=>row.getCell(2).value==='Task');
+ assert.equal(row.getCell(4).value,'@Example');
+ assert.equal(row.getCell(8).hyperlink,'https://example.com/image');
+ assert.equal(book.worksheets[0].lastRow.getCell(4).value,4);
+});

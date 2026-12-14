@@ -881,3 +881,82 @@ body.team-theme .member-details :is(li,dd) a{color:var(--violet)}
  .member-details li{grid-template-columns:minmax(0,1fr);gap:.4rem}
  .member-details dl{column-gap:.8rem}
 }
+
+/* Comment proof and account usage */
+.engagement-task :is(.comment-cap,.comment-limit,.comment-unavailable p){font-size:.9rem;margin:.35rem 0;line-height:1.45}
+.engagement-task :is(.comment-limit,.comment-image,.comment-account){grid-column:1/-1}
+.engagement-task .comment-image input{width:100%;min-width:0;max-width:100%}
+.engagement-task .comment-image small{font-weight:400}
+.engagement-task :is(form,label,select,.comment-unavailable){min-width:0;max-width:100%}
+.engagement-task .comment-unavailable{display:grid;gap:.4rem;padding-top:.6rem}
+.comment-unavailable button{justify-self:start}
+.proof-username,.comment-account,.comment-limit{overflow-wrap:anywhere}
+.proof-username{display:block;white-space:normal;font-weight:600;font-size:.9em;color:var(--violet)}
+body.team-theme .engagement-task p.comment-limit{color:var(--rose);font-weight:600}
+.engagement-task form>label:has([name=username]):not(:has(~label [name=link])){grid-column:1/-1}
+.engagement-task form :is(select,input[type=url]){width:100%}
+body.team-theme .engagement-task .engagement-another{border:1px solid var(--line);box-shadow:none;overflow:hidden}
+.engagement-task .engagement-another>:is(form,.comment-unavailable){margin:0;padding:.8rem}
+.engagement-task .submission-history{overflow:hidden}
+.engagement-task .history-hint{color:var(--teal)}
+.engagement-task :is(.proof-id,.comment-image small){color:var(--muted)}
+html[data-theme=dark] body.team-theme .engagement-task :is(.history-count,.submission-history>summary:before,input[type=file]::file-selector-button){background:#253b54;color:#cce6ff}
+
+/* Admin finance */
+#project-finance{min-width:0;container-type:inline-size}
+#project-finance,.finance-body{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}
+#project-finance :is(label,input,select,.panel,.finance-item>div){min-width:0}
+#project-finance :is(h2,h3){margin:0}
+.finance-toolbar,.finance-heading,.finance-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem}
+.finance-toolbar,.finance-heading{justify-content:space-between}
+.finance-toolbar{align-items:flex-end;gap:1rem}
+.finance-toolbar label{flex:1;max-width:32rem}
+.finance-toolbar select{width:100%}
+.finance-notice:empty{display:none}
+.finance-controls .finance-notice{margin:.85rem 0 0;font-weight:600}
+#project-finance .finance-editor form{max-width:none;display:grid;gap:.85rem;margin:1rem 0 0;padding:1rem 0 0;border-top:1px solid var(--line)}
+.finance-editor p{margin:0}
+.finance-editor .finance-actions{justify-content:flex-end}
+.finance-fields{display:grid;grid-template-columns:minmax(9rem,1fr) minmax(12rem,1fr) minmax(12rem,1.6fr);gap:.9rem;align-items:end}
+#project-finance .finance-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1rem}
+.finance-metric{display:flex;flex-direction:column;gap:.35rem;overflow-wrap:anywhere}
+.finance-metric span,.finance-metric small,.finance-item small{color:var(--muted)}
+.finance-metric span{font-weight:600;font-size:.93rem}
+.finance-metric strong{font-size:clamp(1.15rem,2.2cqw,1.65rem);letter-spacing:-.025em;font-variant-numeric:tabular-nums}
+.finance-metric small,.finance-item small{font-size:.86rem;line-height:1.45}
+.finance-balance strong,.finance-credit{color:var(--teal)}
+.finance-negative strong{color:var(--rose)}
+.finance-heading strong{color:var(--violet);font-size:1.2rem}
+.finance-team :is(td,th):not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+.finance-team p,.finance-ledger p{font-size:.94rem;margin:.65rem 0}
+.finance-ledger ul{list-style:none;padding:0;margin:1rem 0 0}
+.finance-item{display:grid;grid-template-columns:minmax(0,1fr) auto 5rem;gap:1rem;align-items:center;padding:.9rem 0;border-top:1px solid var(--line)}
+.finance-item:last-child{padding-bottom:0}
+.finance-item>div{display:grid;gap:.15rem;overflow-wrap:anywhere}
+.finance-item>strong{font-variant-numeric:tabular-nums}
+.finance-item.voided>strong{text-decoration:line-through;color:var(--muted)}
+@container (max-width:54rem){
+ #project-finance .finance-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .finance-toolbar label{flex-basis:100%;max-width:none}
+ .finance-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .finance-fields>label:last-child{grid-column:1/-1}
+}
+@container (max-width:40rem){
+ .finance-toolbar .finance-actions{width:100%}
+ .finance-actions button{flex:auto;font-size:.9rem;padding-inline:.6rem}
+ .finance-fields{grid-template-columns:minmax(0,1fr)}
+ .finance-item{grid-template-columns:minmax(0,1fr) auto;gap:.6rem}
+ .finance-item>div{grid-row:1/3}
+ .finance-item>:last-child{justify-self:end}
+ .finance-team table.workspace-table,.finance-team tbody{display:block;width:100%;min-width:0}
+ .finance-team thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+ .finance-team tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem;border-top:1px solid var(--line);padding:.75rem 0}
+ #project-finance .finance-team tbody tr :is(th,td){background:transparent;padding:0;border:0;white-space:normal;overflow-wrap:anywhere;text-align:left}
+ .finance-team tbody th{grid-column:1/-1}
+ .finance-team tbody td::before{display:block;font-size:.83rem;color:var(--muted)}
+ .finance-team tbody td:nth-child(2)::before{content:"Links"}
+ .finance-team tbody td:nth-child(3)::before{content:"Task proofs"}
+ .finance-team tbody td:nth-child(4)::before{content:"Earned"}
+ .finance-team tbody td:nth-child(5)::before{content:"Paid"}
+ .finance-team tbody td:nth-child(6)::before{content:"Due"}
+}

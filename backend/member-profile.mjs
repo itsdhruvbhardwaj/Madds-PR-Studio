@@ -1,3 +1,5 @@
+import { accountKey } from './comment-accounts.mjs';
+
 const platforms = [
  'Instagram','Facebook','YouTube','LinkedIn','X / Twitter','Threads','Snapchat','TikTok',
  'Reddit','Pinterest','Quora','Telegram','WhatsApp','Discord','Bluesky','Medium',
@@ -44,10 +46,10 @@ export async function saveProfile(db, viewer, data) {
   const label = 'Account '+(index+1)+'. ';
   if (!platforms.includes(entry?.platform)) fail(label+'Choose a platform.');
   const username = typeof entry.username==='string' ? entry.username.trim() : '';
-  if (!username.replace(/^@/,'').trim() || username.length>100 || /[\u0000-\u001f]/.test(username)) {
+  if (!accountKey(username) || username.length>100 || /[\u0000-\u001f]/.test(username)) {
    fail(label+'Enter a username up to 100 characters.');
   }
-  const key = entry.platform+'/'+username.replace(/^@/,'').toLowerCase();
+  const key = entry.platform+'/'+accountKey(username);
   if (seen.has(key)) fail(label+'This username is already listed for '+entry.platform+'.');
   seen.add(key);
   return {platform:entry.platform, username, url:profileUrl(entry.url,label)};
