@@ -29,30 +29,110 @@ async function setup(t){
  return {...server,call};
 }
 
-test('only admins can unlink a revoked email, keeping the member and their records',async t=>{
+test('startup clears old removed profiles without deleting active or restorable members',async t=>{
+ const {db,close,api}=await studio({initialSql:`
+  CREATE TABLE users(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,role TEXT NOT NULL,password TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,email TEXT,firebase_uid TEXT);
+  INSERT INTO users VALUES
+   (41,'Removed','team','',0,NULL,NULL),
+   (42,'Restorable','team','',0,'restore@example.com',NULL),
+   (43,'Legacy','team','',1,NULL,NULL),
+   (44,'Existing admin','admin','',0,NULL,NULL);
+  CREATE TABLE sessions(token TEXT PRIMARY KEY,"user" INTEGER NOT NULL REFERENCES users(id),expires INTEGER NOT NULL);
+  INSERT INTO sessions VALUES('removed',41,0),('other',43,0);
+ `});
+ t.after(close);
+ assert.deepEqual(db.prepare('SELECT id FROM users WHERE id>=41 ORDER BY id').all().map(r=>r.id),[42,43,44]);
+ assert.deepEqual(db.prepare('SELECT token FROM sessions').all().map(r=>r.token),['other']);
+ const state=await (await api(1,'state')).json();
+ assert.ok(!state.members.some(m=>m.id===41));
+ assert.ok(state.members.some(m=>m.id===42&&m.active===0));
+ assert.ok(state.members.some(m=>m.id===43&&m.email===null));
+ assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+});
+
+test('only an admin can permanently delete a matching revoked account',async t=>{
  const {call,db}=await setup(t);
- const email={member:2,email:'riya@example.com'};
+ const deletion={member:2,confirmation:'Riya Gupta',email:'riya@example.com'};
  db.prepare("UPDATE users SET firebase_uid='old-google-id' WHERE id=2").run();
- await call(1,'deleteMemberEmail',email,409);
+ await call(1,'deleteMember',deletion,409);
+ await call(1,'deleteMember',{member:1,email:'admin@example.com',confirmation:'Admin'},409);
+ await call(1,'teamGroup',{name:'Group',members:[2,3]});
+ await call(1,'engagementTask',timedTask);
+ await call(1,'urgentTask',{...timedTask,kind:'link'});
+ db.exec("INSERT INTO link_drafts VALUES(2,10,'[]')");
  await call(1,'memberAccess',{member:2,active:false});
  await call(2,'state',undefined,401);
- await call(3,'deleteMemberEmail',email,403);
- await call(1,'deleteMemberEmail',{...email,email:'old@example.com'},409);
- await call(1,'deleteMemberEmail',email);
- const row=db.prepare('SELECT * FROM users WHERE id=2').get();
- assert.equal(row.email,null);
- assert.equal(row.firebase_uid,null);
- assert.equal(row.active,0);
- assert.equal(db.prepare('SELECT COUNT(*) AS n FROM project_members WHERE member=2').get().n,2);
- await call(1,'memberAccess',{member:2,active:true},409);
- await call(1,'members',{member:2,email:'new@example.com'});
+ await call(3,'deleteMember',deletion,403);
+ await call(1,'deleteMember',{...deletion,email:'old@example.com'},409);
+ await call(1,'deleteMember',{...deletion,confirmation:'Dev'},409);
  await call(1,'memberAccess',{member:2,active:true});
- assert.equal(db.prepare('SELECT email FROM users WHERE id=2 AND active=1').get().email,'new@example.com');
+ await call(1,'deleteMember',deletion,409);
+ await call(1,'memberAccess',{member:2,active:false});
+ await call(1,'deleteMember',deletion);
+ assert.equal(db.prepare('SELECT id FROM users WHERE id=2').get(),undefined);
+ for(const table of ['tasks','engagement_tasks','project_members','team_group_members','link_drafts']){
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM '+table+' WHERE member=2').get().n,0);
+ }
+ assert.deepEqual((await call(1,'state')).members.map(m=>m.id),[3]);
+ assert.equal((await call(3,'state')).engagementTasks.length,1);
+ await call(1,'profile?member=2',undefined,404);
+ await call(1,'memberAccess',{member:2,active:true},404);
+ await call(1,'members',{member:2,email:'new@example.com'},400);
+ await call(1,'members',{name:deletion.confirmation,email:deletion.email});
  await call(2,'state',undefined,401);
+ assert.equal(db.prepare('SELECT firebase_uid FROM users WHERE email=?').get(deletion.email).firebase_uid,null);
+ assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 });
 
 const timedTask={campaign:10,title:'Timed post',portal:'Instagram',targetUrl:'https://www.instagram.com/p/example/',
  submissionLimit:3,commentsPerId:1,members:[2,3],expiryMode:'hours',expiryHours:'25'};
+
+test('permanent removal deletes work, proof files and salary claims only for the removed member',async t=>{
+ const {db,call}=await setup(t);
+ await call(1,'engagementTask',timedTask);
+ await call(1,'urgentTask',{...timedTask,kind:'link'});
+ db.exec(`
+  CREATE TABLE queued_files(public_id TEXT);
+  CREATE TRIGGER record_cleanup AFTER INSERT ON proof_cleanup BEGIN
+   INSERT INTO queued_files(public_id) VALUES(NEW.public_id);
+  END;
+  INSERT INTO submissions(task,link,canonical,summary,status,approved_month)
+   SELECT id,'https://example.com/post'||member,'post'||member,'','Approved','2026-10' FROM tasks;
+  INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,status,approved_month,awarded_paise,cloud_id)
+   SELECT id,'screenshot','proof','hash'||member,'Approved','2026-10',500,'file-'||member FROM engagement_tasks;
+  INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,status,cloud_id)
+   SELECT id,'screenshot','proof','other'||member,'Rejected','shared' FROM engagement_tasks;
+  INSERT INTO salary_months VALUES(2,'2026-10',2,750),(3,'2026-10',2,750);
+  INSERT INTO salary_claims VALUES('paid',2,'2026-11-01','Paid','Bank','Holder','12345678','TEST0000123','Branch');
+  INSERT INTO salary_claim_months VALUES(2,'2026-10','paid',2,750);
+  INSERT INTO team_mail(request_id,author,fingerprint,created,sender,reply_to,audience,recipients,subject,message,status)
+   VALUES('notice',1,'unused','2026-11-01','mail','reply','Team',
+   '[{"id":2,"name":"Riya Gupta","email":"riya@example.com"},{"id":3,"name":"Dev","email":"dev@example.com"}]','Test','Test','accepted');
+  UPDATE users SET email=NULL,active=0,mobile='1234567890',social_accounts='[]' WHERE id=2;
+ `);
+ const before=await call(1,'finance?project=10');
+ assert.equal(before.earned,1500);
+ assert.equal(before.paid,750);
+ await call(1,'deleteMember',{member:2,email:'',confirmation:'Riya Gupta'});
+ const state=await call(1,'state');
+ assert.deepEqual(state.members.map(m=>m.id),[3]);
+ assert.equal(db.prepare('SELECT id FROM users WHERE id=2').get(),undefined);
+ assert.deepEqual(state.submissions.map(row=>row.member),[3]);
+ assert.deepEqual(state.engagementSubmissions.map(row=>row.member),[3,3]);
+ assert.deepEqual(state.claims,[]);
+ for(const table of ['salary_months','salary_claim_months','salary_claims']){
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM '+table+' WHERE member=2').get().n,0);
+ }
+ assert.equal(db.prepare('SELECT paise FROM salary_months WHERE member=3').get().paise,750);
+ assert.deepEqual(db.prepare('SELECT public_id FROM queued_files').all().map(r=>r.public_id),['file-2']);
+ const recipients=JSON.parse(db.prepare('SELECT recipients FROM team_mail').get().recipients);
+ assert.deepEqual(recipients,[{name:'Deleted member',email:''},{id:3,name:'Dev',email:'dev@example.com'}]);
+ const finance=await call(1,'finance?project=10');
+ assert.equal(finance.earned,750);
+ assert.equal(finance.paid,0);
+ assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+});
 
 test('assignment changes skip revoked members and retain their earlier proof and memberships',async t=>{
  const {call,db,today}=await setup(t);
@@ -73,6 +153,22 @@ test('assignment changes skip revoked members and retain their earlier proof and
  assert.ok(admin.campaigns.find(project=>project.id===10).roster.includes(3));
  assert.ok(admin.engagementTasks.some(row=>row.id===task.id&&row.member===3));
  assert.equal(admin.engagementSubmissions.find(proof=>proof.task===task.id).status,'Approved');
+});
+
+test('urgent links and posts use the chosen active project members only',async t=>{
+ const {call}=await setup(t);
+ for(const kind of ['post','link']){
+  const draft={...timedTask,kind,members:['2','2']};
+  await call(1,'urgentTask',{...draft,members:[]},400);
+  await call(1,'urgentTask',{...draft,campaign:20,members:[2,3]},400);
+  await call(1,'urgentTask',draft);
+ }
+ const chosen=await call(2,'state'),other=await call(3,'state');
+ assert.equal(chosen.tasks.length,1);
+ assert.equal(chosen.engagementTasks.length,1);
+ assert.equal(other.tasks.length+other.engagementTasks.length,0);
+ await call(1,'memberAccess',{member:3,active:false});
+ await call(1,'urgentTask',{...timedTask,kind:'link'},400);
 });
 
 test('elapsed hours use one deadline for all members, preserved on edit and bounded by project dates',async t=>{
@@ -355,4 +451,19 @@ test('client workbook combines approved tasks and links on each platform and pre
  assert.equal(row.getCell(4).value,'@Example');
  assert.equal(row.getCell(8).hyperlink,'https://example.com/image');
  assert.equal(book.worksheets[0].lastRow.getCell(4).value,4);
+});
+
+test('existing accounts can share a name while email stays unique',async t=>{
+ const {api,db,close}=await studio({initialSql:`
+  CREATE TABLE users(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,role TEXT NOT NULL,password TEXT NOT NULL,email TEXT);
+  INSERT INTO users VALUES(41,'Riya Gupta','team','','first@example.com');
+  CREATE TABLE reference_check(member INTEGER REFERENCES users(id));
+  INSERT INTO reference_check VALUES(41);
+ `});
+ t.after(close);
+ assert.equal((await api(1,'members',{name:'Riya Gupta',email:'another@example.com'})).status,200);
+ assert.equal((await api(1,'members',{name:'Different',email:'ANOTHER@example.com'})).status,409);
+ assert.equal(db.prepare("SELECT count(*) AS n FROM users WHERE name='Riya Gupta'").get().n,3);
+ assert.equal(db.prepare('SELECT email FROM reference_check JOIN users ON member=id').get().email,'first@example.com');
+ assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 });

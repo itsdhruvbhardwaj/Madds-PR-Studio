@@ -317,7 +317,7 @@ function memberProgress(project,selected=''){
 }
 function projectTeam(project){
  const members=state.members.filter(m=>project.roster.includes(m.id));
- const selector='<label>Member progress<select data-member-filter="'+project.id+'"><option value="">All project members</option>'+options(members,m=>m.id,m=>m.name)+'</select></label>';
+ const selector='<label>Member progress<select data-member-filter="'+project.id+'"><option value="">All project members</option>'+options(members,m=>m.id,m=>m.name+' ('+(m.email||'ID '+m.id)+')')+'</select></label>';
  return '<section class="project-team">'+((members.length||state.tasks.some(t=>t.campaign===project.id&&t.status==='Approved')||reviewablePosts(project.id).length)?selector+'<div data-member-results>'+memberProgress(project)+'</div>':empty('No members assigned to this project.'))+'</section>';
 }
 function commentLimitInput(task){
@@ -360,10 +360,10 @@ function changeExpiryMode(select){
 }
 function urgentTaskForm(project){
  const base='<input type="hidden" name="campaign" value="'+project.id+'">';
- const deadline=expiryFields(dateField('Deadline (India time)',{name:'deadline',type:'datetime-local'}));
+ const deadline=expiryFields(dateField('Deadline (India time)',{name:'deadline',type:'datetime-local'}))+taskRecipients(project);
  const link=base+'<input type="hidden" name="kind" value="link">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(state.portals,p=>p,p=>p))+deadline;
  const post=base+'<input type="hidden" name="kind" value="post">'+input('Task name','title','maxlength="160"')+taskInstructionsField()+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" required')+proofSelector()+'<label>Task pay per approved proof (Rs)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" placeholder="Default Rs 2.50"></label>'+input('Submissions per member','submissionLimit','type="number" min="1" max="1000000" value="1"')+commentLimitInput()+deadline;
- return '<details class="urgent-create"><summary>Add urgent task</summary><p>Assign to all active project members.</p><div class="urgent-task-choices"><section><h3>Link request</h3>'+form('urgentTask',link,'Assign link request')+'</section><section><h3>Post proof request</h3>'+form('urgentTask',post,'Assign post request')+'</section></div></details>';
+ return '<details class="urgent-create"><summary>Add urgent task</summary><div class="urgent-task-choices"><section><h3>Link request</h3>'+form('urgentTask',link,'Assign link request')+'</section><section><h3>Post proof request</h3>'+form('urgentTask',post,'Assign post request')+'</section></div></details>';
 }
 function engagementMode(task){
  if(task.format)return task.format;
@@ -487,8 +487,25 @@ function syncMemberSelection(form,source){
  const toggle=form.querySelector('[data-select-members]');
  if(!toggle)return;
  const boxes=[...form.querySelectorAll('input[name="members"]')];
+ const groups=form.querySelectorAll('[data-task-group]');
+ if(source?.matches('[data-task-group]')){
+  const selected=new Set([...groups].filter(g=>g.checked).flatMap(g=>g.dataset.taskGroup.split(',')));
+  for(const box of boxes)if(!box.disabled)box.checked=selected.has(box.value);
+  form.querySelector('[data-member-search]').value='';
+  for(const box of boxes)box.closest('label').hidden=false;
+ }else if(source===toggle||source?.name==='members'){
+  for(const group of groups)group.checked=false;
+ }
+ if(source?.matches('[data-member-search]')){
+  const query=source.value.trim().toLowerCase();
+  const people=new Map(state.members.map(m=>[String(m.id),m]));
+  for(const box of boxes){
+   const member=people.get(box.value);
+   box.closest('label').hidden=!(member.name+' '+(member.email||'')).toLowerCase().includes(query);
+  }
+ }
  if(source===toggle){
-  const selectable=boxes.filter(box=>!box.disabled&&!box.closest('tr[hidden]'));
+  const selectable=boxes.filter(box=>!box.disabled&&!box.closest('tr[hidden],label[hidden]'));
   for(const box of selectable){
    box.checked=toggle.checked;
    box.dataset.manual=String(box.checked);
@@ -504,7 +521,7 @@ function syncMemberSelection(form,source){
   }
  }
  if(form.querySelector('[data-roster-filter]'))updateRoster(form,boxes);
- const visible=boxes.filter(box=>!box.closest('tr[hidden]'));
+ const visible=boxes.filter(box=>!box.closest('tr[hidden],label[hidden]'));
  const eligible=visible.filter(box=>!box.disabled);
  const checked=eligible.filter(box=>box.checked).length;
  toggle.disabled=!eligible.length;
@@ -552,23 +569,68 @@ function memberRows(project){
   const existing=project?.roster.includes(m.id);
   const assigned=project?.memberPlans?.[m.id]?.platforms;
   const platforms=state.portals.map(p=>'<label class="platform-option" '+(project?.portalLimits[p]?'':'hidden')+'><input type="checkbox" data-member-platform="'+escape(p)+'" '+(!assigned||assigned.includes(p)?'checked':'')+'>'+escape(p)+'</label>').join('');
-  return '<tr data-staff="'+m.id+'"><td><label><input type="checkbox" name="members" value="'+m.id+'" data-manual="'+(existing?'true':'false')+'" '+(existing?'checked data-existing':'')+'>'+escape(m.name)+'</label></td><td data-member-platforms><details class="platform-picker"><summary>Platforms</summary><div class="platform-options">'+platforms+'</div></details></td></tr>';
+  return '<tr data-staff="'+m.id+'"><td><label><input type="checkbox" name="members" value="'+m.id+'" data-manual="'+(existing?'true':'false')+'" '+(existing?'checked data-existing':'')+'>'+memberIdentity(m)+'</label></td><td data-member-platforms><details class="platform-picker"><summary>Platforms</summary><div class="platform-options">'+platforms+'</div></details></td></tr>';
  }).join('');
  return groupPicker(project)+'<div class="roster-filter"><label>Find member<input type="search" data-roster-search placeholder="Name or email"></label><label>Show<select data-roster-filter><option value="">All members</option><option value="selected">Selected</option><option value="0">Full capacity</option><option value="1">Shared capacity</option><option value="2">Unavailable</option></select></label></div>'+memberSelection+'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th data-member-platforms>Assigned platforms</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
+function memberIdentity(member){
+ return escape(member.name)+' <small class="member-identity">'+escape(member.email||'ID '+member.id)+'</small>';
+}
+
+document.addEventListener('click',event=>{
+ const button=event.target.closest('[data-balance]');
+ if(!button)return;
+ const form=button.form;
+ const candidates=[...form.querySelectorAll('[data-open]:checked:not(:disabled)')];
+ if(!candidates.length)return message('Select a team or individual members first.');
+ const minimum=Math.min(...candidates.map(box=>Number(box.dataset.open)));
+ for(const box of candidates)box.checked=Number(box.dataset.open)===minimum;
+ for(const group of form.querySelectorAll('[data-task-group]'))group.checked=false;
+ form.querySelector('[data-member-search]').value='';
+ for(const box of form.querySelectorAll('[name=members]'))box.closest('label').hidden=false;
+ syncMemberSelection(form);
+});
+
+// Saved teams are shortcuts for selecting individual project members.
+// Save the reviewed IDs so later team changes never redistribute existing work.
+function taskRecipients(project,assignments=[],counts=new Map()){
+ const assigned=new Set(assignments.map(row=>row.member));
+ const eligible=new Set(project.roster.filter(id=>state.members.some(m=>m.id===id&&m.active)));
+ const groups=state.teamGroups.map(group=>{
+  const ids=group.members.filter(id=>eligible.has(id));
+  return '<label><input type="checkbox" data-task-group="'+ids.join(',')+'" '+(ids.length?'':'disabled')+'>'+
+   escape(group.name)+' <small>'+ids.length+' eligible</small></label>';
+ }).join('');
+ const workload=new Map();
+ const add=id=>workload.set(id,(workload.get(id)||0)+1);
+ const used=new Map();
+ for(const proof of state.engagementSubmissions)used.set(proof.task,(used.get(proof.task)||0)+1);
+ for(const task of state.engagementTasks){
+  if(task.campaign===project.id&&task.task_key!==assignments[0]?.task_key&&taskWindowOpen(task,project)&&
+     (used.get(task.id)||0)<task.submission_limit)add(task.member);
+ }
+ for(const task of state.tasks){
+  if(task.campaign===project.id&&task.urgent_deadline&&['Assigned','Changes requested'].includes(task.status)&&taskWindowOpen(task,project))add(task.member);
+ }
+ const members=state.members.filter(m=>m.active&&(eligible.has(m.id)||assigned.has(m.id))).map(m=>{
+  const checked=!assignments.length||assigned.has(m.id);
+  return '<label><input type="checkbox" name="members" value="'+m.id+'" '+(checked?'checked ':'')+(eligible.has(m.id)?'data-open="'+(workload.get(m.id)||0)+'" ':'')+(counts.has(m.id)?'disabled':'')+'>'+
+   memberIdentity(m)+' <small>'+(eligible.has(m.id)?(workload.get(m.id)||0)+' open':'Former member')+'</small></label>';
+ }).join('');
+ const teams=groups?'<div class="task-teams"><strong>Saved teams</strong><div class="team-choices">'+groups+'</div>'+
+  '<small>Choosing teams replaces the selection with their active project members. You can adjust individual names below.</small></div>':'';
+ return '<fieldset class="task-recipients"><legend>Assign to project members</legend>'+
+  (members?teams+memberSearch+'<small>Open counts show other unfinished tasks in this project.</small><button type="button" class="secondary" data-balance>Keep least busy among selected</button><small>Includes everyone tied for the fewest open tasks. Members with proof stay assigned.</small>'+memberSelection+
+   '<div class="engagement-members">'+members+'</div>':empty('Add active members to this project first.'))+'</fieldset>';
+}
+const memberSearch='<label class="member-search">Find member<input type="search" data-member-search placeholder="Name or email"></label>';
 function postTaskFields(project,assignments=[]){
  const task=assignments[0];
- const assigned=new Set(assignments.map(row=>row.member));
  const counts=new Map();
  if(task)for(const proof of state.engagementSubmissions){
   if(proof.campaign===project.id&&proof.task_key===task.task_key)counts.set(proof.member,(counts.get(proof.member)||0)+1);
  }
  const minLimit=Math.max(1,...counts.values());
- const members=state.members.filter(m=>m.active&&(assigned.has(m.id)||project.roster.includes(m.id))).map(m=>{
-  const checked=!task||assigned.has(m.id);
-  const unavailable=!project.roster.includes(m.id);
-  return '<label><input type="checkbox" name="members" value="'+m.id+'" '+(checked?'checked ':'')+(counts.has(m.id)?'disabled':'')+'> '+escape(m.name)+(unavailable?' (inactive)':'')+'</label>';
- }).join('');
  const firstDay=project.start_date>state.today?project.start_date:state.today;
  const max=project.end_date||'';
  const dates=dateField('Start date',{name:'startDate',min:task?.start_date<firstDay?task.start_date:firstDay,max,value:task?.start_date||firstDay})+
@@ -587,7 +649,7 @@ function postTaskFields(project,assignments=[]){
   '<div class="task-field-pair"><label>Pay per approval (₹)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" value="'+price+'" placeholder="Default '+salaryMoney((project.pay_paise??250)/100)+'"></label>'+
   input('Submissions per member','submissionLimit','type="number" min="'+minLimit+'" max="1000000" value="'+(task?.submission_limit??1)+'"')+'</div>'+
   commentLimitInput(task)+
-  '<fieldset><legend>Assign to project members</legend>'+(members?memberSelection:'')+'<div class="engagement-members">'+(members||empty('Add active members to this project first.'))+'</div></fieldset>';
+  taskRecipients(project,assignments,counts);
 }
 function engagementTaskForm(project){
  return '<details class="engagement-create"><summary>Create post task</summary>'+form('engagementTask',postTaskFields(project),'Assign task')+'</details>';
@@ -830,7 +892,7 @@ function myProjects(){
   return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+projectDates(project)+'<p class="member-project-status">'+progress+'</p>'+'<button data-project="'+project.id+'">'+(project.taskBased?'Open project tasks':state.drafts[project.id]?.length?'Resume draft':'Submit a link')+'</button></article>';
  }).join('')+'</div>';
 }
-let teamSearch='';
+let teamSearch='',directoryGroup='';
 let teamPage=0;
 async function openProfile(root,memberId){
  if(!memberId)root.textContent='Loading profile...';
@@ -845,38 +907,51 @@ async function openProfile(root,memberId){
 }
 function directoryRows(){
  const query=teamSearch.trim().toLowerCase();
- const matches=state.members.filter(m=>[m.name,m.email].some(v=>v?.toLowerCase().includes(query)));
- if(!matches.length)return empty(query?'No matching members.':'No team members yet.');
+ const groups=new Map(state.members.map(m=>[m.id,[]]));
+ for(const group of state.teamGroups)for(const id of group.members)groups.get(id)?.push(group);
+ const matches=state.members.filter(m=>{
+  const teams=groups.get(m.id);
+  if(directoryGroup==='none'&&teams.length)return false;
+  if(directoryGroup&&directoryGroup!=='none'&&!teams.some(g=>String(g.id)===directoryGroup))return false;
+  return [m.name,m.email].some(v=>v?.toLowerCase().includes(query));
+ });
+ if(!matches.length)return empty(query||directoryGroup?'No matching members.':'No team members yet.');
  const size=5;
  teamPage=Math.min(teamPage,Math.ceil(matches.length/size)-1);
  const start=teamPage*size;
  const rows=matches.slice(start,start+size).map(m=>{
   const id='<input type="hidden" name="member" value="'+m.id+'">';
   const access=m.active||m.email?'<form data-action="memberAccess">'+id+'<input type="hidden" name="active" value="'+(!m.active)+'"><button type="submit" class="secondary '+(m.active?'revoke-access':'restore-access')+'">'+(m.active?'Revoke access':'Restore access')+'</button></form>':'';
-  const remove=!m.active&&m.email?'<form data-action="deleteMemberEmail">'+id+'<input type="hidden" name="email" value="'+escape(m.email)+'"><button type="submit" class="secondary delete-email">Delete email</button></form>':'';
+  const remove=!m.active?'<form data-action="deleteMember">'+id+
+   '<input type="hidden" name="email" value="'+escape(m.email)+'"><input type="hidden" name="confirmation" value="'+escape(m.name)+'">'+
+   '<button type="submit" class="secondary delete-member">Delete member</button></form>':'';
   const profile='<button type="button" class="secondary" data-member-profile="'+m.id+'" aria-label="View profile for '+escape(m.name)+'">View profile</button>';
-  return '<tr><th scope="row">'+escape(m.name)+'</th><td>'+escape(m.email||'No email linked')+'</td><td>'+(m.active?'Active':'Revoked')+'</td><td><div class="directory-actions">'+profile+access+remove+'</div></td></tr>';
+  const names=groups.get(m.id).map(g=>g.name).join(', ');
+  return '<tr><th scope="row">'+escape(m.name)+'<small class="directory-teams">'+escape(names||'No team')+'</small></th><td>'+escape(m.email||'No email linked')+'</td><td>'+(m.active?'Active':'Revoked')+'</td><td><div class="directory-actions">'+profile+access+remove+'</div></td></tr>';
  }).join('');
  const pages=matches.length>size?'<div class="review-pages"><span>'+ (start+1)+'&ndash;'+Math.min(start+size,matches.length)+' of '+matches.length+'</span><button class="secondary" data-team-page="-1" '+(!start?'disabled':'')+'>Previous</button><button class="secondary" data-team-page="1" '+(start+size>=matches.length?'disabled':'')+'>Next</button></div>':'';
  return '<div class="table-scroll"><table class="workspace-table team-directory"><thead><tr><th>Name</th><th>Google email</th><th>Access</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages;
 }
 function teamGroupEditor(group){
  const selected=new Set(group?.members||[]);
- const checks=state.members.filter(member=>member.active).map(member=>'<label><input type="checkbox" name="members" value="'+member.id+'" '+(selected.has(member.id)?'checked':'')+'> '+escape(member.name)+'</label>').join('');
- const fields=(group?'<input type="hidden" name="groupId" value="'+group.id+'">':'')+input('Group name','name','maxlength="60" value="'+escape(group?.name||'')+'"')+'<fieldset class="group-member-list"><legend>Choose members</legend>'+(checks?memberSelection+checks:empty('Add active team members first.'))+'</fieldset>';
+ const checks=state.members.filter(member=>member.active).map(member=>'<label><input type="checkbox" name="members" value="'+member.id+'" '+(selected.has(member.id)?'checked':'')+'> '+memberIdentity(member)+'</label>').join('');
+ const fields=(group?'<input type="hidden" name="groupId" value="'+group.id+'">':'')+input('Group name','name','maxlength="60" value="'+escape(group?.name||'')+'"')+'<fieldset class="group-member-list"><legend>Choose members</legend>'+(checks?memberSearch+memberSelection+checks:empty('Add active team members first.'))+'</fieldset>';
  return form('teamGroup',fields,group?'Save group':'Create group');
 }
 function teamGroupsPanel(){
  const active=new Set(state.members.filter(m=>m.active).map(m=>m.id));
  const groups=(state.teamGroups||[]).map(group=>'<details class="team-group-item"><summary><strong>'+escape(group.name)+'</strong><span>'+group.members.filter(id=>active.has(id)).length+' active</span></summary>'+teamGroupEditor(group)+form('deleteTeamGroup','<input type="hidden" name="groupId" value="'+group.id+'">','Delete group')+'</details>').join('');
- return panel('Team groups','<p>Create groups such as Instagram team or YouTube team. Select a group in project setup to include its available members.</p><details class="team-group-create"><summary>Create a group</summary>'+teamGroupEditor(null)+'</details><div class="team-group-list">'+(groups||empty('No groups yet.'))+'</div>');
+ return panel('Team groups','<p>Use saved teams to assign projects and tasks. Changing a team leaves existing assignments in place.</p><details class="team-group-create"><summary>Create a group</summary>'+teamGroupEditor(null)+'</details><div class="team-group-list">'+(groups||empty('No groups yet.'))+'</div>');
 }
 function team(){
  const existing=state.members.filter(member=>!member.email);
  const email=input('Google email','email','type="email" maxlength="254"');
- const link=existing.length ? '<h2>Link existing team member</h2>'+form('members',select('Team member','member',options(existing,m=>m.id,m=>m.name))+email,'Link Google account') : '';
+ const link=existing.length ? '<h2>Link existing team member</h2>'+form('members',select('Team member','member',options(existing,m=>m.id,m=>m.name+' (ID '+m.id+')'))+email,'Link Google account') : '';
  const add='<details class="panel create-project"><summary>Add team member</summary>'+form('members',input('Name','name','maxlength="60"')+email,'Grant team access')+link+'</details>';
- return add+teamGroupsPanel()+panel('Team directory','<label class="filter">Search members<input id="team-search" type="search" placeholder="Name or email" value="'+escape(teamSearch)+'"></label><div id="team-results">'+directoryRows()+'</div>');
+ if(directoryGroup!=='none'&&!state.teamGroups.some(g=>String(g.id)===directoryGroup))directoryGroup='';
+ const filter='<label>Team<select id="directory-group"><option value="">All teams</option><option value="none" '+(directoryGroup==='none'?'selected':'')+'>No team</option>'+
+  state.teamGroups.map(g=>'<option value="'+g.id+'" '+(directoryGroup===String(g.id)?'selected':'')+'>'+escape(g.name)+'</option>').join('')+'</select></label>';
+ return add+teamGroupsPanel()+panel('Team directory','<div class="directory-filters">'+filter+'<label class="filter">Search members<input id="team-search" type="search" placeholder="Name or email" value="'+escape(teamSearch)+'"></label></div><div id="team-results">'+directoryRows()+'</div>');
 
 }
 function overview(){
@@ -925,7 +1000,7 @@ app.addEventListener('input',event=>{
  }
  const form=event.target.form;
  if(!form)return;
- if(event.target.matches('[data-select-members],[name=members]')&&!form.querySelector('[data-roster-filter]')){
+ if(event.target.matches('[data-select-members],[name=members],[data-task-group],[data-member-search]')&&!form.querySelector('[data-roster-filter]')){
   syncMemberSelection(form,event.target);
   return;
  }
@@ -952,6 +1027,7 @@ app.addEventListener('toggle',event=>{
  if(!event.target.open)return;
  const form=event.target.querySelector(':scope > form');
  if(form)syncMemberSelection(form);
+ if(event.target.matches('.urgent-create'))for(const request of event.target.querySelectorAll('form'))syncMemberSelection(request);
 },true);
 function submissionLimits(project,proofLabel='links'){
  const badges=Object.entries(project.portalLimits).map(([portal,max])=>{
@@ -1222,8 +1298,10 @@ async function refreshWorkspace(){
 }
 app.addEventListener('input',event=>{
  if(event.target.form)event.target.form.dataset.edited='true';
- if(event.target.id==='team-search'){
-  teamSearch=event.target.value;teamPage=0;
+ if(event.target.id==='team-search'||event.target.id==='directory-group'){
+  if(event.target.id==='team-search')teamSearch=event.target.value;
+  else directoryGroup=event.target.value;
+  teamPage=0;
   document.querySelector('#team-results').innerHTML=directoryRows();
  }
 });
@@ -1399,7 +1477,7 @@ app.addEventListener('submit',async event=>{
  const action=form.dataset.action;
  const fields=new FormData(form);
  const data=Object.fromEntries(fields);
- if(action==='teamGroup')data.members=Array.from(form.querySelectorAll('[name=members]:checked'),el=>el.value);
+ if(action==='teamGroup'||action==='urgentTask')data.members=Array.from(form.querySelectorAll('[name=members]:checked'),el=>el.value);
  if(action==='editProject'||action==='campaigns'){
   const enabledPlatforms=Array.from(form.querySelectorAll('[data-plan-platform]:checked'),el=>el.closest('.portal-setting').querySelector('[data-plan-limit]').dataset.planLimit);
   data.members=Array.from(form.querySelectorAll('[name=members]:checked:not([data-existing])'),el=>el.value);
@@ -1414,7 +1492,11 @@ app.addEventListener('submit',async event=>{
   }
  }
  if(action==='editProject'||action==='campaigns'){data.portalLimits=Object.fromEntries(Array.from(form.querySelectorAll('[data-plan-limit]:enabled'),el=>[el.dataset.planLimit,el.value]));data.taskBased=Boolean(form.elements.taskBased?.checked);if(data.taskBased)data.portalLimits={};}
- if(action==='deleteMemberEmail'&&!confirm('Remove '+data.email+' from this revoked member? Their profile, submissions and earnings will be kept.'))return;
+ if(action==='deleteMember'){
+  const identity=data.confirmation+(data.email?' ('+data.email+')':'');
+  if(!confirm('Permanently delete '+identity+'?\n\nThis deletes their account, assignments, submissions, screenshots, earnings and salary claims, including paid claims. Project and finance totals will change. This cannot be undone.'))return;
+ }
+ if(action==='deleteTeamGroup'&&!confirm('Delete this team? Members and existing assignments will stay in place.'))return;
  if(action==='memberAccess')data.active=data.active==='true';
  if(action==='submitBatch')data.rows=Array.from(form.querySelector('tbody').rows,row=>({link:row.querySelector('input').value,portal:row.querySelector('select').value}));
  if(action==='engagementTask'||action==='editEngagementTask'){
@@ -1462,7 +1544,7 @@ app.addEventListener('submit',async event=>{
     (project.querySelector(focusTarget)||project.querySelector('summary')).focus();
    }
   }
-  if(action==='deleteMemberEmail'){message('Email removed. Team access remains revoked.');return;}
+  if(action==='deleteMember'){message('Member permanently deleted.');return;}
   if(action==='memberAccess'){message(data.active?'Team access restored.':'Team access revoked.');return;}
   if(action==='deleteEngagementTask'){message('Task deleted.');return;}
   message(action==='teamGroup'?'Team group saved.':action==='deleteTeamGroup'?'Team group deleted.':action==='engagementTask'?'Task assigned.':action==='editEngagementTask'?'Task updated.':action==='submitEngagement'?'Task evidence submitted for review.':action==='editEngagement'?'Task submission updated and sent for review.':action==='reviewEngagement'?'Task review saved.':action==='submitBatch'?(data.rows.length===1?'Link submitted for review.':data.rows.length+' links submitted for review.'):action==='editLink'?'Link updated.':action==='review'?'Review saved.':action==='members'?'Google access saved.':'Saved.');

@@ -8,11 +8,12 @@ import { accountKey, commentOptions, commentIdentity, commentLimit, checkLimitCh
 import { readProfile, saveProfile } from './member-profile.mjs';
 import { mailSchema, mailHistory, sendTeamMail } from './team-mail.mjs';
 import { openDatabase } from './database.mjs';
+import { cleanRemovedMembers, deleteMember } from './member-removal.mjs';
 
 const db = await openDatabase();
 const {get,all,run} = db;
 const schema = `
- CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, role TEXT NOT NULL, password TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, password TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY, client TEXT NOT NULL, title TEXT NOT NULL, brief TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS link_drafts(member INTEGER NOT NULL REFERENCES users(id), campaign INTEGER NOT NULL REFERENCES campaigns(id), contents TEXT NOT NULL, PRIMARY KEY(member,campaign));
  CREATE TABLE IF NOT EXISTS project_members(campaign INTEGER NOT NULL REFERENCES campaigns(id), member INTEGER NOT NULL REFERENCES users(id), PRIMARY KEY(campaign,member));
@@ -43,6 +44,27 @@ await db.transaction(async ()=>{
  await db.exec(mailSchema);
  await db.exec(financeSchema);
 });
+
+// Account identity is the user ID, email and Google UID. Older installs also indexed display names.
+if(db.postgres){
+ await db.transaction(()=>db.exec('ALTER TABLE users DROP CONSTRAINT IF EXISTS users_name_key'));
+}else{
+ const {sql}=await get("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'");
+ const updated=sql.replace(/\bname\s+TEXT\s+NOT\s+NULL\s+UNIQUE\b/i,'name TEXT NOT NULL');
+ if(updated!==sql){
+  // SQLite inline UNIQUE constraints require a table rebuild. Keep IDs and dependent rows.
+  await db.exec('PRAGMA foreign_keys=OFF');
+  try{
+   await db.transaction(async()=>{
+    const objects=await all("SELECT sql FROM sqlite_master WHERE tbl_name='users' AND type IN ('index','trigger') AND sql IS NOT NULL");
+    await db.exec(updated.replace(/^CREATE TABLE users\b/i,'CREATE TABLE users_rebuilt'));
+    await db.exec('INSERT INTO users_rebuilt SELECT * FROM users; DROP TABLE users; ALTER TABLE users_rebuilt RENAME TO users');
+    for(const object of objects)await db.exec(object.sql);
+    if(await get('PRAGMA foreign_key_check'))throw new Error('Invalid reference during account migration');
+   });
+  }finally{await db.exec('PRAGMA foreign_keys=ON');}
+ }
+}
 
 const portals = {
  Medium: ['medium.com'], Quora: ['quora.com','qr.ae'], 'X / Twitter': ['x.com','twitter.com'],
@@ -92,6 +114,7 @@ await db.transaction(async ()=>{
   ELSE COALESCE((SELECT daily_limit FROM portal_limits p WHERE p.campaign=engagement_tasks.campaign AND p.portal=engagement_tasks.portal),1) END WHERE submission_limit IS NULL`);
  await ensureColumns('engagement_submissions',{comment_text:'TEXT',username:'TEXT',account_key:'TEXT',link:'TEXT',cloud_id:'TEXT',image_hash:'TEXT',approved_month:'TEXT',awarded_paise:'INTEGER'});
  await db.exec('CREATE INDEX IF NOT EXISTS comment_usage ON engagement_submissions(task,account_key)');
+ await db.exec('CREATE INDEX IF NOT EXISTS proof_cloud_id ON engagement_submissions(cloud_id) WHERE cloud_id IS NOT NULL');
  await ensureColumns('submissions',{approved_month:'TEXT'});
  await db.exec('CREATE INDEX IF NOT EXISTS submissions_created ON submissions(created)');
  await db.exec('CREATE INDEX IF NOT EXISTS engagement_submissions_created ON engagement_submissions(created)');
@@ -157,6 +180,7 @@ await db.transaction(async()=>{
  }
  await run("INSERT INTO studio_settings(name) VALUES('task_salary_backfilled')");
 });
+await db.transaction(()=>cleanRemovedMembers(db));
 function monthlySalary(month,approved,paise){
  return {month,approved:Number(approved),amount:Number(paise)/100};
 }
@@ -644,7 +668,6 @@ const mutations = {
    await run('UPDATE users SET email=? WHERE id=?',email,existing.id);
   }else{
    const name=field(data.name,'Name',60);
-   if(await get('SELECT id FROM users WHERE lower(name)=lower(?)',name))fail('That name already exists.');
    await run("INSERT INTO users(name,role,password,email) VALUES(?,'team','',?)",name,email);
   }
  },
@@ -656,12 +679,8 @@ const mutations = {
   await run('UPDATE users SET active=? WHERE id=?',Number(data.active),member.id);
   if(!data.active)await run('DELETE FROM oauth_sessions WHERE "user"=?',member.id);
  },
- async deleteMemberEmail(data) {
-  const id=Number(data.member);
-  const email=emailField(data.email);
-  const result=await run("UPDATE users SET email=NULL,firebase_uid=NULL WHERE role='team' AND active=0 AND id=? AND email=?",id,email);
-  if(!result.changes)fail('Only the current email of a revoked team member can be removed. Refresh the team directory.',409);
-  await run('DELETE FROM oauth_sessions WHERE "user"=?',id);
+ deleteMember(data){
+  return deleteMember(db,data);
  },
  async teamGroup(data) {
   const name=field(data.name,'Group name',60);
@@ -795,7 +814,13 @@ const mutations = {
  async urgentTask(data){
   const project=Number(data.campaign);
   await requireRunning(project);
-  const members=await all('SELECT p.member FROM project_members p JOIN users u ON u.id=p.member WHERE p.campaign=? AND u.active=1',project);
+  let members=await all('SELECT p.member FROM project_members p JOIN users u ON u.id=p.member WHERE p.campaign=? AND u.active=1',project);
+  if(data.members!==undefined){
+   if(!Array.isArray(data.members)||!data.members.length)fail('Select at least one project member.');
+   const selected=new Set(data.members.map(Number));
+   members=members.filter(row=>selected.has(row.member));
+   if(members.length!==selected.size)fail('Choose active members assigned to this project.');
+  }
   if(!members.length)fail('Add an active project member first.');
   if(data.kind==='post'){
    return saveEngagementTask({...data,campaign:project,due:data.deadline?.slice(0,10),urgentDeadline:data.deadline,members:members.map(row=>row.member)},null,true);
@@ -1207,6 +1232,7 @@ async function cleanProofs(){
  }catch{console.warn('Screenshot cleanup pending; retry scheduled.');}
  finally{cleaning=false;}
 }
+void cleanProofs();
 setInterval(cleanProofs,60000).unref();
 // Move existing screenshot proofs gradually, retaining the original until the upload commits.
 let migrating=false;

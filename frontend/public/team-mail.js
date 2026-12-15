@@ -111,7 +111,7 @@ export async function mountMail(root, state, request, escape, flash) {
  function contents(senderLabel, reply, subject, message, people) {
   return `<p>From <strong>${escape(senderLabel)}</strong></p><p>Replies go to ${escape(reply)}</p>
    <details class="mail-addresses"><summary>${countLabel(people.length)}</summary>
-   <ul>${people.map(m=>`<li>${escape(m.name)} &lt;${escape(m.email)}&gt;${m.status?` · <strong class="mail-${m.status}">${statuses[m.status]}</strong>`:''}</li>`).join('')}</ul></details>
+   <ul>${people.map(m=>`<li>${escape(m.name)}${m.email?` &lt;${escape(m.email)}&gt;`:''}${m.status?` · <strong class="mail-${m.status}">${statuses[m.status]}</strong>`:''}</li>`).join('')}</ul></details>
    <h3>${escape(subject)}</h3><p class="mail-body">${escape(message)}</p>`;
  }
 

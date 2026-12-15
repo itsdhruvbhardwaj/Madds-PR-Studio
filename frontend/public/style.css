@@ -989,14 +989,14 @@ html[data-theme=dark] #team-results .directory-actions{
  --danger-text:#ffb8c0;--danger-fill:#431f2b;--danger-border:#975060;
  --restore-text:#93edc1;--restore-fill:#113a30;--restore-border:#368369;
 }
-#team-results .directory-actions button:is(.revoke-access,.delete-email){
+#team-results .directory-actions button:is(.revoke-access,.delete-member){
  color:var(--danger-text);background:var(--danger-fill);border-color:var(--danger-border)
 }
-#team-results .directory-actions button.delete-email{background:transparent}
+#team-results .directory-actions button.delete-member{background:transparent}
 #team-results .directory-actions button.restore-access{
  color:var(--restore-text);background:var(--restore-fill);border-color:var(--restore-border)
 }
-#team-results .directory-actions button:is(.revoke-access,.restore-access,.delete-email):hover{border-color:currentColor}
+#team-results .directory-actions button:is(.revoke-access,.restore-access,.delete-member):hover{border-color:currentColor}
 .expiry-fields{display:grid;gap:.8rem;min-width:0}
 .expiry-fields fieldset{padding:0;margin:0;border:0;min-width:0}
 .expiry-fields fieldset[hidden]{display:none}
@@ -1019,3 +1019,30 @@ html[data-theme=dark] #team-results .directory-actions{
  .member-history .history-table tbody small{grid-column:2;margin:0}
  .member-history .history-table .badge{white-space:normal}
 }
+
+/* Project task recipients and team directory */
+.task-recipients,.task-recipients .member-search,.team-theme .group-member-list .member-search{
+ min-width:0;display:grid;gap:.6rem;grid-template-columns:minmax(0,1fr)
+}
+.team-theme .group-member-list .member-search{grid-column:1/-1}
+.team-theme .group-member-list .member-search input{width:100%;min-height:2.6rem}
+.team-choices,.team-theme .task-recipients .engagement-members{
+ display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.45rem
+}
+.team-choices{margin:.55rem 0}
+.team-theme .task-recipients :is(.team-choices,.engagement-members) label{
+ display:flex;align-items:center;flex-direction:row;gap:.5rem;overflow-wrap:anywhere;
+ padding:.55rem;min-height:2.75rem;font-size:.9rem;border:1px solid var(--line);border-radius:.65rem;cursor:pointer
+}
+.team-theme .task-recipients :is(.team-choices,.engagement-members) label:has(:checked){border-color:var(--gold)}
+.team-theme .task-recipients input[type=checkbox]{margin:0;flex:none;width:1rem;height:1rem;min-height:0}
+.team-theme .task-recipients small,.directory-teams{font-size:.8rem;font-weight:400;color:var(--muted)}
+.task-recipients label small{margin-left:auto;flex:none}
+.task-recipients .team-choices label:has(:disabled){opacity:.65}
+.team-theme :is(.task-recipients,.group-member-list) label[hidden]{display:none!important}
+.directory-teams{display:block;white-space:normal;overflow-wrap:anywhere;max-width:18rem;margin-top:.25rem}
+.directory-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));max-width:42rem;gap:.8rem;margin-bottom:1rem}
+.directory-filters label,.directory-filters select,.directory-filters input{min-width:0;width:100%;margin:0}
+
+.member-identity{display:block;overflow-wrap:anywhere;font-size:.78rem;color:#526278;font-weight:400}
+.task-recipients [data-balance]{justify-self:start;margin-block:6px}

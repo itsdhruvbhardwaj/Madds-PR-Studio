@@ -9,8 +9,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 // Run the actual HTTP handlers with isolated SQLite data and no external requests.
-export async function studio(){
+export async function studio({initialSql}={}){
  const directory=mkdtempSync(join(tmpdir(),'madds-test-'));
+ if(initialSql){
+  const existing=new DatabaseSync(join(directory,'desk.sqlite'));
+  try{existing.exec(initialSql);}finally{existing.close();}
+ }
  const probe=createServer();
  probe.listen(0,'127.0.0.1');
  await once(probe,'listening');
