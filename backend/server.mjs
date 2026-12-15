@@ -698,6 +698,8 @@ const mutations = {
   }
   for(const memberId of members){
    if(!await get("SELECT id FROM users WHERE id=? AND role='team' AND active=1",memberId))fail('Choose active team members.');
+   const owner=await get('SELECT g.name FROM team_group_members gm JOIN team_groups g ON g.id=gm.group_id WHERE gm.member=? AND gm.group_id<>?',memberId,groupId);
+   if(owner)fail('A selected member already belongs to '+owner.name+'. Remove them from that team first.',409);
    await run('INSERT INTO team_group_members(group_id,member) VALUES(?,?)',groupId,memberId);
   }
  },

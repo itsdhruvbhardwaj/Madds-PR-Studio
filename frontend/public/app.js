@@ -527,6 +527,10 @@ function syncMemberSelection(form,source){
  toggle.disabled=!eligible.length;
  toggle.checked=eligible.length>0&&checked===eligible.length;
  toggle.indeterminate=checked>0&&checked<eligible.length;
+ if(form.dataset.action==='teamGroup'){
+  toggle.parentElement.querySelector('small').textContent=checked+' of '+eligible.length+' selectable members chosen'+(visible.length<boxes.length?' (filtered)':'');
+  return;
+ }
  const count=visible.filter(box=>box.checked).length;
  toggle.parentElement.querySelector('small').textContent=count+' of '+visible.length+' selected'+(visible.length<boxes.length?' (filtered)':'');
 }
@@ -905,10 +909,14 @@ async function openProfile(root,memberId){
   else root.textContent=error.message;
  }
 }
-function directoryRows(){
- const query=teamSearch.trim().toLowerCase();
+function membershipIndex(){
  const groups=new Map(state.members.map(m=>[m.id,[]]));
  for(const group of state.teamGroups)for(const id of group.members)groups.get(id)?.push(group);
+ return groups;
+}
+function directoryRows(){
+ const query=teamSearch.trim().toLowerCase();
+ const groups=membershipIndex();
  const matches=state.members.filter(m=>{
   const teams=groups.get(m.id);
   if(directoryGroup==='none'&&teams.length)return false;
@@ -932,16 +940,30 @@ function directoryRows(){
  const pages=matches.length>size?'<div class="review-pages"><span>'+ (start+1)+'&ndash;'+Math.min(start+size,matches.length)+' of '+matches.length+'</span><button class="secondary" data-team-page="-1" '+(!start?'disabled':'')+'>Previous</button><button class="secondary" data-team-page="1" '+(start+size>=matches.length?'disabled':'')+'>Next</button></div>':'';
  return '<div class="table-scroll"><table class="workspace-table team-directory"><thead><tr><th>Name</th><th>Google email</th><th>Access</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages;
 }
-function teamGroupEditor(group){
+function teamGroupEditor(group,index){
  const selected=new Set(group?.members||[]);
- const checks=state.members.filter(member=>member.active).map(member=>'<label><input type="checkbox" name="members" value="'+member.id+'" '+(selected.has(member.id)?'checked':'')+'> '+memberIdentity(member)+'</label>').join('');
+ const available=[],taken=[];
+ for(const member of state.members){
+  if(!member.active)continue;
+  const others=index.get(member.id).filter(team=>team.id!==group?.id);
+  const checked=selected.has(member.id);
+  const disabled=others.length&&!checked;
+  const status=others.length?(checked?'Also in ':'Assigned to ')+others.map(team=>team.name).join(', '):checked?'Current member':'Unassigned';
+  (disabled?taken:available).push('<label class="group-person"><input type="checkbox" name="members" value="'+member.id+'" '+
+   (checked?'checked':disabled?'disabled':'')+'><span class="roster-person">'+memberIdentity(member)+'<small>'+escape(status)+'</small></span></label>');
+ }
+ const checks=available.concat(taken).join('');
  const fields=(group?'<input type="hidden" name="groupId" value="'+group.id+'">':'')+input('Group name','name','maxlength="60" value="'+escape(group?.name||'')+'"')+'<fieldset class="group-member-list"><legend>Choose members</legend>'+(checks?memberSearch+memberSelection+checks:empty('Add active team members first.'))+'</fieldset>';
  return form('teamGroup',fields,group?'Save group':'Create group');
 }
 function teamGroupsPanel(){
+ const index=membershipIndex();
+ const free=state.members.filter(m=>m.active&&!index.get(m.id).length);
+ const unassigned='<details class="unassigned-members" open><summary>Unassigned members ('+free.length+')</summary>'+
+  (free.length?'<ul>'+free.map(m=>'<li>'+memberIdentity(m)+'</li>').join('')+'</ul>':'<p>No unassigned active members.</p>')+'</details>';
  const active=new Set(state.members.filter(m=>m.active).map(m=>m.id));
- const groups=(state.teamGroups||[]).map(group=>'<details class="team-group-item"><summary><strong>'+escape(group.name)+'</strong><span>'+group.members.filter(id=>active.has(id)).length+' active</span></summary>'+teamGroupEditor(group)+form('deleteTeamGroup','<input type="hidden" name="groupId" value="'+group.id+'">','Delete group')+'</details>').join('');
- return panel('Team groups','<p>Use saved teams to assign projects and tasks. Changing a team leaves existing assignments in place.</p><details class="team-group-create"><summary>Create a group</summary>'+teamGroupEditor(null)+'</details><div class="team-group-list">'+(groups||empty('No groups yet.'))+'</div>');
+ const groups=(state.teamGroups||[]).map(group=>'<details class="team-group-item"><summary><strong>'+escape(group.name)+'</strong><span>'+group.members.filter(id=>active.has(id)).length+' active</span></summary>'+teamGroupEditor(group,index)+form('deleteTeamGroup','<input type="hidden" name="groupId" value="'+group.id+'">','Delete group')+'</details>').join('');
+ return panel('Team groups','<p>Each member can belong to one team. Changing teams keeps existing project and task assignments in place.</p>'+unassigned+'<details class="team-group-create"><summary>Create a group</summary>'+teamGroupEditor(null,index)+'</details><div class="team-group-list">'+(groups||empty('No groups yet.'))+'</div>');
 }
 function team(){
  const existing=state.members.filter(member=>!member.email);

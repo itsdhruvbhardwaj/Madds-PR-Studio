@@ -467,3 +467,18 @@ test('existing accounts can share a name while email stays unique',async t=>{
  assert.equal(db.prepare('SELECT email FROM reference_check JOIN users ON member=id').get().email,'first@example.com');
  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
 });
+
+test('team membership is exclusive and released on removal or deletion',async t=>{
+ const {call}=await setup(t);
+ await call(1,'teamGroup',{name:'Alpha',members:[2]});
+ await call(1,'teamGroup',{name:'Beta',members:[3,2]},409);
+ const [alpha]=(await call(1,'state')).teamGroups;
+ await call(1,'teamGroup',{name:'Beta',members:[3]});
+ await call(1,'teamGroup',{groupId:alpha.id,name:'Changed',members:[3]},409);
+ const groups=(await call(1,'state')).teamGroups;
+ assert.deepEqual(groups.map(g=>[g.name,g.members]),[['Alpha',[2]],['Beta',[3]]]);
+ await call(1,'deleteTeamGroup',{groupId:groups[1].id});
+ await call(1,'teamGroup',{groupId:alpha.id,name:'Alpha',members:[2,3]});
+ await call(1,'teamGroup',{groupId:alpha.id,name:'Alpha',members:[3]});
+ await call(1,'teamGroup',{name:'Gamma',members:[2]});
+});

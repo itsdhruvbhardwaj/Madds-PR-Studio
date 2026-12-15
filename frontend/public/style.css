@@ -1088,3 +1088,14 @@ html[data-theme=dark] #team-results .directory-actions{
  .setup-team tr[data-staff] td[data-member-platforms]{padding-left:2.15rem}
 }
 .setup-team .workspace-table td input[type=checkbox]{min-width:0;width:1rem}
+
+.team-theme .group-member-list label.group-person:not([hidden]){
+ display:grid;grid-template-columns:1rem minmax(0,1fr);align-items:center;gap:.55rem;padding:.5rem;cursor:pointer
+}
+.group-person input[type=checkbox]{min-width:0;margin:0;height:1rem}
+.group-person small{display:block;overflow-wrap:anywhere}
+.group-person:has(:disabled){background:var(--line);border-radius:.55rem;cursor:not-allowed!important}
+.unassigned-members{margin:1rem 0;padding:.8rem;border:1px solid var(--line);border-radius:.7rem}
+.unassigned-members summary{cursor:pointer;font-weight:600}
+.unassigned-members ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr));gap:.75rem;list-style:none;padding:0;max-height:13rem;overflow:auto;margin:.8rem 0 0}
+.unassigned-members li{overflow-wrap:anywhere}
