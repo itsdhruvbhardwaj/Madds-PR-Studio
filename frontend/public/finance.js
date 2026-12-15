@@ -1,6 +1,6 @@
 let projectId='';
 
-export async function mountFinance(root,state,{request,escape,dateField,displayDate,salaryMoney,login}){
+export async function mountFinance(root,state,{request,escape,dateField,displayDate,salaryMoney,login,flash}){
  const money=paise=>escape(salaryMoney(paise/100));
  const projects=state.campaigns;
  if(!projects.length){
@@ -98,11 +98,11 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
    await request(action,{...data,campaign:picker.value});
    if(!root.isConnected)return;
    closeEditor();
-   notice.textContent=success;
+   flash(notice,success);
    await load();
   }catch(error){
    if(error.status===401)return login();
-   notice.textContent=error.message;
+   flash(notice,error.message);
    lock(false);
   }
  }

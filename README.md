@@ -1,4 +1,4 @@
-# Madds | Socials
+# Madds Socials
 
 Requires Node.js 24. Run npm.cmd ci once, then run npm.cmd start or double-click Start-PR-Desk.cmd, then open http://127.0.0.1:5190/.
 

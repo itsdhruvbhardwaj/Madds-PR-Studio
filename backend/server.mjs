@@ -82,8 +82,8 @@ await db.transaction(async ()=>{
   }
  }
  await ensureColumns('project_members',{platforms:'TEXT',allocation:'INTEGER',joined_on:'TEXT'});
- await ensureColumns('tasks',{urgent_deadline:'TEXT'});
- await ensureColumns('engagement_tasks',{instructions:"TEXT NOT NULL DEFAULT ''",comments_per_id:'INTEGER NOT NULL DEFAULT 1',deleted:'INTEGER NOT NULL DEFAULT 0',submission_limit:'INTEGER',submission_mode:"TEXT NOT NULL DEFAULT 'legacy'",urgent_deadline:'TEXT',start_date:'TEXT',end_date:'TEXT',pay_paise:'INTEGER'});
+ await ensureColumns('tasks',{urgent_deadline:'TEXT',expires_at:'TEXT'});
+ await ensureColumns('engagement_tasks',{expires_at:'TEXT',instructions:"TEXT NOT NULL DEFAULT ''",comments_per_id:'INTEGER NOT NULL DEFAULT 1',deleted:'INTEGER NOT NULL DEFAULT 0',submission_limit:'INTEGER',submission_mode:"TEXT NOT NULL DEFAULT 'legacy'",urgent_deadline:'TEXT',start_date:'TEXT',end_date:'TEXT',pay_paise:'INTEGER'});
  await run("UPDATE engagement_tasks SET start_date=substr(created,1,10) WHERE start_date IS NULL");
  await run("UPDATE engagement_tasks SET end_date=due WHERE end_date IS NULL");
  await run(`UPDATE engagement_tasks SET submission_limit=CASE
@@ -362,7 +362,7 @@ async function addProjectMembers(data){
 }
 async function allocateRoster(id,selections){
  const plan=await get('SELECT * FROM campaigns WHERE id=?',id);
- const roster=await all('SELECT * FROM project_members WHERE campaign=? ORDER BY member',id);
+ const roster=await all('SELECT p.* FROM project_members p JOIN users u ON u.id=p.member WHERE p.campaign=? AND u.active=1 ORDER BY p.member',id);
  const limits=await all('SELECT portal,daily_limit FROM portal_limits WHERE campaign=?',id);
  const available=await memberAvailability(plan.start_date,plan.end_date,id);
  const shares=[];
@@ -450,20 +450,50 @@ async function listClaims(member){
  }
  return [...claims.values()];
 }
+// Hour limits are elapsed time from assignment, shared by every member. Keep
+// the original instant when editing unrelated fields, even after expiry.
+function hourWindow(data,previous){
+ if(data.expiryMode==='date')return null;
+ if(data.expiryMode==='keep'||(data.expiryHours==null&&data.expiryMode!=='hours')){
+  if(previous?.expires_at)return previous;
+  if(data.expiryMode==='keep')fail('Choose a new expiry for this task.');
+  return null;
+ }
+ const hours=Number(data.expiryHours);
+ const now=Date.now();
+ const end=now+hours*3600000;
+ if(!['number','string'].includes(typeof data.expiryHours)||!Number.isSafeInteger(hours)||hours<1||end+indiaOffset>=Date.UTC(10000,0,1)){
+  fail('Enter a positive whole number of hours.');
+ }
+ const localEnd=new Date(end+indiaOffset).toISOString();
+ return {expires_at:new Date(end).toISOString(),start_date:new Date(now+indiaOffset).toISOString().slice(0,10),
+  end_date:localEnd.slice(0,10),urgent_deadline:localEnd.slice(0,16)};
+}
+function expired(task,now=Date.now()){
+ if(task.expires_at)return now>=Date.parse(task.expires_at);
+ if(task.urgent_deadline)return now>=Date.parse(task.urgent_deadline+':00+05:30');
+ return !!task.end_date&&task.end_date<indiaDay();
+}
+function visibleTasks(rows,admin){
+ if(admin)return rows;
+ const now=Date.now();
+ return rows.filter(task=>!expired(task,now));
+}
+
 // A post has one assignment per member. Keep the assignment IDs referenced by proofs.
-async function saveEngagementTask(data,taskKey=null){
+async function saveEngagementTask(data,taskKey=null,urgent=false){
  const project=Number(data.campaign);
  const campaign=await get('SELECT start_date,end_date,task_based FROM campaigns WHERE id=?',project);
  if(!campaign)fail('Project unavailable.',404);
  const assignments=taskKey?await all(
-  'SELECT t.*,(SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=t.id) AS proofs FROM engagement_tasks t WHERE t.campaign=? AND t.task_key=? AND t.deleted=0',
+  'SELECT t.*,u.active,(SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=t.id) AS proofs FROM engagement_tasks t JOIN users u ON u.id=t.member WHERE t.campaign=? AND t.task_key=? AND t.deleted=0',
   project,taskKey
  ):[];
  const previous=assignments[0];
  if(taskKey&&!previous)fail('This task is no longer available. Refresh the project.',404);
  if(!previous){
   await requireRunning(project);
-  if(!campaign.task_based&&!data.urgentDeadline)fail('Mark this project as task-based before creating post tasks.');
+  if(!campaign.task_based&&!urgent&&!data.urgentDeadline)fail('Mark this project as task-based before creating post tasks.');
  }
  const title=field(data.title,'Task name');
  const instructions=data.instructions===undefined?(previous?.instructions??''):data.instructions;
@@ -480,22 +510,29 @@ async function saveEngagementTask(data,taskKey=null){
  canonicalize(targetUrl,portal);
 
  const today=indiaDay();
- const startDate=data.startDate||today,endDate=data.endDate||data.due;
+ const window=hourWindow(data,previous);
+ const startDate=window?.start_date||data.startDate||today,endDate=window?.end_date||data.endDate||data.due;
+ if(window&&((campaign.start_date&&startDate<campaign.start_date)||(campaign.end_date&&endDate>campaign.end_date))){
+  fail('The hours must fit within the project dates. Choose fewer hours or set specific dates.');
+ }
  const validDate=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
  if(!validDate(startDate)||!validDate(endDate)||startDate>endDate||
     (startDate<today&&startDate!==previous?.start_date)||(endDate<today&&endDate!==previous?.end_date)||
     (campaign.start_date&&startDate<campaign.start_date)||(campaign.end_date&&endDate>campaign.end_date)){
   fail('Choose valid task dates within the project. Past dates can only be kept unchanged.');
  }
- const deadline=data.urgentDeadline||null;
+ const deadline=window?(urgent||previous?.urgent_deadline?window.urgent_deadline:null):data.urgentDeadline||null;
+ if(urgent&&!deadline)fail('Choose an urgent task deadline.');
  if(previous&&Boolean(deadline)!==Boolean(previous.urgent_deadline))fail('Keep the original task type.');
- if(deadline){
+ if(deadline&&!window){
   const time=Date.parse(deadline+':00+05:30');
   if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(deadline)||!Number.isFinite(time)||new Date(time+indiaOffset).toISOString().slice(0,16)!==deadline||
      (time<=Date.now()&&deadline!==previous?.urgent_deadline)||endDate!==deadline.slice(0,10))fail('Choose a valid deadline in India time on the last day of the task.');
  }
 
  const selected=new Set((Array.isArray(data.members)?data.members:[]).map(Number));
+ // Inactive assignees are hidden in the editor. Keep their existing work and proofs.
+ for(const row of assignments)if(!row.active)selected.add(row.member);
  if(!selected.size)fail('Select at least one project member.');
  const roster=await all('SELECT p.member FROM project_members p JOIN users u ON u.id=p.member WHERE p.campaign=? AND u.active=1',project);
  const allowed=new Set([...roster,...assignments].map(row=>row.member));
@@ -511,16 +548,16 @@ async function saveEngagementTask(data,taskKey=null){
  }
 
  const key=taskKey||randomBytes(16).toString('hex');
- const values=[title,instructions.trim(),portal,targetUrl,endDate,submissionMode,submissionLimit,commentsPerId,deadline,startDate,endDate,taskPay];
+ const values=[title,instructions.trim(),portal,targetUrl,endDate,submissionMode,submissionLimit,commentsPerId,deadline,startDate,endDate,taskPay,window?.expires_at??null];
  if(previous){
   for(const row of assignments){
    if(!selected.has(row.member))await run('DELETE FROM engagement_tasks WHERE id=?',row.id);
    selected.delete(row.member);
   }
-  await run('UPDATE engagement_tasks SET title=?,instructions=?,portal=?,target_url=?,due=?,submission_mode=?,submission_limit=?,comments_per_id=?,urgent_deadline=?,start_date=?,end_date=?,pay_paise=? WHERE campaign=? AND task_key=? AND deleted=0',...values,project,key);
+  await run('UPDATE engagement_tasks SET title=?,instructions=?,portal=?,target_url=?,due=?,submission_mode=?,submission_limit=?,comments_per_id=?,urgent_deadline=?,start_date=?,end_date=?,pay_paise=?,expires_at=? WHERE campaign=? AND task_key=? AND deleted=0',...values,project,key);
  }
  for(const member of selected){
-  await run('INSERT INTO engagement_tasks(campaign,task_key,member,title,instructions,portal,target_url,due,submission_mode,submission_limit,comments_per_id,urgent_deadline,start_date,end_date,pay_paise) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',project,key,member,...values);
+  await run('INSERT INTO engagement_tasks(campaign,task_key,member,title,instructions,portal,target_url,due,submission_mode,submission_limit,comments_per_id,urgent_deadline,start_date,end_date,pay_paise,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',project,key,member,...values);
  }
  return {taskKey:key};
 }
@@ -541,7 +578,7 @@ async function checkComment(data,user,editing){
  if(!task)fail('Task unavailable.',404);
  if(task.stopped)fail('This campaign has stopped accepting work.',409);
  const now=indiaDay();
- if((task.project_start&&now<task.project_start)||(task.project_end&&now>task.project_end)||(task.start_date&&now<task.start_date)||(task.end_date&&now>task.end_date)||(task.urgent_deadline&&Date.now()>Date.parse(task.urgent_deadline+':00+05:30')))fail('This task is outside its submission window.',409);
+ if((task.project_start&&now<task.project_start)||(task.project_end&&now>task.project_end)||(task.start_date&&now<task.start_date)||expired(task))fail('This task is outside its submission window.',409);
  if(!['Assigned','Changes requested','Submitted','Approved','Rejected'].includes(task.status))fail('This task is not open for submissions.',409);
  if(!task.assigned)fail('You are no longer assigned to this project.',403);
  const identity=commentIdentity(task,data.username,prior);
@@ -613,10 +650,18 @@ const mutations = {
  },
  async memberAccess(data) {
   if(typeof data.active!=='boolean')fail('Choose an access status.');
-  const member=await get("SELECT id FROM users WHERE id=? AND role='team'",Number(data.member));
+  const member=await get("SELECT id,email FROM users WHERE id=? AND role='team'",Number(data.member));
   if(!member)fail('Team member unavailable.',404);
+  if(data.active&&!member.email)fail('Link a Google email before restoring access.',409);
   await run('UPDATE users SET active=? WHERE id=?',Number(data.active),member.id);
   if(!data.active)await run('DELETE FROM oauth_sessions WHERE "user"=?',member.id);
+ },
+ async deleteMemberEmail(data) {
+  const id=Number(data.member);
+  const email=emailField(data.email);
+  const result=await run("UPDATE users SET email=NULL,firebase_uid=NULL WHERE role='team' AND active=0 AND id=? AND email=?",id,email);
+  if(!result.changes)fail('Only the current email of a revoked team member can be removed. Refresh the team directory.',409);
+  await run('DELETE FROM oauth_sessions WHERE "user"=?',id);
  },
  async teamGroup(data) {
   const name=field(data.name,'Group name',60);
@@ -628,12 +673,12 @@ const mutations = {
   if(groupId){
    if(!await get('SELECT id FROM team_groups WHERE id=?',groupId))fail('Group unavailable.',404);
    await run('UPDATE team_groups SET name=? WHERE id=?',name,groupId);
-   await run('DELETE FROM team_group_members WHERE group_id=?',groupId);
+   await run('DELETE FROM team_group_members WHERE group_id=? AND member IN (SELECT id FROM users WHERE active=1)',groupId);
   }else{
    groupId=(await get('INSERT INTO team_groups(name) VALUES(?) RETURNING id',name)).id;
   }
   for(const memberId of members){
-   if(!await get("SELECT id FROM users WHERE id=? AND role='team'",memberId))fail('Choose valid team members.');
+   if(!await get("SELECT id FROM users WHERE id=? AND role='team' AND active=1",memberId))fail('Choose active team members.');
    await run('INSERT INTO team_group_members(group_id,member) VALUES(?,?)',groupId,memberId);
   }
  },
@@ -752,20 +797,27 @@ const mutations = {
   await requireRunning(project);
   const members=await all('SELECT p.member FROM project_members p JOIN users u ON u.id=p.member WHERE p.campaign=? AND u.active=1',project);
   if(!members.length)fail('Add an active project member first.');
-  if(data.kind==='post')return mutations.engagementTask({campaign:project,title:data.title,instructions:data.instructions,portal:data.portal,targetUrl:data.targetUrl,submissionMode:data.submissionMode,submissionLimit:data.submissionLimit,commentsPerId:data.commentsPerId,taskPay:data.taskPay,due:data.deadline?.slice(0,10),urgentDeadline:data.deadline,members:members.map(row=>row.member)});
+  if(data.kind==='post'){
+   return saveEngagementTask({...data,campaign:project,due:data.deadline?.slice(0,10),urgentDeadline:data.deadline,members:members.map(row=>row.member)},null,true);
+  }
   if(data.kind && data.kind!=='link')fail('Choose a link or post task.');
   const title=field(data.title,'Client instructions',1500);
   const portal=field(data.portal,'Platform');
   if(!Object.hasOwn(portals,portal))fail('Choose a supported platform.');
-  const deadline=field(data.deadline,'Deadline');
+  const window=hourWindow(data);
+  if(window){
+   const projectDates=await get('SELECT start_date,end_date FROM campaigns WHERE id=?',project);
+   if((projectDates.start_date&&window.start_date<projectDates.start_date)||(projectDates.end_date&&window.end_date>projectDates.end_date))fail('The hours must fit within the project dates.');
+  }
+  const deadline=window?.urgent_deadline||field(data.deadline,'Deadline');
   const time=Date.parse(deadline+':00+05:30');
-  if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(deadline)||!Number.isFinite(time)||new Date(time+indiaOffset).toISOString().slice(0,16)!==deadline||time<=Date.now())fail('Choose a future deadline in India time.');
+  if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(deadline)||!Number.isFinite(time)||new Date(time+indiaOffset).toISOString().slice(0,16)!==deadline||(!window&&time<=Date.now()))fail('Choose a future deadline in India time.');
   let assigned=0;
   for(const {member} of members){
    const allocation=await durationAllocation(project,member);
    if(allocation && allocation.occupied>=allocation.share)continue;
    assigned++;
-   await run('INSERT INTO tasks(campaign,member,title,portal,due,urgent_deadline) VALUES(?,?,?,?,?,?)',project,member,title,portal,deadline.slice(0,10),deadline);
+   await run('INSERT INTO tasks(campaign,member,title,portal,due,urgent_deadline,expires_at) VALUES(?,?,?,?,?,?,?)',project,member,title,portal,deadline.slice(0,10),deadline,window?.expires_at??null);
   }
   if(!assigned)fail('Every project member has already submitted their allocation.',409);
  },
@@ -793,6 +845,7 @@ const mutations = {
  async submit(data,user) {
   const task = await get('SELECT * FROM tasks WHERE id=? AND member=?',Number(data.task),user.id);
   if (!task) fail('Task unavailable.',404);
+  if(expired(task))fail('This task has expired.',409);
   await requireRunning(task.campaign);
   if (!['Assigned','Changes requested'].includes(task.status)) fail('This task is not open for submissions.',409);
   const allocation=await durationAllocation(task.campaign,user.id);
@@ -824,8 +877,9 @@ const mutations = {
   await mutations.submit({task:task.id,link:data.link},user);
  },
  async editLink(data,user) {
-  const submission=await get('SELECT s.id,s.task,s.status,t.status AS task_status,t.portal FROM submissions s JOIN tasks t ON t.id=s.task WHERE s.id=? AND t.member=?',Number(data.submission),user.id);
+  const submission=await get('SELECT s.id,s.task,s.status,t.status AS task_status,t.portal,t.urgent_deadline,t.expires_at FROM submissions s JOIN tasks t ON t.id=s.task WHERE s.id=? AND t.member=?',Number(data.submission),user.id);
   if(!submission)fail('Submission unavailable.',404);
+  if(expired(submission))fail('This task has expired.',409);
   if(!['Submitted','Changes requested'].includes(submission.status)||submission.task_status!==submission.status)fail('This submission is no longer editable.',409);
   const latest=await get('SELECT id FROM submissions WHERE task=? ORDER BY id DESC LIMIT 1',submission.task);
   if(latest.id!==submission.id)fail('A newer submission already exists for this assignment.',409);
@@ -880,6 +934,13 @@ const mutations = {
 const files = {
  '/': ['index.html','text/html'], '/team': ['index.html','text/html'], '/admin': ['index.html','text/html'], '/app.js':['app.js','text/javascript'], '/team-mail.js':['team-mail.js','text/javascript'], '/member-profile.js':['member-profile.js','text/javascript'], '/finance.js':['finance.js','text/javascript'], '/style.css':['style.css','text/css'], '/headername.webp':['headername.webp','image/webp'], '/Icon5.webp':['Icon5.webp','image/webp'], '/icon-192.png':['icon-192.png','image/png'], '/icon-512.png':['icon-512.png','image/png'], '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'], '/service-worker.js':['service-worker.js','text/javascript']
 };
+// Change the worker URL's contents whenever a public asset changes, so a cached
+// interface cannot pin users to an old build. Only public files go into the hash.
+const readPublic=file=>readFileSync(new URL('../frontend/public/'+file,import.meta.url));
+const release=createHash('sha256');
+for(const file of new Set(Object.values(files).map(([file])=>file)))release.update(readPublic(file));
+const serviceWorker=readPublic('service-worker.js').toString('utf8').replace('__SHELL_VERSION__',release.digest('hex').slice(0,16));
+
 const server = createServer(async (req,res) => {
  res.setHeader('X-Content-Type-Options','nosniff');
  res.setHeader('Cross-Origin-Opener-Policy','same-origin-allow-popups');
@@ -888,13 +949,15 @@ const server = createServer(async (req,res) => {
   const path=new URL(req.url,'http://127.0.0.1').pathname;
   if(req.method==='GET'&&path==='/api/firebase-config')return json(res,200,{firebase:configured?firebase:null,temporaryPreview});
   if (req.method === 'GET' && path === '/health') {
+   // The public workspace picker can wait for readiness without sending credentials.
+   res.setHeader('Access-Control-Allow-Origin','*');
    try {await get('SELECT 1');return json(res,200,{ok:true});}
    catch{return json(res,503,{ok:false});}
   }
   if (req.method === 'GET' && Object.hasOwn(files,path)) {
    const [file,type] = files[path];
    res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store'});
-   return res.end(readFileSync(new URL('../frontend/public/'+file,import.meta.url)));
+   return res.end(file==='service-worker.js'?serviceWorker:readPublic(file));
   }
   const routeURL=new URL(req.url,'http://127.0.0.1');
   const role=req.headers['x-pr-portal']??(path==='/api/engagement-evidence'?routeURL.searchParams.get('portal'):null);
@@ -1083,10 +1146,11 @@ const server = createServer(async (req,res) => {
      }
      return {...project,taskBased,personal,memberPlans:admin?Object.fromEntries(rows.map(r=>[r.member,{target:r.allocation,joined:r.joined_on,platforms:r.platforms?JSON.parse(r.platforms):null}])):undefined,roster:admin?roster:undefined,portalLimits,remaining,usedToday,monthlyTarget:goal?.target??null,monthlyRequired:Number(goal?.target??counts.total),monthlyApproved:Number(counts.approved)};
     })),
-    tasks:await all('SELECT t.*,c.client,c.title AS "campaignTitle",c.brief,u.name FROM tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY t.id DESC',...scope),
-    submissions:await all('SELECT s.*, '+(admin?'EXISTS(SELECT 1 FROM submissions d WHERE d.canonical=s.canonical AND d.task<>s.task)':'FALSE')+' AS duplicate FROM submissions s JOIN tasks t ON t.id=s.task '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope),
-    engagementTasks:await all('SELECT t.*,COALESCE(t.pay_paise,c.pay_paise,250) AS effective_pay_paise,c.title AS "campaignTitle",u.name FROM engagement_tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id WHERE t.deleted=0 '+(admin?'':'AND t.member=? ')+'ORDER BY t.id DESC',...scope),
-    engagementSubmissions:await all(proofQuery+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope)
+    tasks:visibleTasks(await all('SELECT t.*,c.client,c.title AS "campaignTitle",c.brief,u.name FROM tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id '+(admin?'':'WHERE t.member=? ')+'ORDER BY t.id DESC',...scope),admin),
+    submissions:await all('SELECT s.*,t.campaign,t.title,t.portal,t.member,c.title AS "campaignTitle", '+(admin?'EXISTS(SELECT 1 FROM submissions d WHERE d.canonical=s.canonical AND d.task<>s.task)':'FALSE')+' AS duplicate FROM submissions s JOIN tasks t ON t.id=s.task JOIN campaigns c ON c.id=t.campaign '+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope),
+    engagementTasks:visibleTasks(await all('SELECT t.*,COALESCE(t.pay_paise,c.pay_paise,250) AS effective_pay_paise,c.title AS "campaignTitle",u.name FROM engagement_tasks t JOIN campaigns c ON t.campaign=c.id JOIN users u ON t.member=u.id WHERE t.deleted=0 '+(admin?'':'AND t.member=? ')+'ORDER BY t.id DESC',...scope),admin),
+    engagementSubmissions:await all(proofQuery+(admin?'':'WHERE t.member=? ')+'ORDER BY s.id DESC',...scope),
+    serverTime:Date.now()
    });
   }
   if (req.method === 'POST' && path === '/api/logout') {
@@ -1165,4 +1229,4 @@ async function migrateProof(){
 }
 setInterval(migrateProof,60000).unref();
 
-server.listen(port,hosted?'0.0.0.0':'127.0.0.1',() => console.log('Madds | Socials: '+origin+'/'));
+server.listen(port,hosted?'0.0.0.0':'127.0.0.1',() => console.log('Madds Socials: '+origin+'/'));

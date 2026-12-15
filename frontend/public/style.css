@@ -131,6 +131,17 @@ button.confirm-delete { background: #a32929; color: white; }
 .delete-error { color: #982828; }
 .delete-error:empty { display: none; }
 
+.team-theme form label.member-select-all{
+ display:flex;flex-direction:row;align-items:center;justify-content:flex-start;flex-wrap:wrap;
+ grid-column:1/-1;gap:.45rem;min-height:2.75rem;padding:.5rem 0;margin:0;
+ border-bottom:1px solid var(--line);font-weight:650;cursor:pointer
+}
+.team-theme form label.member-select-all input{
+ width:1rem;height:1rem;min-height:0;margin:0;flex:none;cursor:pointer
+}
+.team-theme form label.member-select-all small{margin-left:auto;color:var(--muted);font-weight:400}
+.team-theme form label.member-select-all:has(input:disabled){color:var(--muted);cursor:default}
+.team-theme form label.member-select-all+.engagement-members{margin-top:.6rem}
 .roster-filter {display:flex;flex-wrap:wrap;gap:.75rem;width:100%;align-items:end}
 .roster-filter label {flex:1;min-width:9rem}
 tr[data-staff] td {vertical-align:middle;padding:.55rem}
@@ -967,4 +978,44 @@ html[data-theme=dark] body.team-theme .engagement-task :is(.history-count,.submi
  .finance-team tbody td:nth-child(4)::before{content:"Earned"}
  .finance-team tbody td:nth-child(5)::before{content:"Paid"}
  .finance-team tbody td:nth-child(6)::before{content:"Due"}
+}
+
+/* Keep access changes visually distinct from general directory actions. */
+#team-results .directory-actions{
+ --danger-text:#a22333;--danger-fill:#fff0f1;--danger-border:#d8848e;
+ --restore-text:#106444;--restore-fill:#e7f9ef;--restore-border:#68b391;
+}
+html[data-theme=dark] #team-results .directory-actions{
+ --danger-text:#ffb8c0;--danger-fill:#431f2b;--danger-border:#975060;
+ --restore-text:#93edc1;--restore-fill:#113a30;--restore-border:#368369;
+}
+#team-results .directory-actions button:is(.revoke-access,.delete-email){
+ color:var(--danger-text);background:var(--danger-fill);border-color:var(--danger-border)
+}
+#team-results .directory-actions button.delete-email{background:transparent}
+#team-results .directory-actions button.restore-access{
+ color:var(--restore-text);background:var(--restore-fill);border-color:var(--restore-border)
+}
+#team-results .directory-actions button:is(.revoke-access,.restore-access,.delete-email):hover{border-color:currentColor}
+.expiry-fields{display:grid;gap:.8rem;min-width:0}
+.expiry-fields fieldset{padding:0;margin:0;border:0;min-width:0}
+.expiry-fields fieldset[hidden]{display:none}
+.expiry-fields small,.member-history .history-summary,.history-table small{font-weight:400;color:var(--muted)}
+.history-controls{display:grid;grid-template-columns:minmax(0,2fr) minmax(12rem,1fr);gap:1rem;max-width:50rem}
+.history-controls label,.history-controls select{min-width:0;width:100%}
+.member-history .history-table :is(td,th){white-space:normal;overflow-wrap:anywhere;vertical-align:top}
+.member-history .history-table small{display:block;margin-top:.25rem}
+.history-proof{display:flex;flex-wrap:wrap;gap:.5rem}
+@media(max-width:760px){
+ .history-controls{grid-template-columns:minmax(0,1fr);gap:.75rem}
+ .member-history table.history-table,.member-history .history-table tbody{display:block;min-width:0;width:100%}
+ .member-history .history-table thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+ .member-history .history-table tbody tr{display:grid;gap:.65rem;padding:1rem 0;border-top:1px solid var(--line)}
+ .member-history .history-table tbody td{
+  position:static;display:grid;grid-template-columns:6rem minmax(0,1fr);align-items:start;justify-items:start;
+  gap:.15rem .6rem;padding:0;min-width:0;background:transparent;border:0
+ }
+ .member-history .history-table tbody td::before{content:attr(data-label);font-size:.85rem;font-weight:600;color:var(--muted)}
+ .member-history .history-table tbody small{grid-column:2;margin:0}
+ .member-history .history-table .badge{white-space:normal}
 }

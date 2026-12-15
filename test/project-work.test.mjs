@@ -29,6 +29,101 @@ async function setup(t){
  return {...server,call};
 }
 
+test('only admins can unlink a revoked email, keeping the member and their records',async t=>{
+ const {call,db}=await setup(t);
+ const email={member:2,email:'riya@example.com'};
+ db.prepare("UPDATE users SET firebase_uid='old-google-id' WHERE id=2").run();
+ await call(1,'deleteMemberEmail',email,409);
+ await call(1,'memberAccess',{member:2,active:false});
+ await call(2,'state',undefined,401);
+ await call(3,'deleteMemberEmail',email,403);
+ await call(1,'deleteMemberEmail',{...email,email:'old@example.com'},409);
+ await call(1,'deleteMemberEmail',email);
+ const row=db.prepare('SELECT * FROM users WHERE id=2').get();
+ assert.equal(row.email,null);
+ assert.equal(row.firebase_uid,null);
+ assert.equal(row.active,0);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM project_members WHERE member=2').get().n,2);
+ await call(1,'memberAccess',{member:2,active:true},409);
+ await call(1,'members',{member:2,email:'new@example.com'});
+ await call(1,'memberAccess',{member:2,active:true});
+ assert.equal(db.prepare('SELECT email FROM users WHERE id=2 AND active=1').get().email,'new@example.com');
+ await call(2,'state',undefined,401);
+});
+
+const timedTask={campaign:10,title:'Timed post',portal:'Instagram',targetUrl:'https://www.instagram.com/p/example/',
+ submissionLimit:3,commentsPerId:1,members:[2,3],expiryMode:'hours',expiryHours:'25'};
+
+test('assignment changes skip revoked members and retain their earlier proof and memberships',async t=>{
+ const {call,db,today}=await setup(t);
+ const {taskKey}=await call(1,'engagementTask',timedTask);
+ const task=db.prepare('SELECT id FROM engagement_tasks WHERE task_key=? AND member=3').get(taskKey);
+ db.prepare("INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,status) VALUES(?,'screenshot','photo','proof','Approved')").run(task.id);
+ await call(1,'teamGroup',{name:'Social',members:[2,3]});
+ const groupId=db.prepare("SELECT id FROM team_groups WHERE name='Social'").get().id;
+ await call(1,'memberAccess',{member:3,active:false});
+ await call(1,'teamGroup',{name:'New group',members:[3]},400);
+ await call(1,'editProject',{campaign:20,month:today.slice(0,7),taskBased:true,members:[3]},400);
+ await call(1,'engagementTask',{...timedTask,members:[3]},400);
+ await call(1,'editEngagementTask',{...timedTask,taskKey,members:[2],instructions:'Updated'});
+ await call(1,'teamGroup',{groupId,name:'Social',members:[2]});
+ await call(1,'editProject',{campaign:10,month:today.slice(0,7),taskBased:true,members:[]});
+ const admin=await call(1,'state');
+ assert.ok(admin.teamGroups.find(group=>group.id===groupId).members.includes(3));
+ assert.ok(admin.campaigns.find(project=>project.id===10).roster.includes(3));
+ assert.ok(admin.engagementTasks.some(row=>row.id===task.id&&row.member===3));
+ assert.equal(admin.engagementSubmissions.find(proof=>proof.task===task.id).status,'Approved');
+});
+
+test('elapsed hours use one deadline for all members, preserved on edit and bounded by project dates',async t=>{
+ const {call,db,today}=await setup(t);
+ const before=Date.now();
+ const {taskKey}=await call(1,'engagementTask',timedTask);
+ const after=Date.now();
+ const [task]=(await call(2,'state')).engagementTasks;
+ const created=Date.parse(task.expires_at)-25*3600000;
+ assert.ok(created>=before && created<=after);
+ assert.equal(task.urgent_deadline,null);
+ assert.equal((await call(3,'state')).engagementTasks[0].expires_at,task.expires_at);
+ await call(1,'editEngagementTask',{...timedTask,taskKey,expiryMode:'keep',expiryHours:undefined,instructions:'Read the post.'});
+ assert.equal((await call(2,'state')).engagementTasks[0].expires_at,task.expires_at);
+ await call(1,'editEngagementTask',{...timedTask,taskKey,expiryMode:'date',startDate:today,endDate:today});
+ assert.equal((await call(2,'state')).engagementTasks[0].expires_at,null);
+ for(const expiryHours of [0,-1,1.5,undefined,'abc'])await call(1,'engagementTask',{...timedTask,expiryHours},400);
+ db.prepare('UPDATE campaigns SET end_date=? WHERE id=10').run(today);
+ await call(1,'engagementTask',timedTask,400);
+ await call(1,'urgentTask',{...timedTask,kind:'link'},400);
+});
+
+test('expired posts and urgent links leave the task lists but retain private project history',async t=>{
+ const {call,db}=await setup(t);
+ await call(1,'urgentTask',{...timedTask,kind:'post'});
+ await call(1,'urgentTask',{...timedTask,kind:'link'});
+ const {tasks:[link],engagementTasks:[post]}=await call(2,'state');
+ for(const task of [link,post]){
+  assert.ok(task.urgent_deadline);
+  assert.ok(Date.parse(task.expires_at)>Date.now()+24*3600000);
+ }
+ db.prepare("INSERT INTO submissions(task,link,canonical,summary) VALUES(?,'https://example.com','example.com','')").run(link.id);
+ db.prepare("INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,status,username,comment_text) VALUES(?,'screenshot','photo','hash','Approved','@riya','Nice')").run(post.id);
+ db.exec("UPDATE engagement_tasks SET expires_at='2000-01-01T00:00:00Z'; UPDATE tasks SET expires_at='2000-01-01T00:00:00Z'");
+ const member=await call(2,'state');
+ assert.equal(member.tasks.length+member.engagementTasks.length,0);
+ assert.equal(member.submissions[0].status,'Submitted');
+ assert.equal(member.engagementSubmissions[0].status,'Approved');
+ for(const row of [member.submissions[0],member.engagementSubmissions[0]]){
+  assert.equal(row.member,2);
+  assert.equal(row.campaign,10);
+  assert.equal(row.campaignTitle,'Summer campaign');
+ }
+ const other=await call(3,'state');
+ assert.equal(other.submissions.length+other.engagementSubmissions.length,0);
+ const admin=await call(1,'state');
+ assert.equal(admin.tasks.length+admin.engagementTasks.length,4);
+ await call(2,'submitEngagement',{task:post.id,username:'@riya'},409);
+ await call(2,'submit',{task:link.id,link:'https://www.instagram.com/p/example/'},409);
+});
+
 test('admins can add, edit and clear instructions on every assigned copy of a post task',async t=>{
  const {call,today}=await setup(t);
  const draft={campaign:10,title:'Post review',portal:'Instagram',targetUrl:'https://www.instagram.com/p/example/',

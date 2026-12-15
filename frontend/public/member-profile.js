@@ -3,7 +3,7 @@ const addIcon = icon('M5 12h14M12 5v14');
 const closeIcon = icon('M6 6l12 12M6 18 18 6');
 const removeIcon = icon('M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7');
 
-export async function showProfile(root, memberId, request, escape, socialLogo) {
+export async function showProfile(root, memberId, request, escape, socialLogo, flash) {
  let dialog;
  if (memberId) {
   dialog = document.createElement('dialog');
@@ -139,15 +139,16 @@ export async function showProfile(root, memberId, request, escape, socialLogo) {
   }));
   submit.disabled=true;
   form.inert=true;
+  flash(status,'');
   status.textContent='Saving…';
   status.classList.remove('profile-error');
   try {
    const saved = await request('saveProfile',{mobile:form.elements.mobile.value,accounts});
    Object.assign(profile,saved);
    reset();
-   status.textContent='Profile saved.';
+   flash(status,'Profile saved.');
   } catch (error) {
-   status.textContent=error.message;
+   flash(status,error.message);
    status.classList.add('profile-error');
    submit.disabled=false;
   } finally {

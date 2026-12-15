@@ -4,7 +4,7 @@ const sentAt = new Intl.DateTimeFormat('en-GB', {
 const countLabel = n => n+' '+(n===1?'recipient':'recipients');
 const statuses = {accepted:'Accepted', failed:'Failed', sending:'Sending', unconfirmed:'Unconfirmed',waiting:'Not attempted'};
 
-export async function mountMail(root, state, request, escape) {
+export async function mountMail(root, state, request, escape, flash) {
  const find = selector=>root.querySelector(selector);
  const members = state.members.filter(member=>member.active && member.email);
  let page = 0, initial;
@@ -13,7 +13,7 @@ export async function mountMail(root, state, request, escape) {
   initial = await request('team-mail');
  } catch (error) {
   root.innerHTML = '<section class="panel"><p role="alert">'+escape(error.message)+'</p><button type="button" class="secondary">Retry</button></section>';
-  find('button').onclick = ()=>mountMail(root,state,request,escape);
+  find('button').onclick = ()=>mountMail(root,state,request,escape,flash);
   return;
  }
  if (!root.isConnected) return;
@@ -155,7 +155,7 @@ export async function mountMail(root, state, request, escape) {
   if (review.disabled) return;
   const subject=fields.subject.value.trim(), message=fields.message.value.trim();
   if (!subject || !message) {
-   result.textContent='Enter a subject and message.';
+   flash(result,'Enter a subject and message.');
    (!subject?fields.subject:fields.message).focus();
    return;
   }
@@ -174,7 +174,7 @@ export async function mountMail(root, state, request, escape) {
   if (sending || !dialog.open) return;
   sending = send.disabled = find('[data-back]').disabled = true;
   send.textContent = 'Sending…';
-  result.textContent = '';
+  flash(result,'');
   try {
    const response = await request('team-mail',preview);
    if (response.status==='accepted') {
@@ -195,6 +195,7 @@ export async function mountMail(root, state, request, escape) {
   } finally {
    sending = send.disabled = find('[data-back]').disabled = false;
    dialog.close();
+   flash(result,result.textContent);
    updateRecipients();
    await refresh(0);
   }
