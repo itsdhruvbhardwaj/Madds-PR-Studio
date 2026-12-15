@@ -1,6 +1,6 @@
 const PREFIX = 'madds-socials-shell-';
 const CACHE = PREFIX + '__SHELL_VERSION__';
-const SHELL = ['/', '/app.js', '/team-mail.js', '/member-profile.js', '/finance.js', '/style.css', '/Icon5.webp', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
+const SHELL = ['/', '/app.js', '/team-mail.js', '/member-profile.js', '/finance.js', '/style.css', '/Icon5.webp', '/instagram.png', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));

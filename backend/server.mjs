@@ -959,7 +959,7 @@ const mutations = {
  },
 };
 const files = {
- '/': ['index.html','text/html'], '/team': ['index.html','text/html'], '/admin': ['index.html','text/html'], '/app.js':['app.js','text/javascript'], '/team-mail.js':['team-mail.js','text/javascript'], '/member-profile.js':['member-profile.js','text/javascript'], '/finance.js':['finance.js','text/javascript'], '/style.css':['style.css','text/css'], '/headername.webp':['headername.webp','image/webp'], '/Icon5.webp':['Icon5.webp','image/webp'], '/icon-192.png':['icon-192.png','image/png'], '/icon-512.png':['icon-512.png','image/png'], '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'], '/service-worker.js':['service-worker.js','text/javascript']
+ '/': ['index.html','text/html'], '/team': ['index.html','text/html'], '/admin': ['index.html','text/html'], '/app.js':['app.js','text/javascript'], '/team-mail.js':['team-mail.js','text/javascript'], '/member-profile.js':['member-profile.js','text/javascript'], '/finance.js':['finance.js','text/javascript'], '/style.css':['style.css','text/css'], '/headername.webp':['headername.webp','image/webp'], '/instagram.png':['instagram.png','image/png'], '/Icon5.webp':['Icon5.webp','image/webp'], '/icon-192.png':['icon-192.png','image/png'], '/icon-512.png':['icon-512.png','image/png'], '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'], '/service-worker.js':['service-worker.js','text/javascript']
 };
 // Change the worker URL's contents whenever a public asset changes, so a cached
 // interface cannot pin users to an old build. Only public files go into the hash.
@@ -1140,7 +1140,9 @@ const server = createServer(async (req,res) => {
     salary:admin?undefined:(await all('SELECT month,approved,paise FROM salary_months WHERE member=? ORDER BY month DESC',user.id)).map(row=>monthlySalary(row.month,row.approved,row.paise)),
     personalApproved:admin?undefined:Number((await get("SELECT COUNT(*) AS count FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.member=? AND s.status='Approved' AND s.created>=? AND s.created<?",user.id,sqlTime(Date.parse(month+'-01T00:00:00Z')-indiaOffset),sqlTime(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5)),1)-indiaOffset))).count),
     availability:admin?await memberAvailability():undefined,bookings:admin?await reservations():undefined,
-    members:admin ? await all("SELECT id,name,email,active,monthly_capacity FROM users WHERE role='team' ORDER BY name") : [],
+    members:admin ? (await all("SELECT id,name,email,active,monthly_capacity,social_accounts FROM users WHERE role='team' ORDER BY name,id"))
+     .map(({social_accounts,...member})=>({...member,instagram:JSON.parse(social_accounts||'[]')
+      .filter(account=>account.platform==='Instagram').map(account=>account.username)})) : [],
     teamGroups:admin ? await Promise.all((await all('SELECT id,name FROM team_groups ORDER BY name')).map(async group=>({...group,members:(await all('SELECT member FROM team_group_members WHERE group_id=? ORDER BY member',group.id)).map(row=>row.member)}))) : [],
     commentAccounts:admin?undefined:await commentOptions(db,user.id),
     drafts:admin?{}:Object.fromEntries((await all('SELECT campaign,contents FROM link_drafts WHERE member=?',user.id)).map(d=>[d.campaign,JSON.parse(d.contents)])),

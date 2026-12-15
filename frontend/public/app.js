@@ -125,7 +125,7 @@ function platformKey(platform){return ({'Instagram':'instagram','YouTube':'youtu
 function platformChip(platform){return '<span class="platform-chip platform-'+platformKey(platform)+'">'+escape(platform)+'</span>'}
 function socialLogo(platform){
  if(platform==='X / Twitter')return '<svg class="social-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 3h5.5L21 21h-5.5zM21 3l-7.6 8.1M3 21l7.6-8.1"/></svg>';
- if(platform==='Instagram')return '<svg class="social-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="2.5" width="19" height="19" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.6" cy="6.5" r="1" fill="currentColor" stroke="none"/></svg>';
+ if(platform==='Instagram')return '<img class="social-logo" src="/instagram.png" alt="">';
  if(platform==='YouTube')return '<svg class="social-logo" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="1.5" y="4.5" width="21" height="15" rx="4" fill="currentColor"/><path d="m10 8 6 4-6 4z" fill="var(--social-play,#fff)"/></svg>';
  return '<svg class="social-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M4 12h16M12 3c-3 3-3 15 0 18m0-18c3 3 3 15 0 18"/></svg>';
 }
@@ -388,7 +388,7 @@ function engagementEntry(task,prior=null){
    const count=used(account);
    return '<option value="'+escape(account.username)+'" '+(count>=limit?'disabled':'')+'>'+escape(account.username)+' ('+count+'/'+limit+' used)</option>';
   }).join('');
-  const picker=choices?select('Comment username','username',choices):'';
+  const picker=choices?select('Comment from account','username',choices).replace('Choose comment from account','Choose username'):'';
   if(exhausted.length===accounts.length){
    const help='Add '+(accounts.length?'another username':'a username')+' for '+escape(task.portal)+' in your profile to submit proof.';
    return '<div class="comment-unavailable">'+picker+'<p>'+help+'</p><button type="button" class="secondary" data-tab="Profile">Open profile</button></div>';
@@ -397,7 +397,10 @@ function engagementEntry(task,prior=null){
  }
  if(engagementMode(task)==='both')fields+=input('Published comment link','link','type="url" maxlength="1800" placeholder="https://" value="'+escape(prior?.link||prior?.evidence||'')+'"');
  const keepImage=prior?.comment_text&&['both','screenshot'].includes(prior.format);
- fields+='<label class="comment-image">Screenshot proof<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp" '+(keepImage?'':'required')+'><small>PNG, JPG or WebP up to 2 MB. '+(keepImage?'Leave blank to keep the current proof.':'For a faster check, crop the screenshot to your username and full comment.')+'</small></label>';
+ fields+='<label class="comment-image">Screenshot proof<span class="proof-upload">'+proofIcon('upload')+
+  '<span><strong>Upload screenshot</strong><small>PNG, JPG or WebP &middot; Max 2 MB</small></span>'+
+  '<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp" '+(keepImage?'':'required')+'></span></label>'+
+  '<small class="proof-note">'+proofIcon('info')+(keepImage?'Leave blank to keep the current proof.':'Include your username and the full comment in the screenshot.')+'</small>';
  fields+='<p class="proof-error" role="alert"></p>';
  const id=prior?'name="submission" value="'+prior.id+'"':'name="task" value="'+task.id+'"';
  return form(prior?'editEngagement':'submitEngagement','<input type="hidden" '+id+'>'+fields,prior?'Save and resubmit':'Submit proof');
@@ -442,6 +445,21 @@ function expireCards(){
  else scheduleExpiry();
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)expireCards();});
+function proofIcon(name){
+ const paths={
+  upload:'M7 18H5a4 4 0 0 1-1-7.9A7 7 0 0 1 17.8 9 4.6 4.6 0 0 1 19 18h-2M12 21V10m-4 4 4-4 4 4',
+  clock:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',
+  info:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 11v5m0-9v.5',
+  wallet:'M3 7l14-4 1 4M3 7h17v13H3zM20 11h-6v5h6',
+  calendar:'M3 5h18v16H3zM7 3v4m10-4v4M3 10h18M8 14h1m5 0h1m-7 3h1',
+  open:'M14 3h7v7m0-7L10 14m0-9H4v15h15v-6'
+ };
+ return '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
+}
+function proofDate(value,time=false){
+ return new Date(value).toLocaleString('en-GB',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',
+  ...(time?{hour:'numeric',minute:'2-digit',hour12:true}:{year:'numeric'})}).replace(/am|pm/g,m=>m.toUpperCase());
+}
 function engagementTaskCard(task){
  const submissions=(state.engagementSubmissions||[]).filter(item=>item.task===task.id).sort((a,b)=>a.id-b.id);
  const records=submissions.map((item,index)=>{
@@ -455,11 +473,18 @@ function engagementTaskCard(task){
  const remaining=Math.max(0,task.submission_limit-submissions.length);
  const canSubmit=!project?.stopped&&remaining>0&&taskWindowOpen(task,project);
  const submissionForm=canSubmit?engagementEntry(task):'<p class="task-limit-message">'+(project?.stopped?'This campaign is stopped.':!taskWindowOpen(task,project)?'The submission window for this task has ended.':'Submission limit reached for this task.')+'</p>';
- const instructions=task.instructions?'<div class="task-instructions"><strong>Task instructions</strong><p>'+escape(task.instructions)+'</p></div>':'';
+ const instructions=task.instructions?'<p class="proof-instructions">'+escape(task.instructions)+'</p>':'';
+ const expires=task.expires_at||task.urgent_deadline?proofDate(taskEnd(task),true):(task.end_date||task.due?proofDate(task.end_date||task.due):'');
  const submit=submissions.length?(canSubmit?'<details class="engagement-another"><summary><span aria-hidden="true">+</span> Submit another for this post</summary>'+submissionForm+'</details>':submissionForm):'<div class="first-proof">'+submissionForm+'</div>';
- return '<article data-task-end="'+taskEnd(task)+'" class="task engagement-task platform-card-'+platformKey(task.portal)+' platform-'+platformKey(task.portal)+'"><div class="task-card-header"><span class="task-platform-mark">'+socialLogo(task.portal)+'</span><div class="task-card-title"><span class="task-platform-name">'+escape(task.portal)+' task</span><h3>'+escape(task.title)+'</h3></div></div>'+
-  instructions+
-  '<div class="task-card-facts"><span><strong>Expires</strong>'+escape(taskExpiry(task))+'</span><span><strong>Pay per approval</strong>'+salaryMoney((task.effective_pay_paise??250)/100)+'</span><span><strong>Submissions</strong>'+submissions.length+' / '+task.submission_limit+' used &middot; '+remaining+' left</span></div><p class="comment-cap">'+task.comments_per_id+' comment'+(task.comments_per_id===1?'':'s')+' per username for this task</p><a class="target-post-link task-post-action" href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer">'+socialLogo(task.portal)+'<span>Open '+escape(task.portal)+' post</span><span class="task-action-arrow" aria-hidden="true">&nearr;</span></a><div class="task-proof-area">'+submit+(submissions.length?history:'')+'</div></article>';
+ const portal=escape(task.portal);
+ return '<article data-task-end="'+taskEnd(task)+'" class="proof-card">'+
+  '<div class="proof-top"><span>'+socialLogo(task.portal)+portal+' task</span>'+(expires?'<time title="India Standard Time">'+proofIcon('clock')+' Expires '+expires+'</time>':'')+'</div>'+
+  '<h3>'+escape(task.title)+'</h3><p class="proof-description">Leave a comment on the assigned '+portal+' post. '+task.comments_per_id+' comment'+(task.comments_per_id===1?'':'s')+' per username.</p>'+
+  '<div class="proof-stats"><span>'+proofIcon('wallet')+'<b>'+salaryMoney((task.effective_pay_paise??250)/100)+'</b> per approval</span>'+
+  '<strong title="'+submissions.length+' of '+task.submission_limit+' used">'+remaining+' submission'+(remaining===1?'':'s')+' left</strong></div>'+
+  '<h4><span>1</span>Complete the task</h4>'+instructions+
+  '<a class="proof-post" href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer">'+socialLogo(task.portal)+'Open '+portal+' post'+proofIcon('open')+'</a>'+
+  '<h4><span>2</span>Submit your proof</h4>'+submit+(submissions.length?history:'')+'</article>';
 }
 function urgentTasks(){
  const urgent=state.tasks.filter(task=>task.urgent_deadline).sort((a,b)=>a.urgent_deadline.localeCompare(b.urgent_deadline));
@@ -965,6 +990,34 @@ function teamGroupsPanel(){
  const groups=(state.teamGroups||[]).map(group=>'<details class="team-group-item"><summary><strong>'+escape(group.name)+'</strong><span>'+group.members.filter(id=>active.has(id)).length+' active</span></summary>'+teamGroupEditor(group,index)+form('deleteTeamGroup','<input type="hidden" name="groupId" value="'+group.id+'">','Delete group')+'</details>').join('');
  return panel('Team groups','<p>Each member can belong to one team. Changing teams keeps existing project and task assignments in place.</p>'+unassigned+'<details class="team-group-create"><summary>Create a group</summary>'+teamGroupEditor(null,index)+'</details><div class="team-group-list">'+(groups||empty('No groups yet.'))+'</div>');
 }
+let socialSearch='';
+function instagramRows(){
+ const query=socialSearch.trim().toLowerCase();
+ const groups=membershipIndex();
+ const rows=[];
+ let count=0;
+ for(const member of state.members){
+  const match=[member.name,member.email,'#'+member.id].some(value=>String(value||'').toLowerCase().includes(query));
+  const handles=(member.instagram||[]).map(value=>value.replace(/^@+/,'')).filter(handle=>match||('@'+handle).toLowerCase().includes(query));
+  if(!match&&!handles.length)continue;
+  count+=handles.length;
+  const teams=groups.get(member.id).map(group=>group.name).join(', ')||'Unassigned';
+  for(const handle of handles.length?handles:[null]){
+   let profile='<span class="missing-handle">Not provided</span>';
+   if(handle){
+    const label=escape('@'+handle);
+    profile=/^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,29}$/.test(handle)?
+     '<a href="https://www.instagram.com/'+handle+'/" target="_blank" rel="noopener noreferrer">'+label+'</a>':label;
+   }
+   rows.push('<tr><th scope="row">'+memberIdentity(member)+(member.active?'':' <small>Inactive</small>')+'</th><td>'+escape(teams)+'</td><td>'+profile+'</td></tr>');
+  }
+ }
+ if(!rows.length)return empty(query?'No members or handles match your search.':'No members yet.');
+ return '<p role="status">'+count+' Instagram '+(count===1?'handle':'handles')+'</p><div class="table-scroll"><table class="workspace-table instagram-table" aria-label="Member Instagram accounts"><thead><tr><th>Member</th><th>Team</th><th>Instagram handle</th></tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
+}
+function socialAccounts(){
+ return panel('Instagram accounts','<label class="social-search">Search members or handles<input type="search" id="social-search" placeholder="Name, email or @handle" value="'+escape(socialSearch)+'"></label><div id="instagram-results">'+instagramRows()+'</div>');
+}
 function team(){
  const existing=state.members.filter(member=>!member.email);
  const email=input('Google email','email','type="email" maxlength="254"');
@@ -1147,7 +1200,8 @@ function projectSubmissions(){
   const tasks=(state.engagementTasks||[]).filter(task=>task.campaign===project.id&&!task.urgent_deadline);
   const active=tasks.filter(task=>taskWindowOpen(task,project));
   const taskList=active.length?'<div class="engagement-task-grid">'+active.map(engagementTaskCard).join('')+'</div>':empty('No active tasks for this project. Find past work in Submission history.');
-  return '<section class="submission-desk"><header class="desk-context">'+picker+projectDates(project)+'</header>'+taskList+'</section>';
+  const dates=project.start_date&&project.end_date?'<p>'+proofIcon('calendar')+proofDate(project.start_date)+' &ndash; '+proofDate(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':projectDates(project);
+  return '<section class="submission-desk proof-desk"><div class="proof-project">'+picker.replace('<label>Project','<label>Select project')+dates+'</div>'+taskList+'</section>';
  }
  const tasks=new Map(state.tasks.filter(task=>task.campaign===project.id && !task.urgent_deadline).map(task=>[task.id,task]));
  const portals=project.platform_plan?Object.keys(project.remaining).filter(p=>project.remaining[p]>0):[...new Set([...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).map(task=>task.portal))].sort();
@@ -1211,6 +1265,7 @@ const navigationPaths={
  Submissions:'M10 13l4-4 M8 10l-3 3a4 4 0 0 0 6 6l3-3 M10 8l3-3a4 4 0 0 1 6 6l-3 3'
 };
 function navigationIcon(item){
+ if(item==='Social Accounts')return socialLogo('Instagram').replace('class="social-logo"','width="18" height="18"');
  const path=navigationPaths[item]||navigationPaths.Projects;
  return '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
 }
@@ -1244,7 +1299,7 @@ document.addEventListener('keydown',event=>{
 });
 function render() {
  const admin=state.user.role==='admin';
- const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',[...state.tasks.filter(t=>t.urgent_deadline),...(state.engagementTasks||[]).filter(t=>t.urgent_deadline)].map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(taskExpiry(t))+' &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Team':team,'Email':()=>'<div id="team-mail"></div>','Salary':adminSalary,'Finance':()=>'<div id="project-finance"></div>'} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Submission history':submissionHistory,'Urgent tasks':urgentTasks,'Salary':salary,'Profile':()=>'<div id="profile-page"></div>'};
+ const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',[...state.tasks.filter(t=>t.urgent_deadline),...(state.engagementTasks||[]).filter(t=>t.urgent_deadline)].map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(taskExpiry(t))+' &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Team':team,'Social Accounts':socialAccounts,'Email':()=>'<div id="team-mail"></div>','Salary':adminSalary,'Finance':()=>'<div id="project-finance"></div>'} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Submission history':submissionHistory,'Urgent tasks':urgentTasks,'Salary':salary,'Profile':()=>'<div id="profile-page"></div>'};
  const items=Object.keys(views);
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';
@@ -1320,6 +1375,13 @@ async function refreshWorkspace(){
 }
 app.addEventListener('input',event=>{
  if(event.target.form)event.target.form.dataset.edited='true';
+ if(event.target.name==='screenshotFile'){
+  event.target.closest('.proof-upload').querySelector('strong').textContent=event.target.files[0]?.name||'Upload screenshot';
+ }
+ if(event.target.id==='social-search'){
+  socialSearch=event.target.value;
+  document.querySelector('#instagram-results').innerHTML=instagramRows();
+ }
  if(event.target.id==='team-search'||event.target.id==='directory-group'){
   if(event.target.id==='team-search')teamSearch=event.target.value;
   else directoryGroup=event.target.value;

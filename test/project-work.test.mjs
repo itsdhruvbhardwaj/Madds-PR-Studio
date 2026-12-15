@@ -482,3 +482,17 @@ test('team membership is exclusive and released on removal or deletion',async t=
  await call(1,'teamGroup',{groupId:alpha.id,name:'Alpha',members:[3]});
  await call(1,'teamGroup',{name:'Gamma',members:[2]});
 });
+
+test('only admins see the member directory with Instagram handles',async t=>{
+ const {call}=await setup(t);
+ await call(2,'saveProfile',{mobile:'',accounts:[
+  {platform:'Instagram',username:'@first'},{platform:'Instagram',username:'second'},
+  {platform:'Facebook',username:'other'}
+ ]});
+ const admin=await call(1,'state');
+ const member=admin.members.find(m=>m.id===2);
+ assert.deepEqual(member.instagram,['@first','second']);
+ assert.equal(member.social_accounts,undefined);
+ assert.deepEqual(admin.members.find(m=>m.id===3).instagram,[]);
+ assert.deepEqual((await call(3,'state')).members,[]);
+});
