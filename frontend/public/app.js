@@ -32,7 +32,34 @@ let pending = false;
 let projectId = '';
 let historyPage=0;
 
-async function request(path, data, signal) {
+// A modal covers existing dialogs too. Share it across overlapping foreground operations.
+let loadingCount=0,loadingDialog;
+function beginLoading(label='Loading…'){
+ if(!loadingDialog){
+  loadingDialog=document.createElement('dialog');
+  loadingDialog.className='workspace-loading';
+  loadingDialog.setAttribute('aria-label','Loading');
+  loadingDialog.innerHTML='<div class="madds-loader" aria-hidden="true"><div class="madds-mark"></div><div class="madds-bar"><i></i></div></div>';
+  loadingDialog.oncancel=event=>event.preventDefault();
+  document.body.append(loadingDialog);
+ }
+ if(++loadingCount===1){
+  loadingDialog.setAttribute('aria-label',label);
+  loadingDialog.firstElementChild.classList.toggle('on-light',document.documentElement.dataset.theme!=='dark');
+  loadingDialog.showModal();
+ }
+ return ()=>{if(--loadingCount===0)loadingDialog.close();};
+}
+async function withLoading(work,label){
+ const finish=beginLoading(label);
+ try{return await work();}finally{finish();}
+}
+function request(path,data,signal){
+ const send=()=>sendRequest(path,data,signal);
+ if(path==='revision'||path==='saveDraft')return send();
+ return withLoading(send,['editEngagement','submitEngagement'].includes(path)?'Checking proof…':undefined);
+}
+async function sendRequest(path, data, signal) {
  const headers = {Accept:'application/json'};
  if(selectedRole)headers['X-PR-Portal']=selectedRole;
  const multipart=data instanceof FormData;
@@ -158,10 +185,10 @@ async function login(reason='') {
  try {
   const {firebase}=await request('firebase-config');
   if(!firebase){status.textContent='Google sign-in is awaiting Firebase configuration.';return;}
-  const [{initializeApp,getApps},{getAuth,GoogleAuthProvider,signInWithPopup,signOut}]=await Promise.all([
+  const [{initializeApp,getApps},{getAuth,GoogleAuthProvider,signInWithPopup,signOut}]=await withLoading(()=>Promise.all([
    import('https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js'),
    import('https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js'),
-  ]);
+  ]));
   const auth=getAuth(getApps()[0]??initializeApp(firebase));
   const provider=new GoogleAuthProvider();
   provider.setCustomParameters({prompt:'select_account'});
@@ -169,6 +196,7 @@ async function login(reason='') {
   button.disabled=false;
   button.addEventListener('click',async ()=>{
    button.disabled=true;
+   const finish=beginLoading('Signing in...');
    status.textContent='Waiting for Google sign-in…';
    try {
     const {user}=await signInWithPopup(auth,provider);
@@ -178,7 +206,7 @@ async function login(reason='') {
     await load();
    } catch(error){
     status.textContent=googleError(error);
-   } finally {button.disabled=false;}
+   } finally {finish();button.disabled=false;}
   });
  } catch(error){status.textContent='Google sign-in could not load. '+error.message;}
 }
@@ -396,7 +424,7 @@ function engagementEntry(task,prior=null){
   fields=picker;
  }
  if(engagementMode(task)==='both')fields+=input('Published comment link','link','type="url" maxlength="1800" placeholder="https://" value="'+escape(prior?.link||prior?.evidence||'')+'"');
- const keepImage=prior?.comment_text&&['both','screenshot'].includes(prior.format);
+ const keepImage=prior?.status!=='Rejected'&&prior?.comment_text&&['both','screenshot'].includes(prior.format);
  fields+='<label class="comment-image">Screenshot proof<span class="proof-upload">'+proofIcon('upload')+
   '<span><strong>Upload screenshot</strong><small>PNG, JPG or WebP &middot; Max 2 MB</small></span>'+
   '<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp" '+(keepImage?'':'required')+'></span></label>'+
@@ -471,8 +499,12 @@ function engagementTaskCard(task){
  const history=submissions.length?'<details class="submission-history"><summary><strong>Submission history</strong><span class="history-count">'+submissions.length+'</span><span class="history-hint">'+submissions.filter(x=>x.status==='Approved').length+' approved</span></summary><div class="proof-list">'+records+'</div></details>':'<p class="no-proof">No submissions yet. Submit the required proof below.</p>';
  const project=state.campaigns.find(item=>item.id===task.campaign);
  const remaining=Math.max(0,task.submission_limit-submissions.length);
- const canSubmit=!project?.stopped&&remaining>0&&taskWindowOpen(task,project);
- const submissionForm=canSubmit?engagementEntry(task):'<p class="task-limit-message">'+(project?.stopped?'This campaign is stopped.':!taskWindowOpen(task,project)?'The submission window for this task has ended.':'Submission limit reached for this task.')+'</p>';
+ const open=!project?.stopped&&taskWindowOpen(task,project);
+ const canSubmit=open&&remaining>0;
+ const rejected=open?submissions.filter(item=>item.status==='Rejected'):[];
+ const retries=rejected.map(item=>'<details class="proof-retry"><summary>Resubmit rejected proof'+(item.username?' &middot; '+escape(item.username):'')+' (#'+item.id+')</summary>'+
+  (item.feedback?'<p><strong>Feedback</strong> '+escape(item.feedback)+'</p>':'')+engagementEntry(task,item)+'</details>').join('');
+ const submissionForm=canSubmit?engagementEntry(task):retries?'':'<p class="task-limit-message">'+(project?.stopped?'This campaign is stopped.':!taskWindowOpen(task,project)?'The submission window for this task has ended.':'Submission limit reached for this task.')+'</p>';
  const instructions=task.instructions?'<p class="proof-instructions">'+escape(task.instructions)+'</p>':'';
  const expires=task.expires_at||task.urgent_deadline?proofDate(taskEnd(task),true):(task.end_date||task.due?proofDate(task.end_date||task.due):'');
  const submit=submissions.length?(canSubmit?'<details class="engagement-another"><summary><span aria-hidden="true">+</span> Submit another for this post</summary>'+submissionForm+'</details>':submissionForm):'<div class="first-proof">'+submissionForm+'</div>';
@@ -481,10 +513,10 @@ function engagementTaskCard(task){
   '<div class="proof-top"><span>'+socialLogo(task.portal)+portal+' task</span>'+(expires?'<time title="India Standard Time">'+proofIcon('clock')+' Expires '+expires+'</time>':'')+'</div>'+
   '<h3>'+escape(task.title)+'</h3><p class="proof-description">Leave a comment on the assigned '+portal+' post. '+task.comments_per_id+' comment'+(task.comments_per_id===1?'':'s')+' per username.</p>'+
   '<div class="proof-stats"><span>'+proofIcon('wallet')+'<b>'+salaryMoney((task.effective_pay_paise??250)/100)+'</b> per approval</span>'+
-  '<strong title="'+submissions.length+' of '+task.submission_limit+' used">'+remaining+' submission'+(remaining===1?'':'s')+' left</strong></div>'+
+  '<strong title="'+submissions.length+' of '+task.submission_limit+' used">'+(!remaining&&retries?'Retry available':remaining+' submission'+(remaining===1?'':'s')+' left')+'</strong></div>'+
   '<h4><span>1</span>Complete the task</h4>'+instructions+
   '<a class="proof-post" href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer">'+socialLogo(task.portal)+'Open '+portal+' post'+proofIcon('open')+'</a>'+
-  '<h4><span>2</span>Submit your proof</h4>'+submit+(submissions.length?history:'')+'</article>';
+  '<h4><span>2</span>Submit your proof</h4>'+retries+submit+(submissions.length?history:'')+'</article>';
 }
 function urgentTasks(){
  const urgent=state.tasks.filter(task=>task.urgent_deadline).sort((a,b)=>a.urgent_deadline.localeCompare(b.urgent_deadline));
@@ -495,7 +527,8 @@ function urgentTasks(){
   return panel(escape(project.title),tasks.map(task=>{
    const deadline=escape(taskExpiry(task));
    const open=['Assigned','Changes requested'].includes(task.status);
-   const entry=open?form('submit','<input type="hidden" name="task" value="'+task.id+'">'+input('Published link','link','type="url" maxlength="1800" placeholder="https://"'),'Submit link'):'';
+   const retry=task.status==='Rejected'&&!project.stopped?state.submissions.filter(row=>row.task===task.id).sort((a,b)=>b.id-a.id)[0]:null;
+   const entry=retry?form('editLink','<input type="hidden" name="submission" value="'+retry.id+'">'+input('Published link','link','type="url" maxlength="1800" value="'+escape(retry.link)+'"'),'Resubmit for review'):open?form('submit','<input type="hidden" name="task" value="'+task.id+'">'+input('Published link','link','type="url" maxlength="1800" placeholder="https://"'),'Submit link'):'';
    return '<article class="task" data-task-end="'+taskEnd(task)+'"><div class="task-top"><strong>Deadline &middot; '+deadline+'</strong>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+escape(task.portal)+'</p>'+history(task,false)+entry+'</article>';
   }).join('')+posts.map(task=>engagementTaskCard(task)).join(''));
  }).join('');
@@ -926,7 +959,7 @@ let teamPage=0;
 async function openProfile(root,memberId){
  if(!memberId)root.textContent='Loading profile...';
  try{
-  const {showProfile}=await import('./member-profile.js');
+  const {showProfile}=await withLoading(()=>import('./member-profile.js'));
   if(root.isConnected&&tab===(memberId?'Team':'Profile'))await showProfile(root,memberId,request,escape,socialLogo,flash);
  }catch(error){
   if(error.status===401){await login();return;}
@@ -1213,7 +1246,7 @@ function projectSubmissions(){
  for(const item of submissions)latestByTask.set(item.task,Math.max(latestByTask.get(item.task)??0,item.id));
  const offset=historyPage*10;
  const rows=submissions.slice(offset,offset+10).map(item=>{
-  const revision=item.status==='Changes requested';
+  const revision=item.status==='Changes requested'||(item.status==='Rejected'&&!project.stopped&&taskWindowOpen(tasks.get(item.task),project));
   const editable=(revision||item.status==='Submitted')&&latestByTask.get(item.task)===item.id&&tasks.get(item.task).status===item.status;
   const edit=editable?'<details><summary>'+(revision?'Edit and resubmit':'Edit link')+'</summary>'+form('editLink','<input type="hidden" name="submission" value="'+item.id+'">'+input('Published link','link','type="url" maxlength="1800" value="'+escape(item.link)+'"'),revision?'Resubmit for review':'Save link')+'</details>':'';
   return '<tr><td>'+escape(tasks.get(item.task).portal)+'</td><td><a target="_blank" rel="noopener noreferrer" href="'+escape(item.link)+'">Open link</a></td><td>'+badge(item.status)+'</td><td>'+ (item.feedback?escape(item.feedback):'&mdash;')+'</td><td>'+edit+'</td></tr>';
@@ -1312,14 +1345,14 @@ function render() {
  if(admin&&tab==='Finance'){
   const root=app.querySelector('#project-finance');
   root.textContent='Loading finance...';
-  import('./finance.js').then(({mountFinance})=>{
+  withLoading(()=>import('./finance.js')).then(({mountFinance})=>{
    if(root.isConnected)return mountFinance(root,state,{request,escape,dateField,displayDate,salaryMoney,login,flash});
   }).catch(()=>{root.textContent='Could not load Finance. Refresh the page and try again.';});
  }
  if(admin&&tab==='Email'){
   const root=app.querySelector('#team-mail');
   root.textContent='Loading email…';
-  import('./team-mail.js').then(({mountMail})=>{
+  withLoading(()=>import('./team-mail.js')).then(({mountMail})=>{
    if(root.isConnected)return mountMail(root,state,request,escape,flash);
   }).catch(()=>{root.textContent='Email could not load. Refresh the page or check the server version.';});
  }
@@ -1364,7 +1397,7 @@ async function refreshWorkspace(){
   const update=await request('revision');
   if(update.version===previous.version && update.today===previous.today)return;
   if(previous!==state||editingWorkspace())return;
-  const latest=await request('state');
+  const latest=await sendRequest('state');
   if(previous!==state||document.hidden||editingWorkspace())return;
   state=latest;
   setWorkspaceTime(state);
@@ -1393,7 +1426,8 @@ document.addEventListener('visibilitychange',refreshWorkspace);
 window.addEventListener('focus',refreshWorkspace);
 setInterval(refreshWorkspace,10000);
 // Retry only the initial read. Never replay a submission, payment, or login.
-async function openWorkspace(){
+function openWorkspace(){return withLoading(readWorkspace,"Opening workspace…");}
+async function readWorkspace(){
  const signal=AbortSignal.timeout(90_000);
  const waiting=setTimeout(()=>{
   app.innerHTML='<section class="login panel" role="status"><h1>Madds Socials</h1><p>Opening your workspace…</p><p class="muted">After a break, this can take about a minute. Your workspace will open automatically.</p></section>';
@@ -1443,6 +1477,7 @@ document.addEventListener('click',async event=>{
  if(target.dataset.teamPage){teamPage+=Number(target.dataset.teamPage);document.querySelector('#team-results').innerHTML=directoryRows();return;}
  if(target.dataset.report||target.hasAttribute('data-salary-sheet')||target.hasAttribute('data-member-report')){
   target.disabled=true;target.setAttribute('aria-busy','true');
+  const finish=beginLoading('Preparing report…');
   try{
    const project=state.campaigns.find(p=>String(p.id)===target.dataset.report);
    const memberReport=target.hasAttribute('data-member-report');
@@ -1457,7 +1492,7 @@ document.addEventListener('click',async event=>{
    document.body.append(link);link.click();link.remove();
    setTimeout(()=>URL.revokeObjectURL(url),60000);
   }catch(error){message(error.message);}
-  finally{target.disabled=false;target.removeAttribute('aria-busy');}
+  finally{finish();target.disabled=false;target.removeAttribute('aria-busy');}
   return;
  }
 
@@ -1648,7 +1683,7 @@ app.addEventListener('submit',async event=>{
 });
 load();
 
-request('firebase-config').then(({temporaryPreview})=>{
+sendRequest('firebase-config').then(({temporaryPreview})=>{
  if(!temporaryPreview)return;
  const banner=document.createElement('p');
  banner.className='preview-banner';

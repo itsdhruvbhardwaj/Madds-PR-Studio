@@ -254,7 +254,7 @@ async function engagementProof(task,data,identity,previous){
   canonicalize(link,task.portal);
  }
  const newImage=data.screenshot||(typeof data.evidence==='string'&&data.evidence.startsWith('data:image/')?data.evidence:'');
- if(!newImage&&previous?.cloud_id&&previous.comment_text&&previous.account_key===identity.key){
+ if(!newImage&&previous?.status!=='Rejected'&&previous?.cloud_id&&previous.comment_text&&previous.account_key===identity.key){
   return {format:mode,evidence:previous.evidence,evidenceHash:previous.image_hash,link,cloudId:previous.cloud_id,imageHash:previous.image_hash,comment:previous.comment_text};
  }
  if(!newImage&&previous)fail('Upload a screenshot showing your username and full comment so we can check this proof.',422);
@@ -590,7 +590,7 @@ async function saveEngagementTask(data,taskKey=null,urgent=false){
 async function checkComment(data,user,editing){
  const prior=editing?await get('SELECT s.* FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE s.id=? AND t.member=? AND t.deleted=0',Number(data.submission),user.id):null;
  if(editing&&!prior)fail('Task submission unavailable.',404);
- if(editing&&!['Submitted','Changes requested'].includes(prior.status))fail('This task submission is no longer editable.',409);
+ if(editing&&!['Submitted','Changes requested','Rejected'].includes(prior.status))fail('This task submission is no longer editable.',409);
  // Keep these checks in one round trip, including when rechecking under the write lock.
  const task=await get(`SELECT t.*,c.stopped,c.start_date AS project_start,c.end_date AS project_end,u.social_accounts,
   EXISTS(SELECT 1 FROM project_members m WHERE m.campaign=t.campaign AND m.member=t.member) AS assigned,
@@ -608,7 +608,7 @@ async function checkComment(data,user,editing){
  const identity=commentIdentity(task,data.username,prior);
  if(!editing&&Number(task.submissions_used)>=task.submission_limit)fail('You have used all submissions for this task.',409);
  const uploadTask=data.preparedProof?.task;
- if(uploadTask&&(identity.key!==data.preparedProof.accountKey||prior?.image_hash!==data.preparedProof.previousHash)){
+ if(uploadTask&&(identity.key!==data.preparedProof.accountKey||prior?.status!==data.preparedProof.previousStatus||prior?.image_hash!==data.preparedProof.previousHash)){
   fail('The account or proof changed during verification. Refresh and check your submission.',409);
  }
  if(uploadTask&&(task.task_key!==uploadTask.task_key||task.portal!==uploadTask.portal||task.target_url!==uploadTask.target_url||proofMode(task)!==proofMode(uploadTask))){
@@ -904,17 +904,23 @@ const mutations = {
   await mutations.submit({task:task.id,link:data.link},user);
  },
  async editLink(data,user) {
-  const submission=await get('SELECT s.id,s.task,s.status,t.status AS task_status,t.portal,t.urgent_deadline,t.expires_at FROM submissions s JOIN tasks t ON t.id=s.task WHERE s.id=? AND t.member=?',Number(data.submission),user.id);
+  const submission=await get('SELECT s.id,s.task,s.status,t.status AS task_status,t.portal,t.campaign,t.urgent_deadline,t.expires_at FROM submissions s JOIN tasks t ON t.id=s.task WHERE s.id=? AND t.member=?',Number(data.submission),user.id);
   if(!submission)fail('Submission unavailable.',404);
   if(expired(submission))fail('This task has expired.',409);
-  if(!['Submitted','Changes requested'].includes(submission.status)||submission.task_status!==submission.status)fail('This submission is no longer editable.',409);
+  if(!['Submitted','Changes requested','Rejected'].includes(submission.status)||submission.task_status!==submission.status)fail('This submission is no longer editable.',409);
   const latest=await get('SELECT id FROM submissions WHERE task=? ORDER BY id DESC LIMIT 1',submission.task);
+  if(submission.status==='Rejected'){
+   const project=await get('SELECT c.stopped,c.start_date,c.end_date FROM campaigns c JOIN project_members m ON m.campaign=c.id WHERE c.id=? AND m.member=?',submission.campaign,user.id);
+   if(!project||project.stopped||project.start_date>indiaDay()||(project.end_date&&project.end_date<indiaDay()))fail('This project is no longer open for submissions.',409);
+   const plan=await durationAllocation(submission.campaign,user.id);
+   if(!submission.urgent_deadline&&plan&&plan.occupied>=plan.share)fail('You have submitted your full project allocation.',409);
+  }
   if(latest.id!==submission.id)fail('A newer submission already exists for this assignment.',409);
   const link=field(data.link,'Live URL',1800);
   const canonical=canonicalize(link,submission.portal);
   await checkDuplicate(canonical,submission.id);
   await run("UPDATE submissions SET link=?,canonical=?,status='Submitted',feedback='' WHERE id=?",link,canonical,submission.id);
-  if(submission.status==='Changes requested')await run("UPDATE tasks SET status='Submitted' WHERE id=?",submission.task);
+  if(submission.status!=='Submitted')await run("UPDATE tasks SET status='Submitted' WHERE id=?",submission.task);
  },
  async saveDraft(data,user){
   const project=Number(data.project);
@@ -959,7 +965,7 @@ const mutations = {
  },
 };
 const files = {
- '/': ['index.html','text/html'], '/team': ['index.html','text/html'], '/admin': ['index.html','text/html'], '/app.js':['app.js','text/javascript'], '/team-mail.js':['team-mail.js','text/javascript'], '/member-profile.js':['member-profile.js','text/javascript'], '/finance.js':['finance.js','text/javascript'], '/style.css':['style.css','text/css'], '/headername.webp':['headername.webp','image/webp'], '/instagram.png':['instagram.png','image/png'], '/Icon5.webp':['Icon5.webp','image/webp'], '/icon-192.png':['icon-192.png','image/png'], '/icon-512.png':['icon-512.png','image/png'], '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'], '/service-worker.js':['service-worker.js','text/javascript']
+ '/': ['index.html','text/html'], '/team': ['index.html','text/html'], '/admin': ['index.html','text/html'], '/app.js':['app.js','text/javascript'], '/team-mail.js':['team-mail.js','text/javascript'], '/member-profile.js':['member-profile.js','text/javascript'], '/finance.js':['finance.js','text/javascript'], '/style.css':['style.css','text/css'], '/madds-loader.css':['madds-loader.css','text/css'], '/madds-logo.png':['madds-logo.png','image/png'], '/headername.webp':['headername.webp','image/webp'], '/instagram.png':['instagram.png','image/png'], '/Icon5.webp':['Icon5.webp','image/webp'], '/icon-192.png':['icon-192.png','image/png'], '/icon-512.png':['icon-512.png','image/png'], '/manifest.webmanifest':['manifest.webmanifest','application/manifest+json'], '/service-worker.js':['service-worker.js','text/javascript']
 };
 // Change the worker URL's contents whenever a public asset changes, so a cached
 // interface cannot pin users to an old build. Only public files go into the hash.
@@ -1201,7 +1207,7 @@ const server = createServer(async (req,res) => {
     if(!current)fail('Your session ended. Sign in again.',401);
     const {task,prior,identity}=await checkComment(data,current,action==='editEngagement');
     const proof=await engagementProof(task,data,identity,prior);
-    data.preparedProof={...proof,task,accountKey:identity.key,previousHash:prior?.image_hash};
+    data.preparedProof={...proof,task,accountKey:identity.key,previousStatus:prior?.status,previousHash:prior?.image_hash};
    }
    result = await db.transaction(async ()=>{
    const current=await findSessionUser();

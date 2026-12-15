@@ -496,3 +496,25 @@ test('only admins see the member directory with Instagram handles',async t=>{
  assert.deepEqual(admin.members.find(m=>m.id===3).instagram,[]);
  assert.deepEqual((await call(3,'state')).members,[]);
 });
+
+test('rejected proof can be replaced within its slot only while open',async t=>{
+ const {call,db,today}=await setup(t);
+ await call(1,'engagementTask',{campaign:10,title:'Retry',portal:'Instagram',targetUrl:'https://www.instagram.com/p/retry/',startDate:today,endDate:today,submissionLimit:1,commentsPerId:1,members:[2]});
+ const task=db.prepare('SELECT id FROM engagement_tasks WHERE member=2').get().id;
+ await call(2,'saveProfile',{mobile:'',accounts:[{platform:'Instagram',username:'Demo'}]});
+ const {proof}=await call(2,'submitEngagement',{task,username:'Demo',screenshot:await screenshot('Demo')});
+ const submission=proof.id;
+ const reject=()=>call(1,'reviewEngagement',{submission,status:'Rejected',feedback:'Please correct the comment'});
+ await reject();
+ await call(2,'editEngagement',{submission},422);
+ await call(3,'editEngagement',{submission},404);
+ const retry={submission,screenshot:await screenshot('Demo','Great work!')};
+ const result=await call(2,'editEngagement',retry);
+ assert.equal(result.proof.status,'Submitted');
+ assert.equal(result.proof.feedback,'');
+ assert.equal(result.accountUsage,1);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM engagement_submissions').get().n,1);
+ await reject();
+ db.prepare("UPDATE engagement_tasks SET expires_at='2020-01-01T00:00:00Z' WHERE id=?").run(task);
+ await call(2,'editEngagement',retry,409);
+});

@@ -52,19 +52,17 @@ export async function showProfile(root, memberId, request, escape, socialLogo, f
   <section class="panel">
    <h2>Contact</h2>
    <div class="profile-contact">${identity}
-    <label>Mobile number
+    <label>Mobile number (optional)
      <input name="mobile" type="tel" autocomplete="tel" maxlength="32" placeholder="+91 98765 43210">
     </label>
    </div>
    <p class="profile-hint">Only you and workspace admins can see your mobile number and social accounts.</p>
   </section>
   <section class="panel">
-   <div class="profile-heading">
-    <h2>Social accounts</h2>
-    <button type="button" class="secondary profile-add">${addIcon} Add account</button>
-   </div>
+   <h2>Social accounts</h2>
+   <p class="profile-hint">Choose a platform to add a username. You can add more than one account.</p>
+   <div class="profile-platforms">${profile.platforms.map(platform=>`<button type="button" class="secondary profile-add" data-platform="${escape(platform)}">${socialLogo(platform)}${platform==='X / Twitter'?'Twitter (X)':escape(platform)}${addIcon}</button>`).join('')}</div>
    <div class="profile-accounts"></div>
-   <p class="profile-empty">Add a username and an optional profile link for each account you use.</p>
   </section>
   <div class="profile-footer">
    <p role="status"></p>
@@ -74,16 +72,17 @@ export async function showProfile(root, memberId, request, escape, socialLogo, f
  </form>`;
  const form = root.querySelector('form');
  const list = form.querySelector('.profile-accounts');
- const add = form.querySelector('.profile-add');
+ const add = form.querySelector('.profile-platforms');
  const discard = form.querySelector('.profile-discard');
  const submit = form.querySelector('[type="submit"]');
  const status = form.querySelector('[role="status"]');
- function row(account={}) {
-  const options = profile.platforms.map(name=>`<option ${name===account.platform?'selected':''}>${escape(name)}</option>`).join('');
-  return `<div class="profile-account">
-   <label>Platform<select name="platform" required><option value="">Choose platform</option>${options}</select></label>
-   <label>Username<input name="username" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="100" placeholder="@username" value="${escape(account.username)}"></label>
-   <label class="profile-url">Profile URL (optional)<input name="url" type="url" autocomplete="off" maxlength="2048" placeholder="https://" value="${escape(account.url)}"></label>
+ function row(account) {
+  return `<div class="profile-account" data-network="${escape(account.platform)}">
+   <div class="profile-network">${socialLogo(account.platform)}${escape(account.platform)}</div>
+   <label>Username<input name="username" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="100" placeholder="@username" value="${escape(account.username||'')}"></label>
+   <details class="profile-url" ${account.url?'open':''}><summary>Profile link (optional)</summary>
+    <input name="url" aria-label="Profile link" type="url" autocomplete="off" maxlength="2048" placeholder="https://" value="${escape(account.url||'')}">
+   </details>
    <button type="button" class="secondary profile-icon" title="Remove account" data-remove-account>${removeIcon}</button>
   </div>`;
  }
@@ -112,11 +111,13 @@ export async function showProfile(root, memberId, request, escape, socialLogo, f
  reset();
  form.addEventListener('input',markEdited);
  discard.onclick=()=>{ reset(); form.elements.mobile.focus(); };
- add.onclick=()=>{
-  list.insertAdjacentHTML('beforeend',row());
+ add.onclick=event=>{
+  const button=event.target.closest('[data-platform]');
+  if(!button)return;
+  list.insertAdjacentHTML('afterbegin',row({platform:button.dataset.platform}));
   numberAccounts();
   markEdited();
-  list.lastElementChild.querySelector('select').focus();
+  list.firstElementChild.querySelector('input').focus();
  };
  list.onclick=event=>{
   const remove = event.target.closest('[data-remove-account]');
@@ -126,14 +127,14 @@ export async function showProfile(root, memberId, request, escape, socialLogo, f
   item.remove();
   numberAccounts();
   markEdited();
-  (next?.querySelector('select') || add).focus();
+  (next?.querySelector('input') || add.querySelector('button')).focus();
  };
  form.onsubmit=async event=>{
   event.preventDefault();
   event.stopPropagation();
   if (submit.disabled) return;
   const accounts = Array.from(list.children,item=>({
-   platform:item.querySelector('select').value,
+   platform:item.dataset.network,
    username:item.querySelector('[name="username"]').value,
    url:item.querySelector('[name="url"]').value
   }));

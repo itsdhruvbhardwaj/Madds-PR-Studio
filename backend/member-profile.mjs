@@ -18,7 +18,7 @@ export async function readProfile(db, viewer, member) {
  if (!row) fail('Team member unavailable.',404);
  const {social_accounts, ...identity} = row;
  return {...identity, mobile:row.mobile||'', accounts:JSON.parse(social_accounts||'[]'),
-  platforms:viewer.role==='team'?platforms:undefined};
+  platforms:viewer.role==='team'?['Instagram','X / Twitter','YouTube']:undefined};
 }
 
 function profileUrl(value, label) {

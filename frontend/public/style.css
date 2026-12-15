@@ -1154,3 +1154,39 @@ body.team-theme .proof-desk{display:grid;gap:1rem}
 .proof-card .proof-stats span{white-space:nowrap}
 .proof-card .proof-top time{white-space:nowrap}
 .proof-desk .engagement-task-grid{align-items:start}
+
+/* Review and retry states */
+.proof-card .proof-retry{border:1px solid var(--edge);border-radius:.75rem;margin:.75rem 0;padding:.8rem;background:var(--wash)}
+.proof-retry summary{font-weight:650;color:var(--violet);cursor:pointer}
+.proof-retry p{white-space:pre-wrap;margin:.7rem 0;font-size:.9rem}
+.proof-retry form{padding-top:.6rem}
+html[data-theme=dark] body.team-theme .proof-card :is(.task-limit-message,.proof-feedback,.comment-unavailable,.comment-account){
+ background:#28253e;color:#e5defa;border:1px solid #51466c;border-radius:.65rem;padding:.75rem
+}
+html[data-theme=dark] body.team-theme .proof-stats strong{background:#143c38;color:#a1f2d4}
+html[data-theme=dark] body.team-theme .proof-card .proof-error{color:#ffb8c4}
+#profile-page .profile-form{max-width:52rem;margin-inline:auto}
+#profile-page .profile-hint{margin:.55rem 0;color:var(--muted)}
+.profile-platforms{display:flex;gap:.6rem;flex-wrap:wrap;margin-top:1rem}
+#profile-page .profile-platforms button{flex:1 1 9rem;min-height:2.8rem;white-space:nowrap;padding:.6rem}
+#profile-page .profile-platforms .social-logo{width:1.25rem;height:1.25rem}
+#profile-page .profile-account{grid-template-columns:minmax(8rem,.7fr) minmax(0,1.2fr) auto;align-items:center;gap:.6rem 1rem}
+#profile-page .profile-account .profile-icon{grid-area:1/3}
+#profile-page .profile-account .profile-url{grid-column:2;grid-row:2;min-width:0;font-size:.84rem}
+#profile-page .profile-url summary{cursor:pointer;color:var(--muted)}
+#profile-page .profile-url input{margin-top:.5rem;width:100%}
+#profile-page .profile-account label{grid-column:2;grid-row:1}
+@media(max-width:600px){
+ #profile-page .profile-account{grid-template-columns:minmax(0,1fr) auto}
+ #profile-page .profile-account .profile-icon{grid-area:1/2}
+ #profile-page .profile-account label{grid-column:1/-1;grid-row:2}
+ #profile-page .profile-account .profile-url{grid-column:1/-1;grid-row:3}
+ #profile-page .profile-platforms button{flex:1 1 28%;flex-direction:column;gap:.35rem;font-size:.8rem;padding:.5rem .2rem}
+ #profile-page .profile-add svg:last-child{display:none}
+}
+body:has(.workspace-loading[open]){overflow:hidden}
+body.team-theme dialog.workspace-loading{
+ position:fixed;inset:0;margin:0;padding:0;width:100%;height:100%;max-width:none;max-height:none;
+ border:0;border-radius:0;background:transparent;box-shadow:none;overflow:hidden
+}
+.workspace-loading::backdrop{background:transparent;backdrop-filter:none}

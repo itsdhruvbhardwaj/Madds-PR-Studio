@@ -1,0 +1,19 @@
+/* madds loader - needs madds-logo.png next to this file (or change the url below) */
+.madds-loader{--logo:url(madds-logo.png);--logo-w:min(62vw,420px);--ratio:920 / 344;--cycle:2.6s;--ghost:.18;
+ --ease:cubic-bezier(.65,0,.35,1);--blur:18px;--dim:rgba(0,0,0,.45);
+ position:fixed;inset:0;z-index:9999;display:grid;place-content:center;justify-items:center;gap:clamp(22px,5vh,38px);
+ background:var(--dim);-webkit-backdrop-filter:blur(var(--blur));backdrop-filter:blur(var(--blur));
+ transition:opacity .5s ease,visibility 0s linear .5s}
+.madds-loader.is-done{opacity:0;visibility:hidden;pointer-events:none}
+.madds-loader.on-light{--dim:rgba(255,255,255,.5)}
+.madds-loader.on-light .madds-mark,.madds-loader.on-light .madds-bar{filter:invert(1)}
+.madds-mark{position:relative;width:var(--logo-w);aspect-ratio:var(--ratio)}
+.madds-mark::before,.madds-mark::after{content:"";position:absolute;inset:0;background:var(--logo) center/contain no-repeat}
+.madds-mark::before{opacity:var(--ghost)}
+.madds-mark::after{-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 40%,transparent 58%);mask-image:linear-gradient(90deg,#000 0%,#000 40%,transparent 58%);
+ -webkit-mask-size:260% 100%;mask-size:260% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;animation:madds-reveal var(--cycle) var(--ease) infinite}
+@keyframes madds-reveal{0%{-webkit-mask-position:100% 0;mask-position:100% 0;opacity:1}58%,80%{-webkit-mask-position:0 0;mask-position:0 0;opacity:1}100%{-webkit-mask-position:0 0;mask-position:0 0;opacity:0}}
+.madds-bar{width:calc(var(--logo-w)*.5);height:2px;background:rgba(255,255,255,.18);border-radius:2px;overflow:hidden}
+.madds-bar i{display:block;height:100%;width:40%;background:#fff;animation:madds-slide var(--cycle) var(--ease) infinite}
+@keyframes madds-slide{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
+@media (prefers-reduced-motion:reduce){.madds-mark::before{opacity:1}.madds-mark::after{display:none}.madds-bar i{width:100%;animation:none}}
