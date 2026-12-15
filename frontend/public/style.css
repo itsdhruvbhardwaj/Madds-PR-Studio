@@ -266,7 +266,7 @@ body.team-theme .post-task-actions button[data-delete-task]:hover,body.team-them
 .team-theme .engagement-create input,.team-theme .engagement-create textarea,.team-theme .engagement-create select{background:white;color:#20253a}
 @media(max-width:740px){.engagement-review td{min-width:8rem}}
 /* Team groups */
-.roster-groups{display:grid;gap:.55rem;padding:.75rem .85rem;border:1px solid var(--line);border-radius:.7rem;background:#fcfaff}
+.roster-groups{display:grid;gap:.55rem;padding:.75rem .85rem;border:1px solid var(--line);border-radius:.7rem;background:var(--panel)}
 .roster-groups>strong{font-size:.9rem}
 .roster-groups>small,.group-help{font-size:.82rem;color:var(--muted);margin:0}
 .group-options{display:flex;flex-wrap:wrap;gap:.45rem}
@@ -279,7 +279,7 @@ body.team-theme .post-task-actions button[data-delete-task]:hover,body.team-them
 .team-group-list{display:grid;gap:.55rem;margin-top:.8rem}
 .team-group-item>summary{display:flex;justify-content:space-between;align-items:center;gap:.75rem}
 .team-group-item>summary span{color:var(--muted);font-size:.85rem;font-weight:500}
-.group-member-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:.4rem .8rem;max-height:15rem;overflow:auto}
+.group-member-list{display:grid;grid-template-columns:minmax(0,1fr);gap:.55rem;min-width:0}
 .group-member-list label{display:flex;align-items:center;gap:.45rem;font-size:.88rem}
 .group-member-list small{color:var(--muted)}
 .team-group-item form[data-action="deleteTeamGroup"] button{background:#fff;color:#96362e;border:1px solid #d5a7a3}
@@ -654,7 +654,7 @@ html[data-theme=dark] body.team-theme .member-project-status strong{color:#9ccff
 .project-toolbar>.project-actions>details{margin:0}
 .project-toolbar>.project-actions>details[open]{flex-basis:100%;order:2;padding:.8rem 1rem;border:1px solid var(--line);border-radius:.7rem}
 .project-toolbar>.project-actions>details[open]>summary{margin-bottom:.6rem}
-.project-toolbar>.project-actions>details[open] form{margin:0;max-width:42rem}
+.project-toolbar>.project-actions>details[open] form{margin:0;width:100%;max-width:none}
 .project-toolbar>.project-actions>form{display:block;margin:0}
 .project-toolbar>.project-actions>form>button{background:#a76332;border-color:#a76332}
 .project-card>.delete-project{margin-top:1rem;padding-top:.9rem;border-top:1px solid var(--line)}
@@ -1054,7 +1054,7 @@ html[data-theme=dark] #team-results .directory-actions{
 .task-recipients :is(.roster-person,.team-choices span){min-width:0;overflow-wrap:anywhere}
 .task-recipients .engagement-members label>small{max-width:6em;text-align:right}
 .task-recipients :is(.member-search input,.task-teams,.engagement-members){min-width:0;max-width:100%}
-.task-recipients .engagement-members{max-height:20rem;overflow:auto}
+.task-recipients .engagement-members{max-height:20rem;overflow:auto;grid-auto-rows:max-content;align-content:start}
 .team-theme .task-editor .task-recipients .engagement-members{max-height:10rem}
 
 /* Keep team options and member details aligned within the project form. */
@@ -1094,7 +1094,7 @@ html[data-theme=dark] #team-results .directory-actions{
 }
 .group-person input[type=checkbox]{min-width:0;margin:0;height:1rem}
 .group-person small{display:block;overflow-wrap:anywhere}
-.group-person:has(:disabled){background:var(--line);border-radius:.55rem;cursor:not-allowed!important}
+.group-person:has(:disabled){background:transparent;color:var(--muted);cursor:not-allowed!important}
 .unassigned-members{margin:1rem 0;padding:.8rem;border:1px solid var(--line);border-radius:.7rem}
 .unassigned-members summary{cursor:pointer;font-weight:600}
 .unassigned-members ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr));gap:.75rem;list-style:none;padding:0;max-height:13rem;overflow:auto;margin:.8rem 0 0}
@@ -1190,3 +1190,70 @@ body.team-theme dialog.workspace-loading{
  border:0;border-radius:0;background:transparent;box-shadow:none;overflow:hidden
 }
 .workspace-loading::backdrop{background:transparent;backdrop-filter:none}
+
+/* Admin project panels respond to available space beside the navigation rail. */
+.project-toolbar>.project-actions>details[open]{min-width:0;container-type:inline-size}
+.project-team .member-progress{border:1px solid var(--line);border-radius:.75rem;padding:.85rem 1rem;background:var(--panel);min-width:0}
+body.team-theme .project-team .member-progress>summary,body.team-theme details.unassigned-members>summary{
+ font:600 1rem/1.45 "Segoe UI",system-ui,sans-serif;color:inherit;letter-spacing:normal
+}
+.member-progress>summary span,.unassigned-members>summary span{font-size:.88rem;color:var(--muted);margin-left:.35rem}
+.member-progress>label{display:grid;gap:.35rem;margin:.9rem 0}
+.member-progress .table-scroll{max-height:52vh;overflow:auto}
+.member-progress thead th{position:sticky;top:0;z-index:1;background:var(--panel)}
+.engagement-create .post-fields{display:grid;gap:.8rem;align-content:start;min-width:0}
+.engagement-create .post-fields>*{min-width:0}
+.engagement-create .post-fields textarea{min-height:5rem}
+.project-toolbar .engagement-create form[data-action]{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:1rem}
+.project-toolbar .engagement-create .task-recipients{margin:0;gap:.55rem;border-radius:.8rem}
+.engagement-create .task-recipients .engagement-members{max-height:clamp(18rem,44vh,32rem)}
+@container (min-width: 49rem){
+ .project-toolbar .engagement-create form[data-action]{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:1rem 1.4rem}
+ .engagement-create form>button[type=submit]{grid-column:1/-1;justify-self:end;min-width:11rem}
+ .engagement-create .post-fields .task-field-pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.edit-setup .setup-team{display:grid;gap:.8rem;min-width:0;margin:.85rem 0}
+.edit-setup .setup-team .table-scroll{max-height:clamp(19rem,50vh,34rem)}
+.project-setup .group-options label:has(:checked),.team-theme .group-people label:has(:checked){
+ border-color:var(--gold);background:color-mix(in srgb,var(--gold) 9%,var(--panel))
+}
+html[data-theme=dark] body.team-theme .project-setup .roster-groups{background:#111720;color:#eef3fa}
+html[data-theme=dark] body.team-theme .project-setup .group-option:has(:checked){background:#163453;border-color:#459ef5}
+.unassigned-members li{font-size:.94rem;font-weight:600;line-height:1.5}
+.unassigned-members .member-identity{font-size:.84rem;color:var(--muted)}
+.team-theme form[data-action=teamGroup]{max-width:none;width:100%}
+.team-theme .group-member-list{margin:0;padding:.85rem;border-radius:.75rem}
+.team-theme .group-people{
+ display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr));align-content:start;
+ gap:.65rem;max-height:clamp(22rem,55vh,38rem);overflow:auto;overscroll-behavior:contain;padding:.2rem .35rem .3rem .15rem
+}
+.team-theme .group-people label.group-person:not([hidden]){
+ padding:.8rem;align-items:start;gap:.7rem;border:1px solid var(--line);border-radius:.7rem;
+ background:var(--panel);font-size:.95rem;line-height:1.4;font-weight:600;min-width:0
+}
+.group-people .group-person input[type=checkbox]{margin-top:.18rem;width:1rem;accent-color:var(--gold)}
+.group-people .group-person small{font-size:.82rem;line-height:1.4;font-weight:400;color:var(--muted)}
+.group-people .group-person .membership-status{margin-top:.35rem;font-weight:550}
+.group-people .group-person:has(:checked) .membership-status{color:var(--gold)}
+.group-people .group-person:has(:disabled){border-style:dashed}
+.group-people label:focus-within{outline:2px solid var(--gold)}
+@media(max-width:600px){
+ .team-theme .group-member-list{padding:.55rem}
+ .team-theme .group-people{grid-template-columns:minmax(0,1fr);gap:.45rem}
+ .team-theme .group-people label.group-person:not([hidden]){padding:.6rem}
+}
+
+.edit-setup form:has([name=taskBased]:checked) .setup-team .workspace-table{display:block}
+.edit-setup form:has([name=taskBased]:checked) .setup-team thead{display:none}
+.edit-setup form:has([name=taskBased]:checked) .setup-team tbody{
+ display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,16rem),1fr));gap:.55rem;padding:.2rem
+}
+.edit-setup form:has([name=taskBased]:checked) tr[data-staff]:not([hidden]){
+ display:block;min-width:0;border:1px solid var(--line);border-radius:.6rem;overflow:hidden
+}
+.edit-setup form:has([name=taskBased]:checked) tr[data-staff] td:first-child{
+ display:block;width:100%;height:100%;border:0;padding:.7rem
+}
+.edit-setup form:has([name=taskBased]:checked) tr[data-staff]:has([name=members]:checked){border-color:var(--gold)}
+.project-setup form:has([name=taskBased]:checked) .setup-team tr[data-staff] td[data-member-platforms]{display:none}
+.edit-setup .setup-team tr[data-staff] td:first-child label{margin:0}

@@ -345,8 +345,8 @@ function memberProgress(project,selected=''){
 }
 function projectTeam(project){
  const members=state.members.filter(m=>project.roster.includes(m.id));
- const selector='<label>Member progress<select data-member-filter="'+project.id+'"><option value="">All project members</option>'+options(members,m=>m.id,m=>m.name+' ('+(m.email||'ID '+m.id)+')')+'</select></label>';
- return '<section class="project-team">'+((members.length||state.tasks.some(t=>t.campaign===project.id&&t.status==='Approved')||reviewablePosts(project.id).length)?selector+'<div data-member-results>'+memberProgress(project)+'</div>':empty('No members assigned to this project.'))+'</section>';
+ const selector='<label>Filter by member<select data-member-filter="'+project.id+'"><option value="">All project members</option>'+options(members,m=>m.id,m=>m.name+' ('+(m.email||'ID '+m.id)+')')+'</select></label>';
+ return '<section class="project-team">'+((members.length||state.tasks.some(t=>t.campaign===project.id&&t.status==='Approved')||reviewablePosts(project.id).length)?'<details class="member-progress"><summary>Member progress <span>('+members.length+')</span></summary>'+selector+'<div data-member-results>'+memberProgress(project)+'</div></details>':empty('No members assigned to this project.'))+'</section>';
 }
 function commentLimitInput(task){
  return input('Comments per username','commentsPerId','type="number" min="1" max="1000000" value="'+(task?.comments_per_id??1)+'"');
@@ -586,7 +586,7 @@ function syncMemberSelection(form,source){
  toggle.checked=eligible.length>0&&checked===eligible.length;
  toggle.indeterminate=checked>0&&checked<eligible.length;
  if(form.dataset.action==='teamGroup'){
-  toggle.parentElement.querySelector('small').textContent=checked+' of '+eligible.length+' selectable members chosen'+(visible.length<boxes.length?' (filtered)':'');
+  toggle.parentElement.querySelector('small').textContent=checked+' of '+eligible.length+' selected'+(visible.length<boxes.length?' (filtered)':'');
   return;
  }
  const count=visible.filter(box=>box.checked).length;
@@ -701,7 +701,7 @@ function postTaskFields(project,assignments=[]){
  const price=task?.pay_paise==null?'':(task.pay_paise/100).toFixed(2);
  return '<input type="hidden" name="campaign" value="'+project.id+'">'+
   (task?'<input type="hidden" name="taskKey" value="'+escape(task.task_key)+'">':'')+
-  input('Task name','title','maxlength="160" value="'+escape(task?.title||'')+'"')+
+  (task?'':'<div class="post-fields">')+input('Task name','title','maxlength="160" value="'+escape(task?.title||'')+'"')+
   taskInstructionsField(task)+
   '<div class="task-field-pair">'+select('Platform','portal',options(state.portals,p=>p,p=>p))+
   proofSelector()+'</div>'+
@@ -710,7 +710,7 @@ function postTaskFields(project,assignments=[]){
   expiryFields('<div class="task-field-pair">'+dates+'</div>',task)+
   '<div class="task-field-pair"><label>Pay per approval (₹)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" value="'+price+'" placeholder="Default '+salaryMoney((project.pay_paise??250)/100)+'"></label>'+
   input('Submissions per member','submissionLimit','type="number" min="'+minLimit+'" max="1000000" value="'+(task?.submission_limit??1)+'"')+'</div>'+
-  commentLimitInput(task)+
+  commentLimitInput(task)+(task?'':'</div>')+
   taskRecipients(project,assignments,counts);
 }
 function engagementTaskForm(project){
@@ -787,9 +787,9 @@ function projectCard(project){
   return '<details class="platform-picker" data-fixed-member="'+id+'"><summary>'+escape(member?.name||'Team member')+'</summary><div class="platform-options">'+choices+'</div></details>';
  }).join(''):memberRows(project);
  const duration=inclusiveDays(project.start_date,project.end_date)||new Date(Date.UTC(Number(state.today.slice(0,4)),Number(state.today.slice(5,7)),0)).getUTCDate();
- const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label class="task-mode-toggle"><input type="checkbox" name="taskBased" value="true" '+(project.taskBased?'checked':'')+'> Task-based project (create post tasks instead of link targets)</label><fieldset data-project-platforms '+(project.taskBased?'hidden':'')+'><legend>Platforms and daily limits</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset><legend>'+(fixed?'Platforms by team member':'Project members')+'</legend>'+(checks||empty('No assigned members.'))+'</fieldset>';
- const actions='<div class="project-actions"><details><summary class="add-task">Edit project</summary>'+form('editProject',fields,'Save project changes')+'</details>'+urgentTaskForm(project)+(project.taskBased?form('campaignStatus','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="stop" value="'+(project.stopped?'0':'1')+'">',project.stopped?'Resume campaign':'Stop campaign')+(project.stopped?'':engagementTaskForm(project)):'')+'</div>';
- return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2><p>'+escape(project.brief)+'</p>'+(project.start_date?'<p>'+escape(displayDate(project.start_date))+' to '+escape(displayDate(project.end_date))+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':'')+projectTeam(project)+'<div class="project-toolbar"><button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'</div>'+projectPostTasks(project)+'<div class="delete-project"><button type="button" class="delete-trigger" data-delete-dialog aria-haspopup="dialog">Delete project</button><dialog class="delete-dialog" aria-labelledby="delete-title-'+project.id+'"><h2 id="delete-title-'+project.id+'">Delete '+escape(project.title)+'?</h2><p>This permanently deletes the project, its assignments, drafts, submissions and finance entries. Recorded salary history stays intact.</p><form data-action="deleteProject"><input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"')+'<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="confirm-delete" disabled>Delete permanently</button></div></form></dialog></div></section>';
+ const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label class="task-mode-toggle"><input type="checkbox" name="taskBased" value="true" '+(project.taskBased?'checked':'')+'> Task-based project (create post tasks instead of link targets)</label><fieldset data-project-platforms '+(project.taskBased?'hidden':'')+'><legend>Platforms and daily limits</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset class="setup-team"><legend>'+(fixed?'Platforms by team member':'Project members')+'</legend>'+(checks||empty('No assigned members.'))+'</fieldset>';
+ const actions='<div class="project-actions"><details class="project-setup edit-setup"><summary class="add-task">Edit project</summary>'+form('editProject',fields,'Save project changes')+'</details>'+urgentTaskForm(project)+(project.taskBased?form('campaignStatus','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="stop" value="'+(project.stopped?'0':'1')+'">',project.stopped?'Resume campaign':'Stop campaign')+(project.stopped?'':engagementTaskForm(project)):'')+'</div>';
+ return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2>'+(project.brief?'<p>'+escape(project.brief)+'</p>':'')+projectTeam(project)+'<div class="project-toolbar"><button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'</div>'+projectPostTasks(project)+'<div class="delete-project"><button type="button" class="delete-trigger" data-delete-dialog aria-haspopup="dialog">Delete project</button><dialog class="delete-dialog" aria-labelledby="delete-title-'+project.id+'"><h2 id="delete-title-'+project.id+'">Delete '+escape(project.title)+'?</h2><p>This permanently deletes the project, its assignments, drafts, submissions and finance entries. Recorded salary history stays intact.</p><form data-action="deleteProject"><input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"')+'<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="confirm-delete" disabled>Delete permanently</button></div></form></dialog></div></section>';
 }
 function projectDates(project){
  const {start_date:start,end_date:end}=project;
@@ -1008,16 +1008,16 @@ function teamGroupEditor(group,index){
   const disabled=others.length&&!checked;
   const status=others.length?(checked?'Also in ':'Assigned to ')+others.map(team=>team.name).join(', '):checked?'Current member':'Unassigned';
   (disabled?taken:available).push('<label class="group-person"><input type="checkbox" name="members" value="'+member.id+'" '+
-   (checked?'checked':disabled?'disabled':'')+'><span class="roster-person">'+memberIdentity(member)+'<small>'+escape(status)+'</small></span></label>');
+   (checked?'checked':disabled?'disabled':'')+'><span class="roster-person">'+memberIdentity(member)+'<small class="membership-status">'+escape(status)+'</small></span></label>');
  }
  const checks=available.concat(taken).join('');
- const fields=(group?'<input type="hidden" name="groupId" value="'+group.id+'">':'')+input('Group name','name','maxlength="60" value="'+escape(group?.name||'')+'"')+'<fieldset class="group-member-list"><legend>Choose members</legend>'+(checks?memberSearch+memberSelection+checks:empty('Add active team members first.'))+'</fieldset>';
+ const fields=(group?'<input type="hidden" name="groupId" value="'+group.id+'">':'')+input('Group name','name','maxlength="60" value="'+escape(group?.name||'')+'"')+'<fieldset class="group-member-list"><legend>Choose members</legend>'+(checks?memberSearch+memberSelection+'<div class="group-people">'+checks+'</div>':empty('Add active team members first.'))+'</fieldset>';
  return form('teamGroup',fields,group?'Save group':'Create group');
 }
 function teamGroupsPanel(){
  const index=membershipIndex();
  const free=state.members.filter(m=>m.active&&!index.get(m.id).length);
- const unassigned='<details class="unassigned-members" open><summary>Unassigned members ('+free.length+')</summary>'+
+ const unassigned='<details class="unassigned-members" open><summary>Unassigned members <span>'+free.length+'</span></summary>'+
   (free.length?'<ul>'+free.map(m=>'<li>'+memberIdentity(m)+'</li>').join('')+'</ul>':'<p>No unassigned active members.</p>')+'</details>';
  const active=new Set(state.members.filter(m=>m.active).map(m=>m.id));
  const groups=(state.teamGroups||[]).map(group=>'<details class="team-group-item"><summary><strong>'+escape(group.name)+'</strong><span>'+group.members.filter(id=>active.has(id)).length+' active</span></summary>'+teamGroupEditor(group,index)+form('deleteTeamGroup','<input type="hidden" name="groupId" value="'+group.id+'">','Delete group')+'</details>').join('');

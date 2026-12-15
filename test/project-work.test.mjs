@@ -518,3 +518,20 @@ test('rejected proof can be replaced within its slot only while open',async t=>{
  db.prepare("UPDATE engagement_tasks SET expires_at='2020-01-01T00:00:00Z' WHERE id=?").run(task);
  await call(2,'editEngagement',retry,409);
 });
+
+test('OCR skips coloured faces between words and after text without changing uploaded bytes',async t=>{
+ const {call,db,today}=await setup(t);
+ await call(1,'engagementTask',{campaign:10,title:'Emoji test',portal:'Instagram',targetUrl:'https://www.instagram.com/p/emoji/',startDate:today,endDate:today,submissionLimit:3,commentsPerId:3,members:[2]});
+ const task=db.prepare('SELECT id FROM engagement_tasks WHERE member=2').get().id;
+ await call(2,'saveProfile',{mobile:'',accounts:[{platform:'Instagram',username:'Demo'}]});
+ const face=x=>`<g transform="translate(${x},132)"><circle r="19" fill="#ffbe18"/><path d="M-9 -5h4M5 -5h4M-9 4Q0 17 9 4" stroke="#311900" stroke-width="4" fill="none"/></g>`;
+ const {createHash}=await import('node:crypto');
+ for(const dark of [false,true]){
+  const text=dark?'Amazing':'Great';
+  const comment=text+'</text>'+face(250)+face(296)+'<text x="330" y="145">'+(dark?'':'work!');
+  const image=await screenshot('Demo',comment,dark,dark?'jpeg':'png');
+  const {proof}=await call(2,'submitEngagement',{task,username:'Demo',screenshot:image});
+  assert.equal(proof.comment_text,dark?'Amazing':'Great work!');
+  assert.equal(proof.evidence_hash,createHash('sha256').update(Buffer.from(image.split(',')[1],'base64')).digest('hex'));
+ }
+});

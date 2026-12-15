@@ -42,3 +42,10 @@ test('an avatar and out-of-order word positions do not merge the author with the
  const tsv=words.map(fields=>[5,1,1,1,1,1,...fields.slice(0,4),90,fields[4]].join('\t')).join('\n');
  assert.equal(extractComment(screenshotLines(tsv),'@demo','Instagram'),'Thank you all again!');
 });
+
+test('masked emoji preserve comment alignment and do not join distant columns',()=>{
+ const words=[[100,40,80,30,'demo'],[190,40,30,30,'2h'],[194,85,80,30,'Great'],[365,85,80,30,'work!'],[680,85,50,30,'123']];
+ const boxes=[100,145,280,322].map(left=>({left,right:left+38,top:81,bottom:119}));
+ const tsv=words.map(([x,y,w,h,text])=>[5,1,1,1,1,1,x,y,w,h,95,text].join('\t')).join('\n');
+ assert.equal(extractComment(screenshotLines(tsv,boxes),'demo','Instagram'),'Great work!');
+});

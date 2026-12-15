@@ -1,9 +1,26 @@
 import { accountKey } from './comment-accounts.mjs';
 
+function sameTextRun(line,word,band,boxes){
+ const limit=Math.max(line.height,word.height)*1.6;
+ if(word.x-line.right<=limit)return true;
+ let edge=line.right,previous=0;
+ for(const box of boxes){
+  if(box.left>=word.x)break;
+  const mid=(box.top+box.bottom)/2;
+  const size=box.bottom-box.top;
+  if(mid<band.top||mid>band.bottom||box.left<edge||box.right>word.x||size>band.height*2)continue;
+  if(box.left-edge>Math.max(limit,previous,size*1.6))return false;
+  edge=box.right;
+  previous=size*1.6;
+ }
+ return word.x-edge<=Math.max(limit,previous);
+}
+
 // Use the word positions, not a whole-screen substring search. Sparse OCR can
 // return an avatar, author, timestamp and like count as separate text blocks.
-export function screenshotLines(tsv){
+export function screenshotLines(tsv,boxes=[]){
  const words=[];
+ boxes=boxes.slice().sort((a,b)=>a.left-b.left);
  for(const record of tsv.split('\n')){
   const fields=record.split('\t');
   if(fields[0]!=='5')continue;
@@ -27,8 +44,19 @@ export function screenshotLines(tsv){
  for(const band of bands){
   let line;
   for(const word of band.words.sort((a,b)=>a.x-b.x)){
-   if(!line||word.x-line.right>Math.max(line.height,word.height)*1.6){
-    line={...word};
+   // Ignore the width of masked emoji between words on the same line.
+   // Otherwise two emoji can split a single comment into separate columns.
+   if(!line||!sameTextRun(line,word,band,boxes)){
+    // A leading emoji moves the first readable word away from the author.
+    // Restore the original margin without crossing into another text column.
+    let x=word.x;
+    for(let i=boxes.length-1;i>=0;i--){
+     const box=boxes[i],mid=(box.top+box.bottom)/2;
+     if(box.right>x||box.bottom-box.top>band.height*2||mid<band.top||mid>band.bottom)continue;
+     if(x-box.right>word.height||box.left<line?.right)break;
+     x=box.left;
+    }
+    line={...word,x};
     lines.push(line);
    }else{
     line.text+=' '+word.text;
