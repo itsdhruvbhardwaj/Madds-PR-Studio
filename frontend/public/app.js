@@ -560,16 +560,16 @@ function groupPicker(project){
  const choices=groups.map(group=>{
   const activeMembers=state.members.filter(member=>member.active&&group.members.includes(member.id));
   if(!activeMembers.length)return '';
-  return '<label class="group-option"><input type="checkbox" data-team-group data-group-members="'+activeMembers.map(member=>member.id).join(',')+'">'+escape(group.name)+' <span>'+activeMembers.length+' members</span></label>';
+  return '<label class="group-option"><input type="checkbox" data-team-group data-group-members="'+activeMembers.map(member=>member.id).join(',')+'">'+'<b>'+escape(group.name)+'</b><span>'+activeMembers.length+(activeMembers.length===1?' member':' members')+'</span></label>';
  }).join('');
- return '<div class="roster-groups"><strong>Assign by group</strong><div class="group-options">'+(choices||'<span>No groups have active members.</span>')+'</div><small>Members without available capacity stay unselected.</small></div>';
+ return '<div class="roster-groups"><strong>Assign by team</strong><div class="group-options">'+(choices||'<span>No groups have active members.</span>')+'</div><small>Members without available capacity stay unselected.</small></div>';
 }
 function memberRows(project){
  const rows=state.members.filter(m=>m.active).map(m=>{
   const existing=project?.roster.includes(m.id);
   const assigned=project?.memberPlans?.[m.id]?.platforms;
   const platforms=state.portals.map(p=>'<label class="platform-option" '+(project?.portalLimits[p]?'':'hidden')+'><input type="checkbox" data-member-platform="'+escape(p)+'" '+(!assigned||assigned.includes(p)?'checked':'')+'>'+escape(p)+'</label>').join('');
-  return '<tr data-staff="'+m.id+'"><td><label><input type="checkbox" name="members" value="'+m.id+'" data-manual="'+(existing?'true':'false')+'" '+(existing?'checked data-existing':'')+'>'+memberIdentity(m)+'</label></td><td data-member-platforms><details class="platform-picker"><summary>Platforms</summary><div class="platform-options">'+platforms+'</div></details></td></tr>';
+  return '<tr data-staff="'+m.id+'"><td><label><input type="checkbox" name="members" value="'+m.id+'" data-manual="'+(existing?'true':'false')+'" '+(existing?'checked data-existing':'')+'><span class="roster-person">'+memberIdentity(m)+'</span></label></td><td data-member-platforms><details class="platform-picker"><summary>Platforms</summary><div class="platform-options">'+platforms+'</div></details></td></tr>';
  }).join('');
  return groupPicker(project)+'<div class="roster-filter"><label>Find member<input type="search" data-roster-search placeholder="Name or email"></label><label>Show<select data-roster-filter><option value="">All members</option><option value="selected">Selected</option><option value="0">Full capacity</option><option value="1">Shared capacity</option><option value="2">Unavailable</option></select></label></div>'+memberSelection+'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th data-member-platforms>Assigned platforms</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
 }
@@ -599,7 +599,7 @@ function taskRecipients(project,assignments=[],counts=new Map()){
  const groups=state.teamGroups.map(group=>{
   const ids=group.members.filter(id=>eligible.has(id));
   return '<label><input type="checkbox" data-task-group="'+ids.join(',')+'" '+(ids.length?'':'disabled')+'>'+
-   escape(group.name)+' <small>'+ids.length+' eligible</small></label>';
+   '<span>'+escape(group.name)+'</span><small>'+ids.length+' eligible</small></label>';
  }).join('');
  const workload=new Map();
  const add=id=>workload.set(id,(workload.get(id)||0)+1);
@@ -615,7 +615,7 @@ function taskRecipients(project,assignments=[],counts=new Map()){
  const members=state.members.filter(m=>m.active&&(eligible.has(m.id)||assigned.has(m.id))).map(m=>{
   const checked=!assignments.length||assigned.has(m.id);
   return '<label><input type="checkbox" name="members" value="'+m.id+'" '+(checked?'checked ':'')+(eligible.has(m.id)?'data-open="'+(workload.get(m.id)||0)+'" ':'')+(counts.has(m.id)?'disabled':'')+'>'+
-   memberIdentity(m)+' <small>'+(eligible.has(m.id)?(workload.get(m.id)||0)+' open':'Former member')+'</small></label>';
+   '<span class="roster-person">'+memberIdentity(m)+'</span><small>'+(eligible.has(m.id)?(workload.get(m.id)||0)+' open':'Former member')+'</small></label>';
  }).join('');
  const teams=groups?'<div class="task-teams"><strong>Saved teams</strong><div class="team-choices">'+groups+'</div>'+
   '<small>Choosing teams replaces the selection with their active project members. You can adjust individual names below.</small></div>':'';
