@@ -1127,7 +1127,7 @@ html[data-theme=dark] body.team-theme .member-history .history-actions form[data
 html[data-theme=dark] :is(.proof-card,.proof-project){--ink:#faf8ff;--quiet:#c4bdd8;--wash:#30294a;--edge:#49425c;--surface:#191b2b;--violet:#d0b5ff}
 body.team-theme .proof-desk{display:grid;gap:1rem}
 .proof-project{padding:0 .35rem}
-.proof-project p,.proof-top,.proof-top>*,.proof-stats,.proof-stats>*,.proof-card h4,.proof-post,.proof-note,.proof-upload{display:flex;align-items:center;gap:.4rem}
+.proof-project p,.proof-top,.proof-top>*,.proof-stats,.proof-stats>*,.proof-post,.proof-note,.proof-upload{display:flex;align-items:center;gap:.4rem}
 .proof-project p{font-size:.82rem;color:var(--quiet);margin:.7rem 0 0}
 .proof-project label,.team-theme .proof-card form>label{display:grid;gap:.3rem;color:var(--quiet);font-size:.72rem;text-transform:uppercase;font-weight:650}
 .proof-project select,.team-theme .proof-card form :is(select,input[type=url]){width:100%;min-width:0;min-height:2.3rem;padding:.45rem .7rem;border-radius:.6rem;background:var(--surface);border:1px solid var(--edge);color:var(--ink);font-size:1rem;text-transform:none;line-height:1.2}
@@ -1141,12 +1141,7 @@ body.team-theme .proof-desk{display:grid;gap:1rem}
 .proof-stats{margin:.8rem 0;gap:.45rem}
 .proof-stats b{color:var(--ink);font-size:1rem}
 .proof-stats strong{background:#dff5ec;color:#126346;border-radius:2rem;padding:.45rem .8rem}
-.proof-card h4{margin:.8rem 0 .45rem;border-top:1px solid var(--edge);padding-top:.8rem;font-size:.98rem;gap:.7rem}
-.proof-card h4 span{background:#5f339b;color:white;font-size:.75rem;width:1.25rem;height:1.25rem;display:grid;place-items:center;border-radius:50%}
 .proof-instructions{white-space:pre-wrap;background:var(--wash);padding:.7rem .9rem;border-radius:.65rem;margin:0 0 .65rem;font-size:.87rem;line-height:1.4}
-.team-theme .proof-card .proof-post{padding:.55rem .8rem;border:1px solid var(--edge);border-radius:.65rem;gap:.8rem;color:var(--ink);font-weight:650;font-size:.95rem;text-decoration:none}
-.proof-post .social-logo{width:1.75rem;height:1.75rem}
-.proof-post svg:last-child{margin-left:auto;color:var(--quiet);width:1.2rem;height:1.2rem}
 .team-theme .proof-card form{display:grid;grid-template-columns:minmax(0,1fr);gap:.7rem;width:100%;max-width:none;margin:0}
 .proof-card form>*{min-width:0;margin:0}
 .proof-upload{position:relative;justify-content:center;gap:.7rem;border:1px dashed #b7adcd;background:color-mix(in srgb,var(--wash) 48%,transparent);border-radius:.65rem;padding:.65rem;color:var(--ink);text-transform:none;font-size:.92rem}
@@ -1154,7 +1149,7 @@ body.team-theme .proof-desk{display:grid;gap:1rem}
 .proof-upload small{display:block;font-size:.72rem;color:var(--quiet);font-weight:400}
 .team-theme .proof-card .proof-upload input[type=file]{position:absolute;inset:0;width:100%;height:100%;min-width:0;min-height:0;opacity:0;cursor:pointer;margin:0;padding:0}
 .proof-upload:focus-within{outline:2px solid var(--violet)}
-.proof-upload:hover,.proof-card .proof-post:hover{background:var(--wash)}
+.proof-upload:hover{background:var(--wash)}
 .proof-card .proof-note{font-size:.73rem;line-height:1.35;color:var(--quiet);margin-top:-.4rem}
 .proof-note svg{flex:none;width:.85rem}
 .proof-card .proof-error:empty{display:none}
@@ -1356,3 +1351,89 @@ html[data-theme=dark] body.team-theme .proof-card .proof-actions form[data-actio
 #profile-page .profile-account input[aria-invalid=true] { border-color:#cf3757; }
 html[data-theme=dark] #profile-page .profile-account .duplicate-account { color:#ffabbb; }
 html[data-theme=dark] #profile-page .profile-account input[aria-invalid=true] { border-color:#ff839c; }
+
+body.team-theme .proof-card .proof-entry>summary {
+ display:flex; align-items:center; justify-content:center; min-height:44px; padding:.4rem .6rem; border-radius:.55rem;
+ background:#65429e; color:white; cursor:pointer; list-style:none; font-size:.9rem; font-weight:600;
+}
+.proof-entry>summary::-webkit-details-marker { display:none; }
+.proof-entry>summary span { display:flex; align-items:center; gap:.4rem; }
+.proof-entry:not([open])>summary span:last-child,.proof-entry[open]>summary span:first-child { display:none; }
+body.team-theme .proof-card .proof-entry[open]>summary { background:var(--wash); color:var(--violet); font-size:.86rem; min-height:2.4rem; margin-bottom:.9rem; }
+html body.team-theme .proof-card details.submission-history>summary { background:transparent; color:var(--ink); padding:.15rem 0; font-size:.96rem; gap:.5rem; }
+.proof-card .submission-history>summary::before { display:none; }
+.proof-card .submission-history>summary svg:first-child { color:var(--violet); }
+.proof-card .submission-history>summary svg:last-child { margin-left:auto; color:var(--quiet); }
+.proof-card .submission-history[open]>summary svg:last-child { transform:rotate(180deg); }
+.proof-card .history-hint+svg:last-child { margin-left:0; }
+
+/* My Tasks */
+html:not([data-theme=dark]) body.team-theme:has(.proof-desk) {
+ background:radial-gradient(ellipse 64% 22% at 5% 0%,#e5daf9,transparent),
+ radial-gradient(ellipse 38% 32% at 104% 25%,#e7ddfb,transparent),linear-gradient(140deg,#f5f2ff,#eee9fb 56%,#f8f6ff);
+ background-attachment:fixed;
+}
+html:not([data-theme=dark]) body.team-theme:has(.proof-desk) header { background:#f2edfcdf; border:0; box-shadow:none; }
+.workspace-main:has(.proof-desk) .workspace-heading { position:relative; display:block; margin:0 0 1.15rem; }
+.workspace-main:has(.proof-desk) .workspace-heading h1 { font-size:clamp(1.65rem,6.8vw,2.15rem); line-height:1.1; margin:0; letter-spacing:-.05em; }
+.workspace-main:has(.proof-desk) .workspace-heading p { margin:.4rem 0 0 .35rem; color:var(--muted); font-size:.88rem; }
+body.team-theme .proof-desk { gap:.85rem; }
+.proof-project select#workspace-project { margin-top:.2rem; background-color:var(--surface); border:1px solid var(--edge); border-radius:.75rem; min-height:2.6rem; font-weight:650; color:var(--ink); }
+.proof-project p { margin-top:.55rem; color:var(--ink); }
+.proof-card { display:grid; gap:.65rem; padding:0; background:none; box-shadow:none; border:0; container-type:inline-size; grid-template-columns:minmax(0,1fr); }
+.proof-card>.task-overview,.proof-card>.proof-submit,.proof-card>details.submission-history {
+ margin:0; padding:.85rem; background:var(--surface); border:1px solid var(--edge); border-radius:1rem; min-width:0; box-shadow:0 2px 6px #38235908;
+}
+.proof-card .proof-top { font-size:.76rem; }
+.proof-card .proof-top span { padding:.32rem .5rem; gap:.4rem; }
+.proof-card h3 { margin:.65rem .2rem .4rem; font-size:1.32rem; }
+.proof-card .proof-description { margin:0 .2rem; color:var(--ink); font-size:.88rem; }
+.proof-card .proof-stats { margin:.7rem 0; font-size:.76rem; }
+.proof-card .proof-stats>* { border-radius:1rem; padding:.42rem .6rem; gap:.35rem; }
+.proof-card .proof-stats span { background:var(--wash); color:var(--ink); }
+.proof-card .proof-stats b { font-size:.87rem; }
+.proof-stats strong svg { padding:2px; background:#117358; color:white; border-radius:50%; }
+body.team-theme .proof-card .proof-post,body.team-theme .proof-card .proof-entry:not([open])>summary {
+ position:relative; justify-content:center; gap:.45rem; background:#65479d; color:white;
+ min-height:36px; padding:.32rem .6rem; border-radius:.5rem; font-size:.84rem; font-weight:600; text-decoration:none; margin-top:.55rem;
+}
+.proof-card .proof-post::after,.proof-card .proof-entry:not([open])>summary::after { content:''; position:absolute; inset:-4px 0; }
+.proof-card .proof-post>svg:last-child { position:absolute; right:.75rem; width:.78rem; }
+.proof-card .proof-post .social-logo { width:1.05rem; height:1.05rem; }
+.proof-card .proof-entry>summary svg { width:.9rem; height:.9rem; }
+.proof-card .proof-post:hover,.proof-card .proof-entry>summary:hover { filter:brightness(1.1); }
+.task-note { margin-top:.7rem; background:var(--wash); display:flex; padding:.65rem .75rem; gap:.55rem; color:var(--violet); border-radius:.75rem; }
+.task-note>svg { flex:none; }
+.task-note h4,.proof-intro h4 { margin:0; font-size:.86rem; }
+.task-note p,.proof-intro p { color:var(--ink); font-size:.77rem; line-height:1.38; margin:.25rem 0 0; white-space:pre-wrap; }
+.proof-intro { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:.75rem; align-items:start; }
+.proof-intro h4 { font-size:.95rem; }
+.cloud-mark { display:grid; place-items:center; background:var(--wash); color:var(--violet); width:3rem; height:3rem; border-radius:50%; }
+.cloud-mark svg { width:1.7rem; height:1.7rem; }
+.remaining-count { background:#dcf6eb; color:#12604b; font-size:.72rem; padding:.35rem .5rem; border-radius:1rem; font-weight:650; }
+html[data-theme=dark] .remaining-count { background:#143c38; color:#a1f2d4; }
+.proof-card>.proof-submit { padding-block:.72rem .55rem; }
+.proof-submit>small { display:flex; align-items:center; justify-content:center; gap:.3rem; color:var(--quiet); font-size:.72rem; margin-top:.45rem; }
+.proof-submit>small svg { width:.85rem; height:.85rem; flex:none; }
+.proof-card>details.submission-history { padding-block:.55rem; }
+.proof-card .submission-history>summary { gap:.7rem; }
+.proof-card .history-count { color:var(--violet); background:var(--wash); }
+.tasks-footer { display:flex; align-items:center; gap:.7rem; justify-content:center; color:var(--muted); font-size:.75rem; padding:.3rem 0 1rem; }
+.tasks-footer::before,.tasks-footer::after { content:''; flex:1; max-width:8rem; height:1px; background:currentColor; opacity:.22; }
+@container (max-width: 23rem) {
+ .proof-card .proof-top,.proof-card .proof-stats { font-size:.69rem; gap:.25rem; }
+ .proof-card .proof-stats>* { padding:.4rem; gap:.24rem; }
+ .proof-intro { gap:.45rem; }
+ .proof-intro h4 { font-size:.85rem; }
+ .cloud-mark { width:2.35rem; height:2.35rem; }
+ .proof-card .proof-top span { font-size:.62rem; }
+ .proof-card .proof-top time { gap:.2rem; }
+}
+.proof-card .proof-post img.social-logo { background:white; border-radius:27%; padding:2px; }
+.proof-card .proof-entry[open] { margin-top:.65rem; }
+.proof-card .proof-submit>small svg { margin-top:0; }
+html:not([data-theme=dark]) body.team-theme:has(.proof-desk) #theme-toggle { background:#65479d; color:white; }
+html:not([data-theme=dark]) body.team-theme:has(.proof-desk) :is(#workspace-menu,[data-logout]) { color:#503779; border:1px solid #e6e1ee; background:#ffffffdb; }
+@media(max-width:760px) {
+ body.team-theme:has(.proof-desk) header .brand-icon { width:34px; height:34px; }
+}
