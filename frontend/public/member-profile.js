@@ -79,7 +79,9 @@ export async function showProfile(root, memberId, request, escape, socialLogo, f
  function row(account) {
   return `<div class="profile-account" data-network="${escape(account.platform)}">
    <div class="profile-network">${socialLogo(account.platform)}${escape(account.platform)}</div>
-   <label>Username<input name="username" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="100" placeholder="@username" value="${escape(account.username||'')}"></label>
+   <label>Username<input name="username" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="100" placeholder="@username" value="${escape(account.username||'')}">
+    <span class="duplicate-account" aria-live="polite"></span>
+   </label>
    <details class="profile-url" ${account.url?'open':''}><summary>Profile link (optional)</summary>
     <input name="url" aria-label="Profile link" type="url" autocomplete="off" maxlength="2048" placeholder="https://" value="${escape(account.url||'')}">
    </details>
@@ -90,12 +92,41 @@ export async function showProfile(root, memberId, request, escape, socialLogo, f
   Array.from(list.children).forEach((item,index)=>{
    item.setAttribute('role','group');
    item.setAttribute('aria-label','Social account '+(index+1));
+   const errorId='duplicate-account-'+index;
+   item.querySelector('.duplicate-account').id=errorId;
+   item.querySelector('[name="username"]').setAttribute('aria-describedby',errorId);
    item.querySelector('button').setAttribute('aria-label','Remove account '+(index+1));
   });
  }
+ function hasDuplicates() {
+  // Match the server's accountKey. New accounts are inserted above saved ones.
+  const groups=new Map();
+  for(const item of list.children){
+   const input=item.querySelector('[name="username"]');
+   const name=input.value.normalize('NFKC').replace(/[​-‏﻿]/g,'').trim().replace(/^@+/,'').trim().toLowerCase();
+   const key=item.dataset.network+'/'+name;
+   if(!groups.has(key))groups.set(key,[]);
+   if(name)groups.get(key).push(input);
+  }
+  const duplicates=new Set();
+  for(const fields of groups.values()){
+   const original=fields.find(field=>field.value===field.defaultValue)||fields.at(-1);
+   for(const field of fields)if(field!==original)duplicates.add(field);
+  }
+  for(const item of list.children){
+   const input=item.querySelector('[name="username"]');
+   const error=item.querySelector('.duplicate-account');
+   const message=duplicates.has(input)?'This username is already added for '+item.dataset.network+'. Remove this row or enter a different username.':'';
+   if(error.textContent!==message)error.textContent=message;
+   input.setCustomValidity(message);
+   if(message)input.setAttribute('aria-invalid','true');
+   else input.removeAttribute('aria-invalid');
+  }
+  return duplicates.size>0;
+ }
  function markEdited() {
   form.dataset.edited='true';
-  submit.disabled=false;
+  submit.disabled=hasDuplicates();
   discard.hidden=false;
   status.textContent='';
  }
@@ -103,6 +134,7 @@ export async function showProfile(root, memberId, request, escape, socialLogo, f
   form.elements.mobile.value = profile.mobile;
   list.innerHTML = profile.accounts.map(row).join('');
   numberAccounts();
+  hasDuplicates();
   delete form.dataset.edited;
   submit.disabled=true;
   discard.hidden=true;
@@ -132,7 +164,7 @@ export async function showProfile(root, memberId, request, escape, socialLogo, f
  form.onsubmit=async event=>{
   event.preventDefault();
   event.stopPropagation();
-  if (submit.disabled) return;
+  if (submit.disabled||hasDuplicates()) return;
   const accounts = Array.from(list.children,item=>({
    platform:item.dataset.network,
    username:item.querySelector('[name="username"]').value,

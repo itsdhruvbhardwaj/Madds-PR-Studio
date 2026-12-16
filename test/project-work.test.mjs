@@ -17,8 +17,8 @@ async function screenshot(author,comment='Great post!',dark=false,format='png'){
  return 'data:image/'+format+';base64,'+image.toString('base64');
 }
 
-async function setup(t){
- const server=await studio();
+async function setup(t,options){
+ const server=await studio(options);
  t.after(server.close);
  async function call(id,path,body,status=200){
   const response=await server.api(id,path,body);
@@ -548,4 +548,37 @@ test('manual review preserves uploaded bytes including emoji',async t=>{
   assert.equal(proof.comment_text,null);
   assert.equal(proof.evidence_hash,createHash('sha256').update(Buffer.from(image.split(',')[1],'base64')).digest('hex'));
  }
+});
+
+test('AI blocks a missing author before saving and accepts a corrected account for review',async t=>{
+ const {call,db,today}=await setup(t,{scan:true});
+ await call(1,'engagementTask',{campaign:10,title:'Scan',portal:'Instagram',targetUrl:'https://www.instagram.com/p/scan/',startDate:today,endDate:today,submissionLimit:1,commentsPerId:1,members:[2]});
+ const task=db.prepare('SELECT id FROM engagement_tasks WHERE member=2').get().id;
+ const username='jaipalsingh_007',wrong='itsdhruvbhardwaj';
+ await call(2,'saveProfile',{mobile:'',accounts:[username,wrong].map(username=>({platform:'Instagram',username}))});
+ const image=await screenshot(username,'Amazing');
+ const error=await call(2,'submitEngagement',{task,username:wrong,screenshot:image,ai_scan:'matched'},422);
+ assert.match(error.error,/@itsdhruvbhardwaj/);
+ assert.equal((await call(2,'state')).engagementSubmissions.length,0);
+ const {proof}=await call(2,'submitEngagement',{task,username,screenshot:image});
+ assert.equal(proof.ai_scan,'matched');
+ const saved=(await call(1,'state')).engagementSubmissions[0];
+ assert.equal(saved.status,'Submitted');
+ assert.equal(saved.ai_scan,'matched');
+ assert.equal(saved.comment_text,'Amazing');
+ assert.equal((await call(1,'finance?project=10')).earned,0);
+});
+
+test('a merged Instagram underscore goes to review without changing the selected account',async t=>{
+ const {call,db,today}=await setup(t,{scan:true});
+ await call(1,'engagementTask',{campaign:10,title:'Review',portal:'Instagram',targetUrl:'https://www.instagram.com/p/check/',startDate:today,endDate:today,submissionLimit:1,commentsPerId:1,members:[2]});
+ const task=db.prepare('SELECT id FROM engagement_tasks WHERE member=2').get().id;
+ const username='jaipalsingh__007';
+ await call(2,'saveProfile',{mobile:'',accounts:[{platform:'Instagram',username}]});
+ const {proof}=await call(2,'submitEngagement',{task,username,screenshot:await screenshot(username)});
+ assert.equal(proof.ai_scan,'uncertain');
+ assert.equal(proof.username,username);
+ assert.equal(proof.comment_text,null);
+ assert.equal(proof.status,'Submitted');
+ assert.equal((await call(1,'finance?project=10')).earned,0);
 });

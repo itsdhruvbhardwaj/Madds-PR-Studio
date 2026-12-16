@@ -38,7 +38,7 @@ export async function memberWorkbook({member, project, links, posts, today, orig
   record.getCell(13).numFmt = '#,##0.00';
  }
 
- const taskSheet = sheet('Post tasks', [['Project', 28], ['Member', 22], ['Task ID', 12], ['Proof ID', 14], ['Platform', 18], ['Task', 42], ['Start date', 16], ['End date', 16], ['Due date', 16], ['Target post', 60], ['Submitted (UTC)', 23], ['Status', 22], ['Published link', 60], ['Screenshot proof', 68], ['Review feedback', 60], ['Approval month', 18], ['Task rate (INR)', 18], ['Earned (INR)', 18], ['Comment username', 24], ['Comment (OCR)', 60]]);
+ const taskSheet = sheet('Post tasks', [['Project', 28], ['Member', 22], ['Task ID', 12], ['Proof ID', 14], ['Platform', 18], ['Task', 42], ['Start date', 16], ['End date', 16], ['Due date', 16], ['Target post', 60], ['Submitted (UTC)', 23], ['Status', 22], ['Published link', 60], ['Screenshot proof', 68], ['Review feedback', 60], ['Approval month', 18], ['Task rate (INR)', 18], ['Earned (INR)', 18], ['Comment username', 24], ['Comment transcription', 60]]);
  for (const row of posts) {
   const screenshot = row.submission_id && ['screenshot', 'both'].includes(row.format)
    ? `${origin}/api/engagement-evidence?id=${row.submission_id}&portal=admin` : '';

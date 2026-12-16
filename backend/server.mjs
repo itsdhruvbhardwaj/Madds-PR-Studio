@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { financeSchema, projectFinance, recordTransaction, voidTransaction } from './finance.mjs';
 import sharp from 'sharp';
+import { scanEnabled, scanProof } from './proof-scan.mjs';
 import { accountKey, commentOptions, commentIdentity, commentLimit, checkLimitChange } from './comment-accounts.mjs';
 import { readProfile, saveProfile } from './member-profile.mjs';
 import { mailSchema, mailHistory, sendTeamMail } from './team-mail.mjs';
@@ -112,7 +113,7 @@ await db.transaction(async ()=>{
   WHEN (SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=engagement_tasks.id)>COALESCE((SELECT daily_limit FROM portal_limits p WHERE p.campaign=engagement_tasks.campaign AND p.portal=engagement_tasks.portal),1)
   THEN (SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=engagement_tasks.id)
   ELSE COALESCE((SELECT daily_limit FROM portal_limits p WHERE p.campaign=engagement_tasks.campaign AND p.portal=engagement_tasks.portal),1) END WHERE submission_limit IS NULL`);
- await ensureColumns('engagement_submissions',{ocr_review:'TEXT',comment_text:'TEXT',username:'TEXT',account_key:'TEXT',link:'TEXT',cloud_id:'TEXT',image_hash:'TEXT',approved_month:'TEXT',awarded_paise:'INTEGER'});
+ await ensureColumns('engagement_submissions',{ai_scan:'TEXT',ocr_review:'TEXT',comment_text:'TEXT',username:'TEXT',account_key:'TEXT',link:'TEXT',cloud_id:'TEXT',image_hash:'TEXT',approved_month:'TEXT',awarded_paise:'INTEGER'});
  await db.exec('CREATE INDEX IF NOT EXISTS comment_usage ON engagement_submissions(task,account_key)');
  await db.exec('CREATE INDEX IF NOT EXISTS proof_cloud_id ON engagement_submissions(cloud_id) WHERE cloud_id IS NOT NULL');
  await ensureColumns('submissions',{approved_month:'TEXT'});
@@ -253,9 +254,13 @@ async function engagementProof(task,data,identity,previous){
   link=field(data.link??data.evidence??oldLink,'Published link',1800);
   canonicalize(link,task.portal);
  }
+ const requireMatchingAuthor=status=>{
+  if(status==='not_found')fail('We could not find @'+identity.username.replace(/^@/,'')+' among the visible comment authors. Choose the correct account or upload a screenshot showing your comment.',422);
+ };
  const newImage=data.screenshot||(typeof data.evidence==='string'&&data.evidence.startsWith('data:image/')?data.evidence:'');
  if(!newImage&&previous?.status!=='Rejected'&&previous?.cloud_id&&previous.account_key===identity.key){
-  return {format:mode,evidence:previous.evidence,evidenceHash:previous.image_hash,link,cloudId:previous.cloud_id,imageHash:previous.image_hash,comment:previous.comment_text,review:previous.ocr_review};
+  requireMatchingAuthor(previous.ai_scan);
+  return {format:mode,evidence:previous.evidence,evidenceHash:previous.image_hash,link,cloudId:previous.cloud_id,imageHash:previous.image_hash,comment:previous.comment_text,review:previous.ocr_review,scan:previous.ai_scan};
  }
  if(!newImage&&previous)fail('Upload a screenshot showing your username and full comment so we can check this proof.',422);
  // Installed clients may still send a JSON data URL. New clients upload the original file.
@@ -277,9 +282,12 @@ async function engagementProof(task,data,identity,previous){
  }catch{
   fail('Upload a readable, single PNG, JPG or WebP screenshot.',422);
  }
+ // Check before storage and outside the write transaction. Only a clear mismatch blocks a proof.
+ const scan=scanEnabled?await scanProof({bytes,member:task.member,username:identity.username,platform:task.portal}):null;
+ requireMatchingAuthor(scan?.status);
  const asset=await uploadProof(task.campaign,file?newImage:new Blob([bytes],{type:'image/'+match[1]}));
  data.createdAssets.push(asset.id);
- return {format:mode,evidence:asset.url,evidenceHash:imageHash,imageHash,cloudId:asset.id,link,comment:null,review:null};
+ return {format:mode,evidence:asset.url,evidenceHash:imageHash,imageHash,cloudId:asset.id,link,comment:scan?.comment??null,review:null,scan:scan?.status??null};
 }
 async function body(req,allowScreenshot=false) {
  const contentType=req.headers['content-type'];
@@ -625,7 +633,7 @@ async function checkComment(data,user,editing){
 }
 
 // Share the workspace projection so the save response never exposes storage credentials or private URLs.
-const proofQuery=`SELECT s.id,s.task,s.format,s.username,s.comment_text,s.ocr_review,
+const proofQuery=`SELECT s.id,s.task,s.format,s.username,s.comment_text,s.ocr_review,s.ai_scan,
  COALESCE(s.link,CASE WHEN s.format='link' THEN s.evidence END) AS evidence,s.link,s.evidence_hash,s.status,s.feedback,s.created,
  t.task_key,t.deleted AS task_deleted,t.urgent_deadline,t.campaign,t.member,t.title,t.portal,t.target_url,t.due,t.submission_mode,
  t.status AS task_status,u.name,c.title AS "campaignTitle",
@@ -767,14 +775,14 @@ const mutations = {
  async submitEngagement(data,user){
   const {task,identity}=await checkComment(data,user,false);
   const proof=data.preparedProof;
-  const inserted=await get('INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,link,cloud_id,image_hash,username,account_key,comment_text,ocr_review) VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id',task.id,proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,identity.username,identity.key,proof.comment,proof.review);
+  const inserted=await get('INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,link,cloud_id,image_hash,username,account_key,comment_text,ocr_review,ai_scan) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',task.id,proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,identity.username,identity.key,proof.comment,proof.review,proof.scan);
   await run("UPDATE engagement_tasks SET status='Submitted' WHERE id=?",task.id);
   return savedProof(task,inserted.id);
  },
  async editEngagement(data,user){
   const {task,identity,prior:submission}=await checkComment(data,user,true);
   const proof=data.preparedProof;
-  await run("UPDATE engagement_submissions SET format=?,evidence=?,evidence_hash=?,link=?,cloud_id=?,image_hash=?,username=?,account_key=?,comment_text=?,ocr_review=?,status='Submitted',feedback='' WHERE id=?",proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,identity.username,identity.key,proof.comment,proof.review,submission.id);
+  await run("UPDATE engagement_submissions SET format=?,evidence=?,evidence_hash=?,link=?,cloud_id=?,image_hash=?,username=?,account_key=?,comment_text=?,ocr_review=?,ai_scan=?,status='Submitted',feedback='' WHERE id=?",proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,identity.username,identity.key,proof.comment,proof.review,proof.scan,submission.id);
   if(submission.cloud_id&&submission.cloud_id!==proof.cloudId)await enqueueCleanup(submission.cloud_id);
   await run("UPDATE engagement_tasks SET status='Submitted' WHERE id=? AND ?=(SELECT MAX(id) FROM engagement_submissions WHERE task=?)",submission.task,submission.id,submission.task);
   return savedProof(task,submission.id,submission);
@@ -1173,6 +1181,7 @@ const server = createServer(async (req,res) => {
      .map(({social_accounts,...member})=>({...member,instagram:JSON.parse(social_accounts||'[]')
       .filter(account=>account.platform==='Instagram').map(account=>account.username)})) : [],
     teamGroups:admin ? await Promise.all((await all('SELECT id,name FROM team_groups ORDER BY name')).map(async group=>({...group,members:(await all('SELECT member FROM team_group_members WHERE group_id=? ORDER BY member',group.id)).map(row=>row.member)}))) : [],
+    scanEnabled,
     commentAccounts:admin?undefined:await commentOptions(db,user.id),
     drafts:admin?{}:Object.fromEntries((await all('SELECT campaign,contents FROM link_drafts WHERE member=?',user.id)).map(d=>[d.campaign,JSON.parse(d.contents)])),
     today,

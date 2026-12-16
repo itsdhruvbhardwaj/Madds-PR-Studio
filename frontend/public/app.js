@@ -57,7 +57,7 @@ async function withLoading(work,label){
 function request(path,data,signal){
  const send=()=>sendRequest(path,data,signal);
  if(path==='revision'||path==='saveDraft')return send();
- return withLoading(send,['editEngagement','submitEngagement'].includes(path)?'Uploading proof…':undefined);
+ return withLoading(send,['editEngagement','submitEngagement'].includes(path)?(state?.scanEnabled?'Checking screenshot…':'Uploading proof…'):undefined);
 }
 async function sendRequest(path, data, signal) {
  const headers = {Accept:'application/json'};
@@ -81,6 +81,25 @@ function flash(element,text){
  if(text)alertTimers.set(element,setTimeout(()=>{element.textContent='';alertTimers.delete(element);},5000));
 }
 function message(text){flash(notice,text);}
+function showSubmissionResult({proof,count=1,error}={}){
+ const dialog=document.createElement('dialog');
+ dialog.className='submission-result';
+ if(error){dialog.classList.add('is-error');dialog.setAttribute('role','alertdialog');}
+ dialog.setAttribute('aria-labelledby','submission-result-title');
+ dialog.setAttribute('aria-describedby','submission-result-description');
+ const title=error?'Submission issue':count>1?count+' links submitted successfully':'Task submitted successfully';
+ const details=proof?[proof.title,proof.username,'#'+proof.id].filter(Boolean).join(' · '):'';
+ const icon=error?'M28 16v15 M28 39v.2':'m16 28 8 8 16-16';
+ dialog.innerHTML='<svg aria-hidden="true" width="56" height="56" viewBox="0 0 56 56"><circle cx="28" cy="28" r="28" fill="currentColor" opacity=".14"/><path d="'+icon+'" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>'+
+  '<h2 id="submission-result-title">'+title+'</h2>'+
+  '<div id="submission-result-description">'+(details?'<strong>'+escape(details)+'</strong>':'')+
+  '<p>'+(error?escape(error):['uncertain','unavailable'].includes(proof?.ai_scan)?'The scanner could not verify the username. An admin will check your screenshot.':'Pending admin review. You can track the status in Submission history.')+'</p></div>'+
+  '<button type="button" autofocus>'+(error?'Got it':'Done')+'</button>';
+ dialog.querySelector('button').onclick=()=>dialog.close();
+ dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ document.body.append(dialog);
+ dialog.showModal();
+}
 function input(label,name,extra='') {
  return '<label>'+label+'<input name="'+name+'" '+extra+' required></label>';
 }
@@ -401,7 +420,10 @@ function commentName(proof){
  return proof.username?'<span class="proof-username">'+escape(proof.username)+'</span>':'';
 }
 function extractedComment(proof){
- return (proof.comment_text?'<div class="proof-text"><strong>Comment from screenshot</strong><span>'+escape(proof.comment_text)+'</span></div>':'');
+ const labels={pending:'AI scan pending',matched:'AI found the selected username',not_found:'AI did not find the selected username',uncertain:'AI could not confirm the comment',unavailable:'AI scan unavailable'};
+ const note=state.user.role==='admin'&&labels[proof.ai_scan]&&proof.status==='Submitted'
+  ?'<div class="scan-note">'+labels[proof.ai_scan]+'. Check the screenshot before approving.</div>':'';
+ return note+(proof.comment_text?'<div class="proof-text"><strong>'+(proof.ai_scan?'AI transcription':'Comment from screenshot')+'</strong><span>'+escape(proof.comment_text)+'</span></div>':'');
 }
 function engagementEntry(task,prior=null){
  const limit=task.comments_per_id;
@@ -428,8 +450,7 @@ function engagementEntry(task,prior=null){
  fields+='<label class="comment-image">Screenshot proof<span class="proof-upload">'+proofIcon('upload')+
   '<span><strong>Upload screenshot</strong><small>PNG, JPG or WebP &middot; Max 2 MB</small></span>'+
   '<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp" '+(keepImage?'':'required')+'></span></label>'+
-  '<small class="proof-note">'+proofIcon('info')+(keepImage?'Leave blank to keep the current proof.':'Show your username and full comment. An admin will check the screenshot.')+'</small>';
- fields+='<p class="proof-error" role="alert"></p>';
+  '<small class="proof-note">'+proofIcon('info')+(keepImage?'Leave blank to keep the current proof.':'Show your username and full comment. '+(state.scanEnabled?'OpenRouter AI scans the screenshot to assist admin review.':'An admin will check the screenshot.'))+'</small>';
  const id=prior?'name="submission" value="'+prior.id+'"':'name="task" value="'+task.id+'"';
  return form(prior?'editEngagement':'submitEngagement','<input type="hidden" '+id+'>'+fields,prior?'Save and resubmit':'Submit proof');
 }
@@ -488,20 +509,41 @@ function proofDate(value,time=false){
  return new Date(value).toLocaleString('en-GB',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',
   ...(time?{hour:'numeric',minute:'2-digit',hour12:true}:{year:'numeric'})}).replace(/am|pm/g,m=>m.toUpperCase());
 }
-function deleteProofForm(item){
+function deleteProofForm(item,label='Delete submission'){
  if(item.status==='Approved')return '';
- return form('deleteEngagement','<input type="hidden" name="submission" value="'+item.id+'"><input type="hidden" name="proofHash" value="'+escape(item.evidence_hash)+'">','Delete submission');
+ return form('deleteEngagement','<input type="hidden" name="submission" value="'+item.id+'"><input type="hidden" name="proofHash" value="'+escape(item.evidence_hash)+'">',label);
+}
+function taskProofHistory(task,submissions,project){
+ if(!submissions.length)return '';
+ const canEdit=!project.stopped&&taskWindowOpen(task,project);
+ const approved=submissions.filter(item=>item.status==='Approved').length;
+ const headings=['Submission','Account','Comment','Proof','Status & feedback','Actions'];
+ const rows=submissions.map(item=>{
+  const mode=engagementMode(item);
+  const link=['link','both'].includes(mode)&&item.evidence?'<a target="_blank" rel="noopener noreferrer" href="'+escape(item.evidence)+'">Open link</a>':'';
+  const image=['screenshot','both'].includes(mode)?'<a href="/api/engagement-evidence?id='+item.id+'&amp;portal=team" target="_blank" rel="noopener noreferrer">Screenshot</a>':'';
+  const editable=canEdit&&['Submitted','Changes requested'].includes(item.status);
+  const editor='proof-editor-'+item.id;
+  const edit=editable?'<button type="button" aria-expanded="false" aria-controls="'+editor+'" data-edit-proof>Edit</button>':'';
+  const comment=item.comment_text?'<small>'+(item.ai_scan?'AI transcription':'Transcription')+'</small>'+escape(item.comment_text):'&mdash;';
+  const cells=[
+   '<strong>#'+item.id+'</strong><small>'+escape(indiaTimestamp(item.created.replace(' ','T')+'Z'))+'</small>',
+   item.username?'<strong>'+escape(item.username)+'</strong>':'&mdash;',
+   comment,
+   image+link+(item.duplicate?'<small class="warning">Possible duplicate</small>':''),
+   badge(item.status)+(item.feedback?'<small>'+escape(item.feedback)+'</small>':''),
+   edit||item.status!=='Approved'?'<div class="proof-actions">'+edit+deleteProofForm(item,'Delete')+'</div>':'&mdash;'
+  ];
+  const row='<tr>'+cells.map((value,i)=>'<td data-label="'+headings[i]+'"><div>'+value+'</div></td>').join('')+'</tr>';
+  return row+(editable?'<tr hidden class="proof-editor" id="'+editor+'"><td colspan="6">'+engagementEntry(task,item)+'</td></tr>':'');
+ }).join('');
+ return '<details class="submission-history"><summary><strong>Submission history</strong><span class="history-count">'+submissions.length+'</span><span class="history-hint">'+approved+' approved</span></summary>'+
+  '<div class="proof-ledger"><table aria-label="Submission history for '+escape(task.title)+'"><thead><tr>'+headings.map(label=>'<th scope="col">'+label+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div></details>';
 }
 function engagementTaskCard(task){
  const submissions=(state.engagementSubmissions||[]).filter(item=>item.task===task.id).sort((a,b)=>a.id-b.id);
- const records=submissions.map((item,index)=>{
-  const mode=engagementMode(item),links=(mode==='link'||mode==='both')&&item.evidence?'<a target="_blank" rel="noopener noreferrer" href="'+escape(item.evidence)+'">Open submitted link</a>':'',image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+item.id+'&portal=team" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
-  const editable=taskWindowOpen(task,state.campaigns.find(project=>project.id===task.campaign))&&['Submitted','Changes requested'].includes(item.status);
-  const edit=editable?'<details class="engagement-edit"><summary>Edit submission</summary>'+engagementEntry(task,item)+'</details>':'';
-  return '<article class="proof-row status-row-'+statusKey(item.status)+'"><div class="proof-row-heading"><span class="proof-number">#'+(index+1)+'</span>'+badge(item.status)+commentName(item)+'<span class="proof-id">Submission '+item.id+'</span></div><div class="engagement-proof-links">'+links+image+'</div>'+extractedComment(item)+(item.duplicate?'<span class="warning">Possible duplicate proof</span>':'')+(item.feedback?'<p class="proof-feedback"><strong>Admin feedback:</strong> '+escape(item.feedback)+'</p>':'')+edit+deleteProofForm(item)+'</article>';
- }).join('');
- const history=submissions.length?'<details class="submission-history"><summary><strong>Submission history</strong><span class="history-count">'+submissions.length+'</span><span class="history-hint">'+submissions.filter(x=>x.status==='Approved').length+' approved</span></summary><div class="proof-list">'+records+'</div></details>':'<p class="no-proof">No submissions yet. Submit the required proof below.</p>';
  const project=state.campaigns.find(item=>item.id===task.campaign);
+ const history=taskProofHistory(task,submissions,project);
  const used=submissions.filter(item=>item.status!=='Rejected').length;
  const remaining=Math.max(0,task.submission_limit-used);
  const open=!project?.stopped&&taskWindowOpen(task,project);
@@ -1219,14 +1261,15 @@ function submissionHistory(){
   const title=kind==='Post task'||item.title!=='Monthly platform submission'?'<small>'+escape(item.title)+'</small>':'';
   const decision=item.status==='Submitted'?'<span class="badge status-badge status-submitted submitted">Pending review</span>':badge(item.status);
   return '<tr><td data-label="Submitted">'+escape(timestamp)+'</td><td data-label="Work"><strong>'+kind+'</strong>'+title+'</td>'+
-   '<td data-label="Platform">'+escape(item.portal)+name+'</td><td data-label="Proof"><div class="history-proof">'+proof+screenshot+'</div>'+(kind==='Post task'?deleteProofForm(item):'')+'</td>'+
-   '<td data-label="Status">'+decision+'</td><td data-label="Feedback">'+(escape(item.feedback)||'&mdash;')+'</td></tr>';
+   '<td data-label="Platform">'+escape(item.portal)+name+'</td><td data-label="Proof"><div class="history-proof">'+proof+screenshot+'</div></td>'+
+   '<td data-label="Status">'+decision+'</td><td data-label="Feedback">'+(escape(item.feedback)||'&mdash;')+'</td>'+
+   '<td class="history-actions">'+(kind==='Post task'?deleteProofForm(item):'')+'</td></tr>';
  }).join('');
  const pages=matches.length>size?'<div class="review-pages"><span>'+(offset+1)+'&ndash;'+Math.min(offset+size,matches.length)+' of '+matches.length+'</span>'+
   '<button class="secondary" data-submission-page="-1" '+(!submissionPage?'disabled':'')+'>Previous</button>'+
   '<button class="secondary" data-submission-page="1" '+(offset+size>=matches.length?'disabled':'')+'>Next</button></div>':'';
  return panelBody(summary+'<div class="table-scroll"><table class="workspace-table history-table" aria-label="Your submissions"><thead><tr>'+
-  '<th scope="col">Submitted</th><th scope="col">Work</th><th scope="col">Platform</th><th scope="col">Proof</th><th scope="col">Status</th><th scope="col">Feedback</th></tr></thead>'+
+  '<th scope="col">Submitted</th><th scope="col">Work</th><th scope="col">Platform</th><th scope="col">Proof</th><th scope="col">Status</th><th scope="col">Feedback</th><th scope="col" class="history-actions">Actions</th></tr></thead>'+
   '<tbody>'+rows+'</tbody></table></div>'+pages);
 }
 function projectSubmissions(){
@@ -1514,8 +1557,6 @@ document.addEventListener('click',async event=>{
 document.addEventListener('change',async event=>{
  if(event.target.name==='expiryMode')changeExpiryMode(event.target);
  if(event.target.name==='portal')syncProofSelector(event.target.form?.elements);
- const proofError=event.target.form?.querySelector('.proof-error');
- if(proofError)proofError.textContent='';
  if(event.target.dataset.assignmentFilter){
   if(event.target.dataset.assignmentFilter==='project'){
    assignmentProject=event.target.value;
@@ -1577,6 +1618,14 @@ document.addEventListener('change',async event=>{
  if(event.target.id==='status-filter'){filter=event.target.value;render();document.querySelector('#status-filter').focus();}
 });
 app.addEventListener('click',event=>{
+ const editProof=event.target.closest('[data-edit-proof]');
+ if(editProof){
+  const editor=document.getElementById(editProof.getAttribute('aria-controls'));
+  editor.hidden=!editor.hidden;
+  editProof.setAttribute('aria-expanded',String(!editor.hidden));
+  editProof.textContent=editor.hidden?'Edit':'Close';
+  return;
+ }
  const trigger=event.target.closest('[data-delete-dialog]');
  if(trigger){
   const dialog=trigger.nextElementSibling;
@@ -1634,16 +1683,16 @@ app.addEventListener('submit',async event=>{
   data.platforms=fields.getAll('platforms');
   data.portalLimits=Object.fromEntries(Array.from(form.querySelectorAll('[data-limit]:enabled'),input=>[input.dataset.limit,input.value]));
  }
+ const isProof=action==='submitEngagement'||action==='editEngagement';
+ const isSubmission=isProof||['submit','submitBatch','submitProject','editLink'].includes(action);
  pending=true;
  const button=form.querySelector('button[type="submit"]');
  const buttonLabel=button.textContent;
  button.disabled=true;
  message('');
  try {
-  const isProof=action==='submitEngagement'||action==='editEngagement';
   let payload=data;
   if(isProof){
-   form.querySelector('.proof-error').textContent='';
    const file=form.elements.screenshotFile.files[0];
    if(file){
     if(file.size>2*1024*1024)throw new Error('Screenshot must be 2 MB or smaller.');
@@ -1671,11 +1720,20 @@ app.addEventListener('submit',async event=>{
   if(action==='deleteMember'){message('Member permanently deleted.');return;}
   if(action==='memberAccess'){message(data.active?'Team access restored.':'Team access revoked.');return;}
   if(action==='deleteEngagementTask'){message('Task deleted.');return;}
-  message(action==='deleteEngagement'?'Submission deleted.':action==='teamGroup'?'Team group saved.':action==='deleteTeamGroup'?'Team group deleted.':action==='engagementTask'?'Task assigned.':action==='editEngagementTask'?'Task updated.':action==='submitEngagement'?'Task evidence submitted for review.':action==='editEngagement'?'Task submission updated and sent for review.':action==='reviewEngagement'?'Task review saved.':action==='submitBatch'?(data.rows.length===1?'Link submitted for review.':data.rows.length+' links submitted for review.'):action==='editLink'?'Link updated.':action==='review'?'Review saved.':action==='members'?'Google access saved.':'Saved.');
+  if(isSubmission){
+   showSubmissionResult({proof:result.proof,count:data.rows?.length});
+   return;
+  }
+  message(action==='deleteEngagement'?'Submission deleted.':action==='teamGroup'?'Team group saved.':action==='deleteTeamGroup'?'Team group deleted.':action==='engagementTask'?'Task assigned.':action==='editEngagementTask'?'Task updated.':action==='reviewEngagement'?'Task review saved.':action==='review'?'Review saved.':action==='members'?'Google access saved.':'Saved.');
  } catch(error){
   if(error.status===401)await load();
   form.inert=false;
-  const alert=form.querySelector('.delete-error,.task-edit-error,.proof-error');
+  if(isSubmission){
+   const reason=error instanceof TypeError?'Could not confirm your submission. Check Submission history before trying again.':error.message;
+   showSubmissionResult({error:reason||'Check your submission and try again.'});
+   return;
+  }
+  const alert=form.querySelector('.delete-error,.task-edit-error');
   if(alert&&form.isConnected)flash(alert,error.message);
   else message(error.message);
  }

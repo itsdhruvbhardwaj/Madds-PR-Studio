@@ -34,7 +34,7 @@ export async function projectWorkbook({project,today,submissions,posts}) {
   linkCount+=links;
   // Platform names come from the portal list. Excel doesn't allow slashes in sheet names.
   const name=platform==='X / Twitter'?'X':platform;
-  const ws=sheet(name,[['Submitted (IST)',24],['Work type',18],['Member',24],['Username',24],['Task',34],['Target post',24],['Published link',42],['Screenshot',26],['Due date',16],['Reference',18],['Comment (OCR)',60]]);
+  const ws=sheet(name,[['Submitted (IST)',24],['Work type',18],['Member',24],['Username',24],['Task',34],['Target post',24],['Published link',42],['Screenshot',26],['Due date',16],['Reference',18],['Comment transcription',60]]);
   ws.autoFilter='A1:K1';
   for(const item of items.sort((a,b)=>a.created.localeCompare(b.created)||(a.proof_id||a.id)-(b.proof_id||b.id))){
    const post=Boolean(item.proof_id);

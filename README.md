@@ -18,6 +18,12 @@ In **Team > Profile**, save the usernames you use on each platform. For each pos
 
 Admins can set **Comments per username** on each regular or urgent post task. It defaults to one and works alongside **Submissions per member**. The same handle shares its allowance across all members on that task, ignoring case and a leading @. Pending, approved and changes-requested comments count. Editing a proof keeps the original username and uses no additional slot. Earlier proofs without a recorded username remain in history and cannot count towards a specific account.
 
+### Optional OpenRouter scanning
+
+Set `OPENROUTER_API_KEY` in the backend environment and restart the service. Leave it blank for manual review only. Override `OPENROUTER_MODEL` with a vision model supporting strict JSON schema if needed. The default is `google/gemini-3.1-flash-lite`.
+
+With scanning enabled, the server checks new screenshots before saving. A clear username mismatch returns a correction prompt without using a submission slot. The server sends a metadata-stripped image copy to OpenRouter and its model provider, including other visible comments. Requests can incur charges. Scans run in memory, up to four concurrent requests and ten per member per minute per server. Interruptions, provider failures or unclear images require manual review. Scans never change approval or payment. Existing screenshots are not scanned retroactively.
+
 Admins manually compare each screenshot with the selected username and comment in **Assignments**. Rejection frees the member and username slots. While the task is open, members can submit again with any eligible saved account and a fresh screenshot. Previous attempts and feedback remain in history unless the member deletes an unapproved attempt.
 
 ## Client reports and project finances

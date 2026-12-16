@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 // Run the actual HTTP handlers with isolated SQLite data and no external requests.
-export async function studio({initialSql}={}){
+export async function studio({initialSql,scan=false}={}){
  const directory=mkdtempSync(join(tmpdir(),'madds-test-'));
  if(initialSql){
   const existing=new DatabaseSync(join(directory,'desk.sqlite'));
@@ -22,6 +22,10 @@ export async function studio({initialSql}={}){
  await new Promise(resolve=>probe.close(resolve));
  const origin='http://127.0.0.1:'+port;
  const script=`globalThis.fetch=async (url,{body})=>{
+  if(url==='https://openrouter.ai/api/v1/chat/completions'&&process.env.OPENROUTER_API_KEY==='test'){
+   const comments=[{author:'jaipalsingh_007',text:'Amazing',clear:true}];
+   return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({comments})}}]});
+  }
   if(!url.startsWith('https://api.cloudinary.com/v1_1/mock/'))throw new Error('Unexpected external request');
   const id=body.get('public_id');
   return Response.json({public_id:id,secure_url:'https://example.com/'+id+'.webp',result:'ok'});
@@ -29,7 +33,7 @@ export async function studio({initialSql}={}){
  import('./backend/server.mjs');`;
  const child=spawn(process.execPath,['-e',script],{
   cwd:fileURLToPath(new URL('../',import.meta.url)),windowsHide:true,stdio:['ignore','pipe','inherit'],
-  env:{...process.env,PORT:String(port),PR_ORIGIN:origin,RENDER:'false',PR_DATA_DIR:directory,DATABASE_URL:'',
+  env:{...process.env,OPENROUTER_API_KEY:scan?'test':'',PORT:String(port),PR_ORIGIN:origin,RENDER:'false',PR_DATA_DIR:directory,DATABASE_URL:'',
    PR_ADMIN_EMAILS:'admin@example.com',CLOUDINARY_CLOUD_NAME:'mock',CLOUDINARY_API_KEY:'mock',CLOUDINARY_API_SECRET:'mock'}
  });
  let db;
