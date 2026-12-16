@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractComment, screenshotLines } from '../backend/comment-text.mjs';
+import { extractComment, screenshotLines, instagramCandidate } from '../backend/comment-text.mjs';
 
 function lines(...rows){
  return rows.map((text,i)=>({text,x:100,top:i*40,bottom:i*40+30,height:30}));
@@ -48,4 +48,18 @@ test('masked emoji preserve comment alignment and do not join distant columns',(
  const boxes=[100,145,280,322].map(left=>({left,right:left+38,top:81,bottom:119}));
  const tsv=words.map(([x,y,w,h,text])=>[5,1,1,1,1,1,x,y,w,h,95,text].join('\t')).join('\n');
  assert.equal(extractComment(screenshotLines(tsv,boxes),'demo','Instagram'),'Great work!');
+});
+
+test('Instagram retries require one timed, closely matching author with a readable comment',()=>{
+ const lookup=(...rows)=>instagramCandidate(lines(...rows),'__justtanuu12__');
+ assert.equal(lookup('_justtanuui2_ 24m','Amazing, keep it up','Reply').comment,'Amazing, keep it up');
+ for(const rows of [
+  ['other 2h','@_justtanuui2_ 24m','Unrelated'],
+  ['_justtanuui2_','No timestamp'],
+  ['_justtanuu13_ 24m','Different number'],
+  ['justtanuu12 24m','Different name'],
+  ['_justtanuui2_ 24m','One','Reply','__justtanuui2__ 12m','Two'],
+  ['_justtanuui2_ 24m','Caption','Comments','other 1h','Another comment']
+ ])assert.equal(lookup(...rows),null);
+ assert.throws(()=>lookup('_justtanuui2_ 24m','Reply'),{status:422});
 });

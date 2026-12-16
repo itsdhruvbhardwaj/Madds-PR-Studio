@@ -535,3 +535,29 @@ test('OCR skips coloured faces between words and after text without changing upl
   assert.equal(proof.evidence_hash,createHash('sha256').update(Buffer.from(image.split(',')[1],'base64')).digest('hex'));
  }
 });
+
+test('uncertain Instagram authors require an admin check tied to the current image',async t=>{
+ const {call,db,today}=await setup(t);
+ await call(1,'engagementTask',{campaign:10,title:'Verify account',portal:'Instagram',targetUrl:'https://www.instagram.com/p/check/',startDate:today,endDate:today,submissionLimit:1,commentsPerId:1,members:[2]});
+ const task=db.prepare('SELECT id FROM engagement_tasks WHERE member=2').get().id;
+ const username='Stud1o';
+ await call(2,'saveProfile',{mobile:'',accounts:[{platform:'Instagram',username}]});
+ const upload={task,username,screenshot:await screenshot('Studio'),ocr_review:null};
+ const {proof}=await call(2,'submitEngagement',upload);
+ assert.equal(proof.status,'Submitted');
+ assert.ok(proof.ocr_review);
+ assert.equal(proof.comment_text,'Great post!');
+ await call(2,'submitEngagement',upload,409);
+ const submission=proof.id;
+ const decision={submission,status:'Approved'};
+ await call(1,'reviewEngagement',decision,409);
+ await call(2,'editEngagement',{submission});
+ await call(1,'reviewEngagement',decision,409);
+ const updated=await call(2,'editEngagement',{submission,screenshot:await screenshot('Studio','Awesome!')});
+ await call(1,'reviewEngagement',{...decision,confirmUsername:proof.evidence_hash},409);
+ assert.equal((await call(1,'finance?project=10')).earned,0);
+ const confirmed={...decision,confirmUsername:updated.proof.evidence_hash};
+ await call(2,'reviewEngagement',confirmed,403);
+ await call(1,'reviewEngagement',confirmed);
+ assert.equal((await call(1,'state')).engagementSubmissions[0].status,'Approved');
+});

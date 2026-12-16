@@ -112,7 +112,7 @@ await db.transaction(async ()=>{
   WHEN (SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=engagement_tasks.id)>COALESCE((SELECT daily_limit FROM portal_limits p WHERE p.campaign=engagement_tasks.campaign AND p.portal=engagement_tasks.portal),1)
   THEN (SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=engagement_tasks.id)
   ELSE COALESCE((SELECT daily_limit FROM portal_limits p WHERE p.campaign=engagement_tasks.campaign AND p.portal=engagement_tasks.portal),1) END WHERE submission_limit IS NULL`);
- await ensureColumns('engagement_submissions',{comment_text:'TEXT',username:'TEXT',account_key:'TEXT',link:'TEXT',cloud_id:'TEXT',image_hash:'TEXT',approved_month:'TEXT',awarded_paise:'INTEGER'});
+ await ensureColumns('engagement_submissions',{ocr_review:'TEXT',comment_text:'TEXT',username:'TEXT',account_key:'TEXT',link:'TEXT',cloud_id:'TEXT',image_hash:'TEXT',approved_month:'TEXT',awarded_paise:'INTEGER'});
  await db.exec('CREATE INDEX IF NOT EXISTS comment_usage ON engagement_submissions(task,account_key)');
  await db.exec('CREATE INDEX IF NOT EXISTS proof_cloud_id ON engagement_submissions(cloud_id) WHERE cloud_id IS NOT NULL');
  await ensureColumns('submissions',{approved_month:'TEXT'});
@@ -255,7 +255,7 @@ async function engagementProof(task,data,identity,previous){
  }
  const newImage=data.screenshot||(typeof data.evidence==='string'&&data.evidence.startsWith('data:image/')?data.evidence:'');
  if(!newImage&&previous?.status!=='Rejected'&&previous?.cloud_id&&previous.comment_text&&previous.account_key===identity.key){
-  return {format:mode,evidence:previous.evidence,evidenceHash:previous.image_hash,link,cloudId:previous.cloud_id,imageHash:previous.image_hash,comment:previous.comment_text};
+  return {format:mode,evidence:previous.evidence,evidenceHash:previous.image_hash,link,cloudId:previous.cloud_id,imageHash:previous.image_hash,comment:previous.comment_text,review:previous.ocr_review};
  }
  if(!newImage&&previous)fail('Upload a screenshot showing your username and full comment so we can check this proof.',422);
  // Installed clients may still send a JSON data URL. New clients upload the original file.
@@ -268,10 +268,10 @@ async function engagementProof(task,data,identity,previous){
  const signatures={png:bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),jpeg:bytes[0]===255&&bytes[1]===216&&bytes[2]===255,webp:bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP'};
  if(!signatures[match[1]])fail('The uploaded file does not match its image type.');
  const imageHash=createHash('sha256').update(bytes).digest('hex');
- const comment=await verifyScreenshot(bytes,identity.username,task.portal,task.member,imageHash);
+ const {comment,review}=await verifyScreenshot(bytes,identity.username,task.portal,task.member,imageHash);
  const asset=await uploadProof(task.campaign,file?newImage:new Blob([bytes],{type:'image/'+match[1]}));
  data.createdAssets.push(asset.id);
- return {format:mode,evidence:asset.url,evidenceHash:imageHash,imageHash,cloudId:asset.id,link,comment};
+ return {format:mode,evidence:asset.url,evidenceHash:imageHash,imageHash,cloudId:asset.id,link,comment,review};
 }
 async function body(req,allowScreenshot=false) {
  const contentType=req.headers['content-type'];
@@ -618,7 +618,7 @@ async function checkComment(data,user,editing){
 }
 
 // Share the workspace projection so the save response never exposes storage credentials or private URLs.
-const proofQuery=`SELECT s.id,s.task,s.format,s.username,s.comment_text,
+const proofQuery=`SELECT s.id,s.task,s.format,s.username,s.comment_text,s.ocr_review,
  COALESCE(s.link,CASE WHEN s.format='link' THEN s.evidence END) AS evidence,s.link,s.evidence_hash,s.status,s.feedback,s.created,
  t.task_key,t.deleted AS task_deleted,t.urgent_deadline,t.campaign,t.member,t.title,t.portal,t.target_url,t.due,t.submission_mode,
  t.status AS task_status,u.name,c.title AS "campaignTitle",
@@ -760,14 +760,14 @@ const mutations = {
  async submitEngagement(data,user){
   const {task,identity}=await checkComment(data,user,false);
   const proof=data.preparedProof;
-  const inserted=await get('INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,link,cloud_id,image_hash,username,account_key,comment_text) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id',task.id,proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,identity.username,identity.key,proof.comment);
+  const inserted=await get('INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,link,cloud_id,image_hash,username,account_key,comment_text,ocr_review) VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id',task.id,proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,identity.username,identity.key,proof.comment,proof.review);
   await run("UPDATE engagement_tasks SET status='Submitted' WHERE id=?",task.id);
   return savedProof(task,inserted.id);
  },
  async editEngagement(data,user){
   const {task,identity,prior:submission}=await checkComment(data,user,true);
   const proof=data.preparedProof;
-  await run("UPDATE engagement_submissions SET format=?,evidence=?,evidence_hash=?,link=?,cloud_id=?,image_hash=?,username=?,account_key=?,comment_text=?,status='Submitted',feedback='' WHERE id=?",proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,identity.username,identity.key,proof.comment,submission.id);
+  await run("UPDATE engagement_submissions SET format=?,evidence=?,evidence_hash=?,link=?,cloud_id=?,image_hash=?,username=?,account_key=?,comment_text=?,ocr_review=?,status='Submitted',feedback='' WHERE id=?",proof.format,proof.evidence,proof.evidenceHash,proof.link,proof.cloudId,proof.imageHash,identity.username,identity.key,proof.comment,proof.review,submission.id);
   if(submission.cloud_id&&submission.cloud_id!==proof.cloudId)await enqueueCleanup(submission.cloud_id);
   await run("UPDATE engagement_tasks SET status='Submitted' WHERE id=? AND ?=(SELECT MAX(id) FROM engagement_submissions WHERE task=?)",submission.task,submission.id,submission.task);
   return savedProof(task,submission.id,submission);
@@ -777,6 +777,9 @@ const mutations = {
   if(!submission)fail('Task submission unavailable.',404);
   if(!['Approved','Changes requested','Rejected'].includes(data.status))fail('Choose a review decision.');
   if(data.status===submission.status)fail('Choose a different status.',409);
+  if(data.status==='Approved'&&submission.ocr_review&&(!submission.image_hash||data.confirmUsername!==submission.image_hash)){
+   fail('Check the current screenshot and confirm the exact Instagram username before approval.',409);
+  }
   const feedback=data.status==='Approved'?'':field(data.feedback,'Feedback',1500);
   const task=await get('SELECT t.member,t.deleted,COALESCE(t.pay_paise,c.pay_paise,250) AS pay_paise FROM engagement_tasks t JOIN campaigns c ON c.id=t.campaign WHERE t.id=?',submission.task);
   if(task.deleted&&data.status==='Changes requested')fail('Members cannot revise proofs for a deleted task.',409);

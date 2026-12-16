@@ -285,7 +285,7 @@ function engagementReviewQueue(projectId){
   const mode=engagementMode(s);
   const link=(mode==='link'||mode==='both')&&s.evidence?'<a href="'+escape(s.evidence)+'" target="_blank" rel="noopener noreferrer">Open submitted link</a>':'';
   const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+s.id+'&portal=admin" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
-  const decision=reviewDecision('reviewEngagement',s.id,s.status,s.task_deleted);
+  const decision=reviewDecision('reviewEngagement',s.id,s.status,s.task_deleted,s);
   return '<tr><td>'+reviewedTaskTitle(s)+'</td><td>'+escape(s.name)+commentName(s)+'</td><td>'+platformChip(s.portal)+'</td><td><a href="'+escape(s.target_url)+'" target="_blank" rel="noopener noreferrer">Open post</a></td><td>'+link+' '+image+extractedComment(s)+(s.duplicate?' <span class="warning">Duplicate evidence</span>':'')+'</td><td>'+decision+'</td></tr>';
  }).join('');
  return '<section class="panel">'+filters+(rows?'<div class="table-scroll"><table class="workspace-table review-table engagement-review"><thead><tr><th>Task</th><th>Member</th><th>Platform</th><th>Target post</th><th>Proof</th><th>Decision</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty(tasks.length?'No pending task submissions match these filters.':'No tasks have been created for this project.'))+'</section>';
@@ -401,7 +401,14 @@ function commentName(proof){
  return proof.username?'<span class="proof-username">'+escape(proof.username)+'</span>':'';
 }
 function extractedComment(proof){
- return proof.comment_text?'<div class="proof-text"><strong>Comment from screenshot</strong><span>'+escape(proof.comment_text)+'</span></div>':'';
+ let notice='';
+ if(proof.ocr_review&&proof.status!=='Approved'){
+  const scans=[...new Set(JSON.parse(proof.ocr_review).filter(Boolean))];
+  const text=state.user.role==='admin'?'Check username against screenshot. Selected '+proof.username+' · OCR read '+scans.join(' / '):
+   proof.status==='Submitted'?'Username awaiting admin verification.':'Username could not be verified automatically.';
+  notice='<div class="ocr-review">'+escape(text)+'</div>';
+ }
+ return notice+(proof.comment_text?'<div class="proof-text"><strong>Comment from screenshot</strong><span>'+escape(proof.comment_text)+'</span></div>':'');
 }
 function engagementEntry(task,prior=null){
  const limit=task.comments_per_id;
@@ -760,7 +767,7 @@ function openTaskEditor(id){
  dialog.setAttribute('aria-labelledby','task-editor-title');
  dialog.innerHTML='<h2 id="task-editor-title" tabindex="-1" autofocus>Edit task</h2><p>'+escape(project.title)+'</p>'+
   '<form data-action="editEngagementTask"><div class="task-editor-fields">'+postTaskFields(project,assignments)+'</div>'+
-  '<p class="task-edit-error" role="alert"></p><div class="dialog-actions"><button type="button" class="secondary">Cancel</button><button type="submit">Save changes</button></div></form>';
+  '<p class="task-edit-error" role="alert"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-task-edit>Cancel</button><button type="submit">Save changes</button></div></form>';
  const taskForm=dialog.querySelector('form');
  syncMemberSelection(taskForm);
  const fields=taskForm.elements;
@@ -768,7 +775,7 @@ function openTaskEditor(id){
  fields.submissionMode.value=engagementMode(task);
  fields.portal.disabled=fields.targetUrl.readOnly;
  syncProofSelector(fields);
- dialog.querySelector('button[type="button"]').addEventListener('click',()=>dialog.close());
+ dialog.querySelector('[data-cancel-task-edit]').addEventListener('click',()=>dialog.close());
  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
  app.append(dialog);
  dialog.showModal();
@@ -854,9 +861,10 @@ function linkAssignments(){
 let assignmentProject='';
 let assignmentMember='';
 let assignmentStatus='Approved';
-function reviewDecision(action,id,status,deleted=false){
+function reviewDecision(action,id,status,deleted=false,proof=null){
+ const confirm=proof?.ocr_review?'<label class="confirm-username" hidden><input type="checkbox" name="confirmUsername" disabled value="'+escape(proof.evidence_hash)+'">I checked the screenshot and confirmed the exact username '+escape(proof.username)+'.</label>':'';
  const choices=['Approved','Changes requested','Rejected'].filter(value=>value!==status&&!(deleted&&value==='Changes requested'));
- return form(action,'<input type="hidden" name="submission" value="'+id+'"><select required name="status" aria-label="New status"><option value="">Choose status</option>'+options(choices,x=>x,x=>x)+'</select><input hidden disabled name="feedback" maxlength="1500" aria-label="Feedback" placeholder="Required feedback">','Save');
+ return form(action,'<input type="hidden" name="submission" value="'+id+'"><select required name="status" aria-label="New status"><option value="">Choose status</option>'+options(choices,x=>x,x=>x)+'</select>'+confirm+'<input hidden disabled name="feedback" maxlength="1500" aria-label="Feedback" placeholder="Required feedback">','Save');
 }
 function assignments(){
  const projects=state.campaigns;
@@ -872,7 +880,7 @@ function assignments(){
   const mode=engagementMode(proof);
   const link=(mode==='link'||mode==='both')&&proof.evidence?'<a href="'+escape(proof.evidence)+'" target="_blank" rel="noopener noreferrer">Open link</a>':'';
   const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+proof.id+'&portal=admin" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
-  const decision=reviewDecision('reviewEngagement',proof.id,proof.status,proof.task_deleted);
+  const decision=reviewDecision('reviewEngagement',proof.id,proof.status,proof.task_deleted,proof);
   return '<tr><td>'+escape(proof.campaignTitle)+'</td><td>'+reviewedTaskTitle(proof)+'</td><td>'+escape(proof.name)+commentName(proof)+'</td><td>'+platformChip(proof.portal)+'</td><td>'+badge(proof.status)+'</td><td>'+link+' '+image+extractedComment(proof)+'</td><td>'+decision+'</td></tr>';
  }).join('');
  const table=rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Project</th><th>Task</th><th>Member</th><th>Platform</th><th>Status</th><th>Proof</th><th>Change status</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No task submissions match these filters.');
@@ -1554,6 +1562,12 @@ document.addEventListener('change',async event=>{
   return;
  }
  if(event.target.matches('form[data-action="review"] select[name="status"],form[data-action="reviewEngagement"] select[name="status"]')){
+  const confirm=event.target.form.elements.confirmUsername;
+  if(confirm){
+   confirm.checked=false;
+   confirm.required=event.target.value==='Approved';
+   confirm.disabled=confirm.closest('label').hidden=!confirm.required;
+  }
   const feedback=event.target.form.elements.feedback;
   const needed=['Changes requested','Rejected'].includes(event.target.value);
   feedback.hidden=feedback.disabled=!needed;
@@ -1663,6 +1677,7 @@ app.addEventListener('submit',async event=>{
     (project.querySelector(focusTarget)||project.querySelector('summary')).focus();
    }
   }
+  if(isProof&&result.proof?.ocr_review){message('Proof submitted. An admin will verify the username on your screenshot.');return;}
   if(action==='deleteMember'){message('Member permanently deleted.');return;}
   if(action==='memberAccess'){message(data.active?'Team access restored.':'Team access revoked.');return;}
   if(action==='deleteEngagementTask'){message('Task deleted.');return;}

@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { createWorker, OEM, PSM } from 'tesseract.js';
 import english from '@tesseract.js-data/eng';
 import hindi from '@tesseract.js-data/hin';
-import { extractComment, screenshotLines } from './comment-text.mjs';
+import { extractComment, screenshotLines, instagramCandidate, similarInstagramHandle } from './comment-text.mjs';
 
 const busy=()=>Object.assign(new Error('Screenshot verification is busy. Please submit again in a moment.'),{status:503});
 
@@ -124,15 +124,14 @@ export function warmScreenshotReader(){
  scheduleRelease();
 }
 
-async function readScreenshot(bytes){
- const {image,boxes}=await prepareImage(bytes);
+async function recognize(image,mode,output){
  clearTimeout(idleTimer);
  let timer;
  try{
   reader??=startReader();
-  const job=reader.then(worker=>worker.recognize(image,{tessedit_pageseg_mode:PSM.SPARSE_TEXT,user_defined_dpi:'300'},{text:false,tsv:true}));
+  const job=reader.then(worker=>worker.recognize(image,{tessedit_pageseg_mode:mode,user_defined_dpi:'300'},output));
   const {data}=await Promise.race([job,new Promise((_,reject)=>{timer=setTimeout(reject,30000);})]);
-  return screenshotLines(data.tsv,boxes);
+  return data;
  }catch{
   release();
   throw busy();
@@ -140,6 +139,35 @@ async function readScreenshot(bytes){
   clearTimeout(timer);
   scheduleRelease();
  }
+}
+
+async function readScreenshot(bytes){
+ const {image,boxes}=await prepareImage(bytes);
+ const data=await recognize(image,PSM.SPARSE_TEXT,{text:false,tsv:true});
+ return screenshotLines(data.tsv,boxes);
+}
+
+async function rereadHeader(bytes,line){
+ const {image}=await prepareImage(bytes);
+ const source=sharp(image);
+ const size=await source.metadata();
+ const padding=Math.ceil(line.height*.25);
+ const left=Math.max(0,line.x-padding),top=Math.max(0,line.top-padding);
+ const width=Math.min(size.width,line.right+padding)-left;
+ const height=Math.min(size.height,line.bottom+padding)-top;
+ const crop=await source.extract({left,top,width,height})
+  .resize({height:96,width:2200,fit:'inside'}).normalise().sharpen()
+  .extend({top:12,bottom:12,left:16,right:16,background:'white'}).png().toBuffer();
+ const data=await recognize(crop,PSM.SINGLE_LINE,{text:true});
+ return data.text.trim().split(/\s+/)[0].slice(0,40);
+}
+
+function enqueue(work){
+ if(queued>=5)throw busy();
+ queued++;
+ const job=tail.then(work).finally(()=>{queued--;});
+ tail=job.then(()=>undefined,()=>undefined);
+ return job;
 }
 
 // Only reuse OCR lines, never a verification decision. A corrected username must
@@ -151,19 +179,30 @@ function forget(member){
 }
 
 export async function verifyScreenshot(bytes,username,platform,member,imageHash){
- const last=recent.get(member);
- if(last&&imageHash&&last.imageHash===imageHash)return extractComment(await last.lines,username,platform);
- if(queued>=5)throw busy();
- queued++;
- const lines=tail.then(()=>readScreenshot(bytes)).finally(()=>{queued--;});
- // The queue itself must not retain the last screenshot's text past expiry.
- tail=lines.then(()=>undefined,()=>{if(recent.get(member)?.lines===lines)forget(member);});
- if(member&&imageHash){
-  forget(member);
-  if(recent.size>=10)forget(recent.keys().next().value);
-  const timer=setTimeout(()=>forget(member),60_000);
-  timer.unref();
-  recent.set(member,{imageHash,lines,timer});
+ let cached=recent.get(member);
+ if(!cached||!imageHash||cached.imageHash!==imageHash){
+  const lines=enqueue(()=>readScreenshot(bytes));
+  cached={imageHash,lines};
+  if(member&&imageHash){
+   forget(member);
+   if(recent.size>=10)forget(recent.keys().next().value);
+   cached.timer=setTimeout(()=>forget(member),60_000);
+   recent.set(member,cached);
+   lines.catch(()=>{if(recent.get(member)===cached)forget(member);});
+  }
  }
- return extractComment(await lines,username,platform);
+ const lines=await cached.lines;
+ try{
+  return {comment:extractComment(lines,username,platform),review:null};
+ }catch(error){
+  if(platform!=='Instagram'||!error.missingAuthor)throw error;
+  const candidate=instagramCandidate(lines,username);
+  if(!candidate)throw error;
+  const {line,observed,comment}=candidate;
+  const second=await enqueue(()=>rereadHeader(bytes,line));
+  // A conflicting, unrelated handle is not a safe candidate. A second pass
+  // alone never overrides the first scan or marks a near match as verified.
+  if(second&&!similarInstagramHandle(second,username))throw error;
+  return {comment,review:JSON.stringify([observed,second])};
+ }
 }

@@ -147,5 +147,42 @@ export function extractComment(lines,username,platform){
   : sawAuthor
    ? 'We found '+name+' but could not read the comment. Upload a clearer screenshot showing the full comment below the username.'
    : 'We could not find '+name+' as the comment author. Select the username you used or upload a clearer screenshot showing that username and its comment together.';
- throw Object.assign(new Error(message),{status:422});
+ throw Object.assign(new Error(message),{status:422,missingAuthor:!sawAuthor});
+}
+
+// A near match can only nominate a row for human review. Never use these
+// comparisons for account ownership, quota keys, or automatic verification.
+export function similarInstagramHandle(observed,expected){
+ const a=accountKey(observed),b=accountKey(expected);
+ if(![a,b].every(key=>/^[a-z0-9_.]{1,30}$/.test(key)))return false;
+ if(a===b)return true;
+ if(b.replace(/[^a-z0-9]/g,'').length<5)return false;
+ const tokens=key=>key.match(/_+|[^_]/g);
+ const left=tokens(a),right=tokens(b);
+ if(left.length!==right.length)return false;
+ let letters=0,underscores=0;
+ for(let i=0;i<left.length;i++){
+  const x=left[i],y=right[i];
+  if(x===y)continue;
+  if(x.startsWith('_')&&y.startsWith('_'))underscores+=Math.abs(x.length-y.length);
+  else if(['1il','0o'].some(group=>group.includes(x)&&group.includes(y)))letters++;
+  else return false;
+ }
+ return letters<=1&&underscores<=2;
+}
+
+export function instagramCandidate(lines,username){
+ const start=lines.findIndex(line=>/^(comments|most recent|most relevant|top comments)(?:\s+[\d,.]+[km]?)?$/i.test(line.text));
+ const candidates=[];
+ for(const line of lines.slice(start+1)){
+  const match=line.text.match(/^([a-z0-9_.]{1,30})\s+(.+)$/i);
+  if(!match||!age.test(match[2])||!similarInstagramHandle(match[1],username))continue;
+  candidates.push({line,observed:match[1]});
+ }
+ if(candidates.length!==1)return null;
+ const {line,observed}=candidates[0];
+ // Bind the comment to this particular header, never another occurrence.
+ const index=lines.indexOf(line);
+ const comment=extractComment(lines.slice(index),observed,'Instagram');
+ return {line,observed,comment};
 }
