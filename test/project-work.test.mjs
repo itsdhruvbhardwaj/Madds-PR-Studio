@@ -5,7 +5,7 @@ import ExcelJS from 'exceljs';
 import sharp from 'sharp';
 import { studio } from '../test-support/studio.mjs';
 
-// Exercise the real OCR worker with generated, high-contrast task proof images.
+// Generate real screenshots to exercise image validation and storage.
 async function screenshot(author,comment='Great post!',dark=false,format='png'){
  const image=await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="840" height="310">
   <rect width="100%" height="100%" fill="${dark?'#151515':'#fff'}"/>
@@ -241,7 +241,7 @@ test('admins can add, edit and clear instructions on every assigned copy of a po
  assert.deepEqual((await tasks(1)).map(t=>t.instructions),['','']);
 });
 
-test('binary proof uploads check the selected author on retries and return the saved workspace row',async t=>{
+test('binary proof uploads require a saved account and return the saved workspace row',async t=>{
  const {call,today,db}=await setup(t);
  const {taskKey}=await call(1,'engagementTask',{campaign:10,title:'Comments',portal:'Instagram',
   targetUrl:'https://www.instagram.com/p/example/',startDate:today,endDate:today,submissionLimit:3,commentsPerId:2,members:[2]});
@@ -258,19 +258,19 @@ test('binary proof uploads check the selected author on retries and return the s
  await call(2,'submitEngagement',form,400);
  form.set('screenshotFile',new Blob([image],{type:'image/png'}),'proof.png');
  await call(2,'saveProfile',form,415);
- form.set('username','Other');
- await call(2,'submitEngagement',form,422);
+ form.set('username','Unknown');
+ await call(2,'submitEngagement',form,403);
  form.set('username','@Demo');
  const result=await call(2,'submitEngagement',form);
  const view=await call(2,'state');
  assert.equal(result.accountUsage,1);
- assert.equal(result.proof.comment_text,'Great post!');
+ assert.equal(result.proof.comment_text,null);
  assert.equal(result.proof.evidence,null);
  assert.deepEqual(result.proof,view.engagementSubmissions[0]);
  assert.equal(result.proof.task_status,'Submitted');
  assert.equal(result.proof.cloud_id,undefined);
- form.set('username','Other');
- await call(2,'submitEngagement',form,422);
+ form.set('username','Unknown');
+ await call(2,'submitEngagement',form,403);
  form.delete('username');
  form.delete('task');
  form.set('submission',String(result.proof.id));
@@ -311,7 +311,7 @@ test('post proofs require a profile handle and screenshot and enforce the shared
  assert.equal((await call(1,'finance?project=10')).earned,435);
  await call(1,'reviewEngagement',{submission,status:'Rejected',feedback:'Incorrect'});
  assert.equal((await call(1,'finance?project=10')).earned,0);
- await call(2,'submitEngagement',proof,409);
+ await call(2,'submitEngagement',proof);
  await call(1,'engagementTask',{...draft,title:'Another task',commentsPerId:1,submissionMode:'both'});
  const next=db.prepare('SELECT MAX(id) AS id FROM engagement_tasks WHERE member=2').get().id;
  assert.equal(db.prepare('SELECT submission_mode FROM engagement_tasks WHERE id=?').get(next).submission_mode,'screenshot');
@@ -328,7 +328,7 @@ test('post proofs require a profile handle and screenshot and enforce the shared
  assert.equal((await call(1,'state')).engagementSubmissions[0].username,'@Demo');
 });
 
-test('OCR rejects a different ID before saving and only stores the matched comment on submit and edit',async t=>{
+test('manual review accepts screenshots without reading text and ignores forged fields',async t=>{
  const {db,today,api,call}=await setup(t);
  const {taskKey}=await call(1,'engagementTask',{campaign:10,title:'Comment',portal:'Instagram',
   targetUrl:'https://instagram.com/p/demo/',startDate:today,endDate:today,submissionMode:'screenshot',
@@ -338,30 +338,28 @@ test('OCR rejects a different ID before saving and only stores the matched comme
  const task=(await call(2,'state')).engagementTasks[0].id;
  const forged={task,username,comment_text:'Made up',preparedProof:{comment:'Made up',accountKey:'riya.office'}};
  const wrong=await screenshot('Other','Great post!');
- const error=await call(2,'submitEngagement',{...forged,screenshot:wrong},422);
- assert.match(error.error,/@riya\.office as the comment author/);
- await call(2,'submitEngagement',{...forged,evidence:await screenshot('Other','Thanks @riya.office')},422);
  await call(2,'submitEngagement',{...forged,screenshot:'data:image/png;base64,iVBORw0KGgo='},422);
  assert.equal((await call(2,'state')).commentAccounts[0].usage[taskKey],undefined);
  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM engagement_submissions').get().n,0);
- await call(2,'submitEngagement',{...forged,screenshot:await screenshot('riya.office','Great post!',true)});
+ await call(2,'submitEngagement',{...forged,screenshot:wrong});
  const saved=(await call(1,'state')).engagementSubmissions[0];
- assert.equal(saved.comment_text,'Great post!');
+ assert.equal(saved.comment_text,null);
  const submission=saved.id;
- await call(2,'editEngagement',{submission,screenshot:wrong},422);
+ assert.equal(saved.username,username);
+ assert.equal(saved.ocr_review,null);
  await call(2,'editEngagement',{submission,comment_text:'Replacement'});
- assert.equal((await call(2,'state')).engagementSubmissions[0].comment_text,'Great post!');
+ assert.equal((await call(2,'state')).engagementSubmissions[0].comment_text,null);
  const updated='Thank you for sharing!';
  await call(2,'editEngagement',{submission,screenshot:await screenshot('riya.office',updated,false,'jpeg')});
  const view=await call(2,'state');
  assert.equal(view.commentAccounts[0].usage[taskKey],1);
- assert.equal(view.engagementSubmissions[0].comment_text,updated);
+ assert.equal(view.engagementSubmissions[0].comment_text,null);
  await call(1,'reviewEngagement',{submission,status:'Approved'});
  for(const [path,sheet,column] of [['project-report?project=10','Instagram',11],['member-report?member=2','Post tasks',20]]){
   const response=await api(1,path);
   const book=new ExcelJS.Workbook();
   await book.xlsx.load(await response.arrayBuffer());
-  assert.equal(book.getWorksheet(sheet).getRow(2).getCell(column).value,updated);
+  assert.equal(book.getWorksheet(sheet).getRow(2).getCell(column).value||'', '');
  }
 });
 
@@ -378,7 +376,7 @@ test('urgent posts and existing link-only posts require account and screenshot f
  await call(2,'submitEngagement',proof,403);
  await call(2,'saveProfile',{mobile:'',accounts:[{platform:'YouTube',username:'@Video'}]});
  await call(2,'submitEngagement',proof);
- assert.equal((await call(2,'state')).engagementSubmissions[0].comment_text,'Thank you for sharing!');
+ assert.equal((await call(2,'state')).engagementSubmissions[0].comment_text,null);
  db.exec(`INSERT INTO engagement_tasks(id,campaign,member,task_key,portal,title,target_url,due,submission_mode,submission_limit)
   VALUES (40,10,2,'old','YouTube','Video','https://youtu.be/example','2099-03-10','link',5);
   INSERT INTO engagement_submissions(id,task,format,evidence,evidence_hash) VALUES(45,40,'link','https://youtu.be/example?lc=1','hash');`);
@@ -497,29 +495,45 @@ test('only admins see the member directory with Instagram handles',async t=>{
  assert.deepEqual((await call(3,'state')).members,[]);
 });
 
-test('rejected proof can be replaced within its slot only while open',async t=>{
+test('fresh attempts preserve rejected history and deletion is restricted to unapproved owners',async t=>{
  const {call,db,today}=await setup(t);
- await call(1,'engagementTask',{campaign:10,title:'Retry',portal:'Instagram',targetUrl:'https://www.instagram.com/p/retry/',startDate:today,endDate:today,submissionLimit:1,commentsPerId:1,members:[2]});
+ const {taskKey}=await call(1,'engagementTask',{campaign:10,title:'Retry',portal:'Instagram',targetUrl:'https://www.instagram.com/p/retry/',startDate:today,endDate:today,submissionLimit:1,commentsPerId:1,members:[2]});
  const task=db.prepare('SELECT id FROM engagement_tasks WHERE member=2').get().id;
- await call(2,'saveProfile',{mobile:'',accounts:[{platform:'Instagram',username:'Demo'}]});
- const {proof}=await call(2,'submitEngagement',{task,username:'Demo',screenshot:await screenshot('Demo')});
- const submission=proof.id;
- const reject=()=>call(1,'reviewEngagement',{submission,status:'Rejected',feedback:'Please correct the comment'});
- await reject();
- await call(2,'editEngagement',{submission},422);
- await call(3,'editEngagement',{submission},404);
- const retry={submission,screenshot:await screenshot('Demo','Great work!')};
- const result=await call(2,'editEngagement',retry);
- assert.equal(result.proof.status,'Submitted');
- assert.equal(result.proof.feedback,'');
- assert.equal(result.accountUsage,1);
- assert.equal(db.prepare('SELECT COUNT(*) AS n FROM engagement_submissions').get().n,1);
- await reject();
+ await call(2,'saveProfile',{mobile:'',accounts:['Demo','Other'].map(username=>({platform:'Instagram',username}))});
+ const upload={task,username:'Demo',screenshot:await screenshot('Demo')};
+ const {proof}=await call(2,'submitEngagement',upload);
+ const reject=submission=>call(1,'reviewEngagement',{submission,status:'Rejected',feedback:'Please correct the comment'});
+ await reject(proof.id);
+ assert.equal((await call(2,'state')).commentAccounts[0].usage[taskKey],undefined);
+ await call(2,'editEngagement',{submission:proof.id,screenshot:upload.screenshot},409);
+ await call(2,'submitEngagement',{task,username:'Other'},400);
+ const again=await call(2,'submitEngagement',{task,username:'Other',screenshot:await screenshot('Other')});
+ assert.notEqual(again.proof.id,proof.id);
+ const history=(await call(2,'state')).engagementSubmissions;
+ assert.equal(history.length,2);
+ const original=history.find(item=>item.id===proof.id);
+ assert.equal(original.feedback,'Please correct the comment');
+ assert.equal(original.evidence_hash,proof.evidence_hash);
+ assert.equal(original.status,'Rejected');
+ await call(1,'reviewEngagement',{submission:proof.id,status:'Approved'},409);
+ const target={submission:again.proof.id};
+ await call(3,'deleteEngagement',target,404);
+ await call(1,'reviewEngagement',{...target,status:'Approved',proofHash:proof.evidence_hash},409);
+ await call(2,'deleteEngagement',{...target,proofHash:proof.evidence_hash},409);
+ await call(1,'deleteEngagement',target,403);
+ await call(2,'deleteEngagement',target);
+ assert.equal((await call(2,'state')).engagementTasks[0].status,'Rejected');
+ await call(2,'deleteEngagement',{submission:proof.id});
+ assert.equal((await call(2,'state')).engagementTasks[0].status,'Assigned');
+ const next=await call(2,'submitEngagement',upload);
+ await call(1,'reviewEngagement',{submission:next.proof.id,status:'Approved'});
+ await call(2,'deleteEngagement',{submission:next.proof.id},409);
+ await reject(next.proof.id);
  db.prepare("UPDATE engagement_tasks SET expires_at='2020-01-01T00:00:00Z' WHERE id=?").run(task);
- await call(2,'editEngagement',retry,409);
+ await call(2,'submitEngagement',upload,409);
 });
 
-test('OCR skips coloured faces between words and after text without changing uploaded bytes',async t=>{
+test('manual review preserves uploaded bytes including emoji',async t=>{
  const {call,db,today}=await setup(t);
  await call(1,'engagementTask',{campaign:10,title:'Emoji test',portal:'Instagram',targetUrl:'https://www.instagram.com/p/emoji/',startDate:today,endDate:today,submissionLimit:3,commentsPerId:3,members:[2]});
  const task=db.prepare('SELECT id FROM engagement_tasks WHERE member=2').get().id;
@@ -531,33 +545,7 @@ test('OCR skips coloured faces between words and after text without changing upl
   const comment=text+'</text>'+face(250)+face(296)+'<text x="330" y="145">'+(dark?'':'work!');
   const image=await screenshot('Demo',comment,dark,dark?'jpeg':'png');
   const {proof}=await call(2,'submitEngagement',{task,username:'Demo',screenshot:image});
-  assert.equal(proof.comment_text,dark?'Amazing':'Great work!');
+  assert.equal(proof.comment_text,null);
   assert.equal(proof.evidence_hash,createHash('sha256').update(Buffer.from(image.split(',')[1],'base64')).digest('hex'));
  }
-});
-
-test('uncertain Instagram authors require an admin check tied to the current image',async t=>{
- const {call,db,today}=await setup(t);
- await call(1,'engagementTask',{campaign:10,title:'Verify account',portal:'Instagram',targetUrl:'https://www.instagram.com/p/check/',startDate:today,endDate:today,submissionLimit:1,commentsPerId:1,members:[2]});
- const task=db.prepare('SELECT id FROM engagement_tasks WHERE member=2').get().id;
- const username='Stud1o';
- await call(2,'saveProfile',{mobile:'',accounts:[{platform:'Instagram',username}]});
- const upload={task,username,screenshot:await screenshot('Studio'),ocr_review:null};
- const {proof}=await call(2,'submitEngagement',upload);
- assert.equal(proof.status,'Submitted');
- assert.ok(proof.ocr_review);
- assert.equal(proof.comment_text,'Great post!');
- await call(2,'submitEngagement',upload,409);
- const submission=proof.id;
- const decision={submission,status:'Approved'};
- await call(1,'reviewEngagement',decision,409);
- await call(2,'editEngagement',{submission});
- await call(1,'reviewEngagement',decision,409);
- const updated=await call(2,'editEngagement',{submission,screenshot:await screenshot('Studio','Awesome!')});
- await call(1,'reviewEngagement',{...decision,confirmUsername:proof.evidence_hash},409);
- assert.equal((await call(1,'finance?project=10')).earned,0);
- const confirmed={...decision,confirmUsername:updated.proof.evidence_hash};
- await call(2,'reviewEngagement',confirmed,403);
- await call(1,'reviewEngagement',confirmed);
- assert.equal((await call(1,'state')).engagementSubmissions[0].status,'Approved');
 });

@@ -28,7 +28,7 @@ export async function commentOptions(db,member){
   FROM engagement_tasks mine
   JOIN engagement_tasks t ON t.task_key=mine.task_key AND t.campaign=mine.campaign AND t.portal=mine.portal
   JOIN engagement_submissions s ON s.task=t.id
-  WHERE mine.member=? AND mine.deleted=0 AND s.account_key IS NOT NULL
+  WHERE mine.member=? AND mine.deleted=0 AND s.status<>'Rejected' AND s.account_key IS NOT NULL
   GROUP BY mine.task_key,mine.portal,s.account_key`,member);
  for(const row of rows){
   const key=row.portal+'/'+row.account_key;
@@ -55,7 +55,7 @@ export function commentIdentity(task,username,prior=null){
 
 export async function checkLimitChange(db,project,taskKey,limit){
  const row=await db.get(`SELECT COUNT(*) AS used FROM engagement_submissions s
-  JOIN engagement_tasks t ON t.id=s.task WHERE t.campaign=? AND t.task_key=? AND s.account_key IS NOT NULL
+  JOIN engagement_tasks t ON t.id=s.task WHERE t.campaign=? AND t.task_key=? AND s.status<>'Rejected' AND s.account_key IS NOT NULL
   GROUP BY s.account_key ORDER BY COUNT(*) DESC LIMIT 1`,project,taskKey);
  if(Number(row?.used)>limit)fail('One username already has '+row.used+' comments. Set the limit to at least '+row.used+'.',409);
 }

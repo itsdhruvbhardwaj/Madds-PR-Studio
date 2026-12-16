@@ -16,11 +16,9 @@ Firebase authenticates Google accounts. The local database controls roles and re
 
 In **Team > Profile**, save the usernames you use on each platform. For each post task, choose the account you used and attach a screenshot showing the username and comment. Instagram post tasks require only the username and screenshot. For other platforms, include a published link if requested. Ordinary link submissions are unchanged.
 
-Admins can set **Comments per username** on each regular or urgent post task. It defaults to one and works alongside **Submissions per member**. The same handle shares its allowance across all members on that task, ignoring case and a leading @. Pending and rejected comments count. Editing a proof keeps the original username and uses no additional slot. Earlier proofs without a recorded username remain in history and cannot count towards a specific account.
+Admins can set **Comments per username** on each regular or urgent post task. It defaults to one and works alongside **Submissions per member**. The same handle shares its allowance across all members on that task, ignoring case and a leading @. Pending, approved and changes-requested comments count. Editing a proof keeps the original username and uses no additional slot. Earlier proofs without a recorded username remain in history and cannot count towards a specific account.
 
-Before uploading a new or replacement screenshot to Cloudinary, the server reads it with Tesseract using English and Hindi models installed with npm. A readable comment and a matching author are required. The check ignores capitalization and a leading @, and keeps periods, underscores and digits significant. If the check fails, choose the correct account or crop the image to one complete comment with the author visible. A failed check uses no submission slot.
-
-Members can see the extracted text in submission history. Admins should compare it with the screenshot in **Assignments** before approving work. OCR can misread text and cannot establish account ownership or screenshot authenticity. Existing proofs keep their history. To edit a proof that predates OCR, attach a new screenshot.
+Admins manually compare each screenshot with the selected username and comment in **Assignments**. Rejection frees the member and username slots. While the task is open, members can submit again with any eligible saved account and a fresh screenshot. Previous attempts and feedback remain in history unless the member deletes an unapproved attempt.
 
 ## Client reports and project finances
 

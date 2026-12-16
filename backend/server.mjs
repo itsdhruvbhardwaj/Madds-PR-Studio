@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { financeSchema, projectFinance, recordTransaction, voidTransaction } from './finance.mjs';
-import { verifyScreenshot, warmScreenshotReader } from './comment-ocr.mjs';
+import sharp from 'sharp';
 import { accountKey, commentOptions, commentIdentity, commentLimit, checkLimitChange } from './comment-accounts.mjs';
 import { readProfile, saveProfile } from './member-profile.mjs';
 import { mailSchema, mailHistory, sendTeamMail } from './team-mail.mjs';
@@ -190,7 +190,7 @@ async function requireRunning(id){
 async function projectUsage(id,portal,member) {
  const start=Date.parse(indiaDay()+'T00:00:00Z')-indiaOffset;
  const row=await get('SELECT COUNT(*) AS used FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.campaign=? AND s.created>=? AND s.created<?'+(portal?' AND t.portal=?':'')+(member?' AND t.member=?':''),id,sqlTime(start),sqlTime(start+dayMs),...(portal?[portal]:[]),...(member?[member]:[]));
- const extra=await get('SELECT COUNT(*) AS used FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE t.campaign=? AND s.created>=? AND s.created<?'+(portal?' AND t.portal=?':'')+(member?' AND t.member=?':''),id,sqlTime(start),sqlTime(start+dayMs),...(portal?[portal]:[]),...(member?[member]:[]));
+ const extra=await get('SELECT COUNT(*) AS used FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE t.campaign=? AND s.status<>\'Rejected\' AND s.created>=? AND s.created<?'+(portal?' AND t.portal=?':'')+(member?' AND t.member=?':''),id,sqlTime(start),sqlTime(start+dayMs),...(portal?[portal]:[]),...(member?[member]:[]));
  return Number(row.used)+Number(extra.used);
 }
 function dailyLimit(value) {
@@ -254,7 +254,7 @@ async function engagementProof(task,data,identity,previous){
   canonicalize(link,task.portal);
  }
  const newImage=data.screenshot||(typeof data.evidence==='string'&&data.evidence.startsWith('data:image/')?data.evidence:'');
- if(!newImage&&previous?.status!=='Rejected'&&previous?.cloud_id&&previous.comment_text&&previous.account_key===identity.key){
+ if(!newImage&&previous?.status!=='Rejected'&&previous?.cloud_id&&previous.account_key===identity.key){
   return {format:mode,evidence:previous.evidence,evidenceHash:previous.image_hash,link,cloudId:previous.cloud_id,imageHash:previous.image_hash,comment:previous.comment_text,review:previous.ocr_review};
  }
  if(!newImage&&previous)fail('Upload a screenshot showing your username and full comment so we can check this proof.',422);
@@ -268,16 +268,23 @@ async function engagementProof(task,data,identity,previous){
  const signatures={png:bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])),jpeg:bytes[0]===255&&bytes[1]===216&&bytes[2]===255,webp:bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP'};
  if(!signatures[match[1]])fail('The uploaded file does not match its image type.');
  const imageHash=createHash('sha256').update(bytes).digest('hex');
- const {comment,review}=await verifyScreenshot(bytes,identity.username,task.portal,task.member,imageHash);
+ // Validate the image without reading text or modifying the uploaded bytes.
+ try{
+  const image=sharp(bytes,{limitInputPixels:16000000,failOn:'error'});
+  const meta=await image.metadata();
+  if(meta.format!==match[1]||meta.pages>1)throw new Error();
+  await image.resize(1,1).toBuffer();
+ }catch{
+  fail('Upload a readable, single PNG, JPG or WebP screenshot.',422);
+ }
  const asset=await uploadProof(task.campaign,file?newImage:new Blob([bytes],{type:'image/'+match[1]}));
  data.createdAssets.push(asset.id);
- return {format:mode,evidence:asset.url,evidenceHash:imageHash,imageHash,cloudId:asset.id,link,comment,review};
+ return {format:mode,evidence:asset.url,evidenceHash:imageHash,imageHash,cloudId:asset.id,link,comment:null,review:null};
 }
 async function body(req,allowScreenshot=false) {
  const contentType=req.headers['content-type'];
  const type=contentType?.split(';')[0];
  const multipart=allowScreenshot&&type==='multipart/form-data';
- if(multipart)warmScreenshotReader();
  if (!multipart&&type!=='application/json') fail('Expected JSON.',415);
  const chunks=[];
  let size=0;
@@ -510,7 +517,7 @@ async function saveEngagementTask(data,taskKey=null,urgent=false){
  const campaign=await get('SELECT start_date,end_date,task_based FROM campaigns WHERE id=?',project);
  if(!campaign)fail('Project unavailable.',404);
  const assignments=taskKey?await all(
-  'SELECT t.*,u.active,(SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=t.id) AS proofs FROM engagement_tasks t JOIN users u ON u.id=t.member WHERE t.campaign=? AND t.task_key=? AND t.deleted=0',
+  "SELECT t.*,u.active,(SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=t.id) AS proofs,(SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=t.id AND s.status<>'Rejected') AS active_proofs FROM engagement_tasks t JOIN users u ON u.id=t.member WHERE t.campaign=? AND t.task_key=? AND t.deleted=0",
   project,taskKey
  ):[];
  const previous=assignments[0];
@@ -561,8 +568,8 @@ async function saveEngagementTask(data,taskKey=null,urgent=false){
  const roster=await all('SELECT p.member FROM project_members p JOIN users u ON u.id=p.member WHERE p.campaign=? AND u.active=1',project);
  const allowed=new Set([...roster,...assignments].map(row=>row.member));
  for(const member of selected)if(!allowed.has(member))fail('Choose active members assigned to this project.');
- const used=Math.max(0,...assignments.map(row=>Number(row.proofs)));
- if(used){
+ const used=Math.max(0,...assignments.map(row=>Number(row.active_proofs)));
+ if(assignments.some(row=>Number(row.proofs))){
   if(commentsPerId<previous.comments_per_id)await checkLimitChange(db,project,taskKey,commentsPerId);
   if(submissionLimit<used)fail('A member already submitted '+used+' proofs. Set the limit to at least '+used+'.',409);
   if(assignments.some(row=>Number(row.proofs)>0&&!selected.has(row.member)))fail('Members who submitted proof must remain on this task.',409);
@@ -590,13 +597,13 @@ async function saveEngagementTask(data,taskKey=null,urgent=false){
 async function checkComment(data,user,editing){
  const prior=editing?await get('SELECT s.* FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE s.id=? AND t.member=? AND t.deleted=0',Number(data.submission),user.id):null;
  if(editing&&!prior)fail('Task submission unavailable.',404);
- if(editing&&!['Submitted','Changes requested','Rejected'].includes(prior.status))fail('This task submission is no longer editable.',409);
+ if(editing&&!['Submitted','Changes requested'].includes(prior.status))fail('This task submission is no longer editable.',409);
  // Keep these checks in one round trip, including when rechecking under the write lock.
  const task=await get(`SELECT t.*,c.stopped,c.start_date AS project_start,c.end_date AS project_end,u.social_accounts,
   EXISTS(SELECT 1 FROM project_members m WHERE m.campaign=t.campaign AND m.member=t.member) AS assigned,
-  (SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=t.id) AS submissions_used,
+  (SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=t.id AND s.status<>'Rejected') AS submissions_used,
   (SELECT COUNT(*) FROM engagement_submissions s JOIN engagement_tasks other ON other.id=s.task
-   WHERE other.campaign=t.campaign AND other.task_key=t.task_key AND other.portal=t.portal AND s.account_key=?) AS comments_used
+   WHERE other.campaign=t.campaign AND other.task_key=t.task_key AND other.portal=t.portal AND s.status<>'Rejected' AND s.account_key=?) AS comments_used
   FROM engagement_tasks t JOIN campaigns c ON c.id=t.campaign JOIN users u ON u.id=t.member
   WHERE t.id=? AND t.member=? AND t.deleted=0`,prior?.account_key||accountKey(data.username),editing?prior.task:Number(data.task),user.id);
  if(!task)fail('Task unavailable.',404);
@@ -609,7 +616,7 @@ async function checkComment(data,user,editing){
  if(!editing&&Number(task.submissions_used)>=task.submission_limit)fail('You have used all submissions for this task.',409);
  const uploadTask=data.preparedProof?.task;
  if(uploadTask&&(identity.key!==data.preparedProof.accountKey||prior?.status!==data.preparedProof.previousStatus||prior?.image_hash!==data.preparedProof.previousHash)){
-  fail('The account or proof changed during verification. Refresh and check your submission.',409);
+  fail('The account or proof changed during upload. Refresh and check your submission.',409);
  }
  if(uploadTask&&(task.task_key!==uploadTask.task_key||task.portal!==uploadTask.portal||task.target_url!==uploadTask.target_url||proofMode(task)!==proofMode(uploadTask))){
   fail('The task changed during upload. Refresh and check the post before submitting.',409);
@@ -735,7 +742,7 @@ const mutations = {
   await run('UPDATE campaigns SET platform_plan=? WHERE id=?',taskBased?0:1,id);
   for(const member of new Set(data.removeMembers||[])){
    const pending=await get("SELECT id FROM tasks WHERE campaign=? AND member=? AND status IN ('Submitted','Changes requested') LIMIT 1",id,Number(member));
-   if(pending)fail('Finish reviewing this member’s pending links before removing them.',409);
+   if(pending)fail('Finish reviewing this memberï¿½s pending links before removing them.',409);
    await run('DELETE FROM project_members WHERE campaign=? AND member=?',id,Number(member));
   }
   if(data.members?.length)await addProjectMembers(data);
@@ -772,13 +779,26 @@ const mutations = {
   await run("UPDATE engagement_tasks SET status='Submitted' WHERE id=? AND ?=(SELECT MAX(id) FROM engagement_submissions WHERE task=?)",submission.task,submission.id,submission.task);
   return savedProof(task,submission.id,submission);
  },
+ async deleteEngagement(data,user){
+  const proof=await get('SELECT s.* FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE s.id=? AND t.member=?',Number(data.submission),user.id);
+  if(!proof)fail('Task submission unavailable.',404);
+  if(data.proofHash&&data.proofHash!==proof.evidence_hash)fail('The proof changed. Refresh and try again.',409);
+  if(proof.status==='Approved')fail('Approved submissions cannot be deleted.',409);
+  await run('DELETE FROM engagement_submissions WHERE id=?',proof.id);
+  if(proof.cloud_id)await enqueueCleanup(proof.cloud_id);
+  const latest=await get('SELECT status FROM engagement_submissions WHERE task=? ORDER BY id DESC LIMIT 1',proof.task);
+  await run('UPDATE engagement_tasks SET status=? WHERE id=?',latest?.status||'Assigned',proof.task);
+ },
  async reviewEngagement(data){
   const submission=await get('SELECT * FROM engagement_submissions WHERE id=?',Number(data.submission));
   if(!submission)fail('Task submission unavailable.',404);
+  if(data.proofHash&&data.proofHash!==submission.evidence_hash)fail('The proof changed. Refresh and review the current screenshot.',409);
   if(!['Approved','Changes requested','Rejected'].includes(data.status))fail('Choose a review decision.');
   if(data.status===submission.status)fail('Choose a different status.',409);
-  if(data.status==='Approved'&&submission.ocr_review&&(!submission.image_hash||data.confirmUsername!==submission.image_hash)){
-   fail('Check the current screenshot and confirm the exact Instagram username before approval.',409);
+  if(submission.status==='Rejected'){
+   // A retry may already occupy the released member or shared account slot.
+   const limits=await get("SELECT t.submission_limit,t.comments_per_id,(SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=t.id AND s.status<>'Rejected') AS used,(SELECT COUNT(*) FROM engagement_submissions s JOIN engagement_tasks o ON o.id=s.task WHERE o.campaign=t.campaign AND o.task_key=t.task_key AND o.portal=t.portal AND s.account_key=? AND s.status<>'Rejected') AS account_used FROM engagement_tasks t WHERE t.id=?",submission.account_key,submission.task);
+   if(Number(limits.used)>=limits.submission_limit||Number(limits.account_used)>=limits.comments_per_id)fail('This slot has already been used. Review the new submission instead.',409);
   }
   const feedback=data.status==='Approved'?'':field(data.feedback,'Feedback',1500);
   const task=await get('SELECT t.member,t.deleted,COALESCE(t.pay_paise,c.pay_paise,250) AS pay_paise FROM engagement_tasks t JOIN campaigns c ON c.id=t.campaign WHERE t.id=?',submission.task);
@@ -1135,7 +1155,7 @@ const server = createServer(async (req,res) => {
     const rows=await all(`SELECT campaign,portal,member,SUM(used) AS used FROM (
      SELECT t.campaign,t.portal,t.member,COUNT(*) AS used FROM submissions s JOIN tasks t ON t.id=s.task WHERE s.created>=? AND s.created<? GROUP BY t.campaign,t.portal,t.member
      UNION ALL
-     SELECT t.campaign,t.portal,t.member,COUNT(*) AS used FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE s.created>=? AND s.created<? GROUP BY t.campaign,t.portal,t.member
+     SELECT t.campaign,t.portal,t.member,COUNT(*) AS used FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE s.status<>'Rejected' AND s.created>=? AND s.created<? GROUP BY t.campaign,t.portal,t.member
     ) daily GROUP BY campaign,portal,member`,start,end,start,end);
     for(const row of rows){
      const key=row.campaign+'/'+row.portal;
@@ -1198,7 +1218,7 @@ const server = createServer(async (req,res) => {
   }
   const action = path.slice(5);
   if (req.method !== 'POST' || !path.startsWith('/api/') || !Object.hasOwn(mutations,action)) fail('Page not found.',404);
-  if (['saveProfile','claimSalary','saveDraft','submit','submitBatch','submitProject','editLink','submitEngagement','editEngagement'].includes(action) === admin) fail('This action is unavailable for your role.',403);
+  if (['saveProfile','claimSalary','saveDraft','submit','submitBatch','submitProject','editLink','submitEngagement','editEngagement','deleteEngagement'].includes(action) === admin) fail('This action is unavailable for your role.',403);
   const isProof=action==='submitEngagement'||action==='editEngagement';
   const data = await body(req,isProof);
   data.createdAssets=[];

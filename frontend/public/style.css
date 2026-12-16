@@ -1265,3 +1265,10 @@ html[data-theme=dark] body.team-theme .project-setup .group-option:has(:checked)
 html[data-theme=dark] body.team-theme :is(.ocr-review,form label.confirm-username:not([hidden])){background:#392f1c;color:#ffdc9a}
 .team-theme form label.confirm-username[hidden]{display:none}
 .team-theme .workspace-table td .confirm-username input[type=checkbox]{min-width:0;width:1rem;height:1rem;min-height:0;margin:0 .45rem 0 0;vertical-align:middle}
+.team-theme form[data-action="deleteEngagement"] { display:flex; margin:.35rem 0 0; padding:0; background:none; border:0; }
+.team-theme form[data-action="deleteEngagement"] button[type=submit] {
+ width:auto; min-height:2.25rem; padding:.35rem .15rem; background:transparent; border:0;
+ box-shadow:none; color:#ae2442; font-size:.83rem; font-weight:600;
+}
+html[data-theme=dark] .team-theme form[data-action="deleteEngagement"] button[type=submit] { color:#ff9dac; }
+.team-theme form[data-action="deleteEngagement"] button:hover { text-decoration:underline; }
