@@ -1488,3 +1488,23 @@ html[data-theme=dark] body.team-theme .salary-amount { color:#90caff; }
 body.team-theme form button[data-approve] { width:auto; background:#137552; border-color:#137552; color:white; }
 body.team-theme form:has(> [data-approve]:not([hidden])) > button[type=submit],
 body.team-theme form button[data-approve][hidden] { display:none; }
+
+body.team-theme .proof-card.needs-changes {--revision-bg:#fff1bd;--revision-text:#744400;--revision-edge:#e7b449}
+html[data-theme=dark] body.team-theme .proof-card.needs-changes {--revision-bg:#48350e;--revision-text:#ffe095;--revision-edge:#ac8029}
+body.team-theme .proof-card.needs-changes .task-overview {border-color:var(--revision-edge)}
+body.team-theme .proof-card.needs-changes .proof-stats strong,
+body.team-theme .proof-card.needs-changes > .task-finished {background:var(--revision-bg);color:var(--revision-text)}
+body.team-theme .proof-card.needs-changes .proof-stats strong svg {background:transparent;color:inherit;padding:0}
+.assignment-filters label {min-width:0;flex:1 1 12rem}
+.assignment-filters select {width:100%;min-width:0}
+
+body.team-theme .proof-card.needs-changes .status-changes-requested {background:var(--revision-bg);color:var(--revision-text);border-color:var(--revision-edge)}
+
+.assignment-post {font-weight:650;text-decoration:underline;text-underline-offset:.2em;overflow-wrap:anywhere}
+.assignment-post span {white-space:nowrap;font-size:.8em}
+.task-overview .assignment-post {color:inherit;font-weight:inherit}
+.task-overview .assignment-post:hover {color:var(--violet)}
+.assignment-search {display:grid;gap:.35rem;margin:0 0 1rem;max-width:32rem}
+.assignment-search input {width:100%;min-width:0}
+#assignment-results {display:grid;gap:1rem;min-width:0}
+.proof-card[hidden] {display:none!important}

@@ -615,7 +615,7 @@ async function checkComment(data,user,editing){
   (SELECT COUNT(*) FROM engagement_submissions s JOIN engagement_tasks other ON other.id=s.task
    WHERE other.campaign=t.campaign AND other.task_key=t.task_key AND other.portal=t.portal AND s.status<>'Rejected' AND s.account_key=?) AS comments_used
   FROM engagement_tasks t JOIN campaigns c ON c.id=t.campaign JOIN users u ON u.id=t.member
-  WHERE t.id=? AND t.member=? AND t.deleted=0`,prior?.account_key||accountKey(data.username),editing?prior.task:Number(data.task),user.id);
+  WHERE t.id=? AND t.member=? AND t.deleted=0`,(data.username===undefined?prior?.account_key:accountKey(data.username))||'',editing?prior.task:Number(data.task),user.id);
  if(!task)fail('Task unavailable.',404);
  if(task.stopped)fail('This campaign has stopped accepting work.',409);
  const now=indiaDay();
@@ -645,6 +645,9 @@ const proofQuery=`SELECT s.id,s.task,s.format,s.username,s.comment_text,s.ocr_re
 
 async function savedProof(task,id,prior){
  const proof=await get(proofQuery+'WHERE s.id=? AND t.member=?',id,task.member);
+ if(prior?.account_key&&prior.account_key!==accountKey(proof.username)){
+  return {ok:true,proof,commentAccounts:await commentOptions(db,task.member)};
+ }
  const accountUsage=Number(task.comments_used)+(prior?.account_key?0:1);
  return {ok:true,proof,accountUsage};
 }

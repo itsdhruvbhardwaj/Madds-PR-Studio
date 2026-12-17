@@ -328,6 +328,32 @@ test('post proofs require a profile handle and screenshot and enforce the shared
  assert.equal((await call(1,'state')).engagementSubmissions[0].username,'@Demo');
 });
 
+test('requested changes can transfer a full task slot to another saved Instagram account',async t=>{
+ const {today,call}=await setup(t);
+ const {taskKey}=await call(1,'engagementTask',{campaign:10,title:'Correction',portal:'Instagram',
+  targetUrl:'https://instagram.com/p/demo/',startDate:today,endDate:today,submissionMode:'screenshot',
+  submissionLimit:1,commentsPerId:1,members:[2,3]});
+ const profile={mobile:'',accounts:['first','second','busy'].map(username=>({platform:'Instagram',username}))};
+ await call(2,'saveProfile',profile);
+ await call(3,'saveProfile',profile);
+ const post=async(member,username)=>call(member,'submitEngagement',{task:(await call(member,'state')).engagementTasks[0].id,username,screenshot:await screenshot(username)});
+ await post(3,'busy');
+ const {proof}=await post(2,'first');
+ const edit={submission:proof.id,username:'second',screenshot:await screenshot('second')};
+ await call(2,'editEngagement',edit,409);
+ await call(1,'reviewEngagement',{submission:proof.id,status:'Changes requested',feedback:'Use correct ID'});
+ await call(2,'editEngagement',{...edit,username:'busy'},409);
+ await call(2,'editEngagement',{...edit,username:'unknown'},403);
+ await call(2,'editEngagement',{...edit,screenshot:undefined},422);
+ const result=await call(2,'editEngagement',edit);
+ assert.equal(result.proof.id,proof.id);
+ assert.equal(result.proof.status,'Submitted');
+ assert.equal(result.proof.username,'second');
+ assert.equal(result.commentAccounts[0].usage[taskKey],undefined);
+ assert.equal(result.commentAccounts[1].usage[taskKey],1);
+ assert.equal((await call(2,'state')).engagementSubmissions.length,1);
+});
+
 test('manual review accepts screenshots without reading text and ignores forged fields',async t=>{
  const {db,today,api,call}=await setup(t);
  const {taskKey}=await call(1,'engagementTask',{campaign:10,title:'Comment',portal:'Instagram',

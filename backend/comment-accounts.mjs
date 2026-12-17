@@ -39,8 +39,8 @@ export async function commentOptions(db,member){
 }
 
 export function commentIdentity(task,username,prior=null){
- // An edited proof is still for the original comment, even if the profile later changes.
- if(prior?.account_key){
+ // Only a requested correction may move a proof to another saved account.
+ if(prior?.account_key&&!(prior.status==='Changes requested'&&task.portal==='Instagram'&&username!==undefined&&username!==prior.username)){
   if(username!==undefined&&username!==prior.username)fail('The username on an existing comment cannot be changed.',409);
   return {username:prior.username,key:prior.account_key};
  }
