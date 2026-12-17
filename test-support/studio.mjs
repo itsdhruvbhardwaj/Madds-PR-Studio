@@ -60,11 +60,12 @@ export async function studio({initialSql,scan=false}={}){
   for(const id of [1,2,3]){
    const token=randomBytes(32).toString('hex');
    const role=id===1?'admin':'team';
-   db.prepare('INSERT INTO oauth_sessions VALUES(?,?,?)').run(createHash('sha256').update(token).digest('hex'),id,Date.now()+3600000);
+   db.prepare('INSERT INTO oauth_sessions(token,"user",expires) VALUES(?,?,?)').run(createHash('sha256').update(token).digest('hex'),id,Date.now()+3600000);
    cookies[id]='pr_session_'+role+'='+token;
   }
-  function api(id,path,data){
+  function api(id,path,data,active=false){
    const headers={'X-PR-Portal':id===1?'admin':'team',cookie:cookies[id],origin};
+   if(active)headers['X-PR-Activity']='1';
    if(data instanceof FormData)return fetch(origin+'/api/'+path,{headers,method:'POST',body:data});
    headers['Content-Type']='application/json';
    return fetch(origin+'/api/'+path,{headers,method:data?'POST':'GET',body:JSON.stringify(data)});

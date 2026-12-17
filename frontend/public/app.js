@@ -59,9 +59,16 @@ function request(path,data,signal){
  if(path==='revision'||path==='saveDraft')return send();
  return withLoading(send,['editEngagement','submitEngagement'].includes(path)?(state?.scanEnabled?'Checking screenshot…':'Uploading proof…'):undefined);
 }
+let lastInteraction=0;
+for(const type of ['pointerdown','keydown','wheel','input']){
+ document.addEventListener(type,event=>{
+  if(event.isTrusted)lastInteraction=Date.now();
+ },{capture:true,passive:true});
+}
 async function sendRequest(path, data, signal) {
  const headers = {Accept:'application/json'};
  if(selectedRole)headers['X-PR-Portal']=selectedRole;
+ if((path==='state'&&!state)||Date.now()-lastInteraction<60000)headers['X-PR-Activity']='1';
  const multipart=data instanceof FormData;
  const response = await fetch('/api/'+path, data === undefined ? {headers,signal} : {
   method:'POST', headers:multipart?headers:{...headers,'Content-Type':'application/json'}, body:multipart?data:JSON.stringify(data)
@@ -282,7 +289,7 @@ function reviewQueue(){
  const formatter=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
  const rows=matches.slice(offset,offset+reviewPageSize).map(s=>{
   const task=tasks.get(s.task);
-  const decision=form('review','<input type="hidden" name="submission" value="'+s.id+'"><select required name="status" aria-label="Review decision"><option value="">Choose decision</option>'+options(['Approved','Changes requested','Rejected'],x=>x,x=>x)+'</select><input hidden disabled name="feedback" maxlength="1500" aria-label="Feedback" placeholder="Required feedback">','Save');
+  const decision=reviewDecision('review',s.id,s.status);
   return '<tr><td>'+escape(formatter.format(new Date(s.created.replace(' ','T')+'Z')))+'</td><td>'+escape(task.name)+'</td><td>'+escape(task.portal)+'</td><td><a target="_blank" rel="noopener noreferrer" href="'+escape(s.link)+'">'+escape(s.link)+'</a>'+(s.duplicate?' <span class="warning">Duplicate</span>':'')+'</td><td>'+decision+'</td></tr>';
  }).join('');
  const nav='<div class="review-pages"><span>'+ (offset+1)+'&ndash;'+Math.min(offset+reviewPageSize,matches.length)+' of '+matches.length+'</span><button class="secondary" data-review-page="-1" '+(!offset?'disabled':'')+'>Previous</button><button class="secondary" data-review-page="1" '+(offset+reviewPageSize>=matches.length?'disabled':'')+'>Next</button></div>';
@@ -549,7 +556,7 @@ function engagementTaskCards(tasks,project){
  const byTask=new Map(tasks.map(task=>[task.id,[]]));
  for(const item of state.engagementSubmissions||[])byTask.get(item.task)?.push(item);
  const active=[],completed=[];
- for(const task of tasks){
+ for(const task of tasks.slice().sort((a,b)=>taskEnd(a)-taskEnd(b))){
   const submissions=byTask.get(task.id).sort((a,b)=>a.id-b.id);
   const used=submissions.filter(item=>item.status!=='Rejected').length;
   const remaining=Math.max(0,task.submission_limit-used);
@@ -930,7 +937,9 @@ let assignmentStatus='Approved';
 function reviewDecision(action,id,status,deleted=false,proof=null){
  const choices=['Approved','Changes requested','Rejected'].filter(value=>value!==status&&!(deleted&&value==='Changes requested'));
  const hash=proof?'<input type="hidden" name="proofHash" value="'+escape(proof.evidence_hash)+'">':'';
- return form(action,hash+'<input type="hidden" name="submission" value="'+id+'"><select required name="status" aria-label="New status"><option value="">Choose status</option>'+options(choices,x=>x,x=>x)+'</select><input hidden disabled name="feedback" maxlength="1500" aria-label="Feedback" placeholder="Required feedback">','Save');
+ const quick=status==='Submitted'?'<button type="button" data-approve>Approve</button>':'';
+ const previous='<input type="hidden" name="previousStatus" value="'+escape(status)+'">';
+ return form(action,previous+hash+'<input type="hidden" name="submission" value="'+id+'">'+quick+'<select required name="status" aria-label="New status"><option value="">Choose status</option>'+options(choices,x=>x,x=>x)+'</select><input hidden disabled name="feedback" maxlength="1500" aria-label="Feedback" placeholder="Required feedback">','Save');
 }
 function assignments(){
  const projects=state.campaigns;
@@ -1356,7 +1365,7 @@ function salary(){
  const fields='<p>'+escape(displayDate(month))+' &middot; '+count+' approved submissions &middot; '+salaryMoney(amount)+'</p><input type="hidden" name="month" value="'+escape(month)+'">'+select('Bank','bank',options(state.salaryBanks,x=>x,x=>x))+'<label hidden>Other bank name<input disabled name="otherBank" maxlength="100"></label>'+input('Account holder name','holder','maxlength="120"')+input('Account number','accountNumber','inputmode="numeric" pattern="[0-9]{6,24}" maxlength="24"')+input('IFSC code','ifsc','pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" maxlength="11"')+input('Branch','branch','maxlength="120"');
  const claim=closed&&!prior&&amount>0?'<details><summary>Claim salary</summary>'+form('claimSalary',fields,'Submit claim for '+salaryMoney(amount))+'</details>' : (!closed?'<p>Claims open on the first day of the following month (IST).</p>':'');
  const rows=state.salary.map(r=>'<tr><th>'+escape(displayDate(r.month))+'</th><td>'+r.approved+'</td><td>'+salaryMoney(r.amount)+'</td></tr>').join('');
- return panel('Withdraw salary',threshold+claim)+panel('Total earnings', '<strong class="salary-amount">'+salaryMoney(total)+'</strong><p>Includes task-specific rates; otherwise &#8377;2.50 per approved submission.</p>'+(rows?'<div class="table-scroll salary-table"><table class="workspace-table"><thead><tr><th>Month</th><th>Approved submissions</th><th>Earnings</th></tr></thead><tbody>'+rows+'</tbody></table></div>':''))+panel('Claim history',claimHistory(false));
+ return panel('Withdraw salary',threshold+claim)+panel('Total earnings', '<strong class="salary-amount">'+salaryMoney(total)+'</strong>'+(rows?'<div class="table-scroll salary-table"><table class="workspace-table"><thead><tr><th>Month</th><th>Approved submissions</th><th>Earnings</th></tr></thead><tbody>'+rows+'</tbody></table></div>':''))+panel('Claim history',claimHistory(false));
 }
 const navigationPaths={
  'Submission history':'M3 10a9 9 0 1 1 1 7 M3 4v6h6 M12 7v5l4 2',
@@ -1439,6 +1448,31 @@ function render() {
  if(statusFilter) statusFilter.value=filter;
 }
 let refreshing=false;
+function applyReview(action,review){
+ const post=action==='reviewEngagement';
+ const rows=post?state.engagementSubmissions:state.submissions;
+ const tasks=post?state.engagementTasks:state.tasks;
+ const item=rows.find(row=>row.id===review.id);
+ if(item)Object.assign(item,{status:review.status,feedback:review.feedback});
+ const task=tasks.find(row=>row.id===review.task);
+ if(task)task.status=review.taskStatus;
+ if(post)for(const row of rows)if(row.task===review.task)row.task_status=review.taskStatus;
+ // Invalidate stale in-flight reads. Normal revision polling reconciles totals.
+ state={...state};
+ const scroll=[...app.querySelectorAll('.table-scroll')].map(el=>el.scrollLeft);
+ // A submission may appear in both the assignments table and the pending queue.
+ const key=form=>[form.dataset.action,form.elements.submission.value,!!form.closest('.assignment-review')].join('/');
+ const drafts=new Map();
+ for(const form of app.querySelectorAll('form[data-edited]:is([data-action="review"],[data-action="reviewEngagement"])')){
+  if(form.dataset.action!==action||Number(form.elements.submission.value)!==review.id)drafts.set(key(form),form);
+ }
+ render();
+ if(drafts.size)for(const form of app.querySelectorAll('form[data-action="review"],form[data-action="reviewEngagement"]')){
+  const draft=drafts.get(key(form));
+  if(draft)form.replaceWith(draft);
+ }
+ app.querySelectorAll('.table-scroll').forEach((el,i)=>{el.scrollLeft=scroll[i]||0;});
+}
 function applySavedProof({proof,accountUsage}){
  if(!proof||state?.user.role!=='team'||proof.member!==state.user.id)return false;
  const task=state.engagementTasks.find(t=>t.id===proof.task&&t.task_key===proof.task_key);
@@ -1467,7 +1501,9 @@ function editingWorkspace(){
   [...app.querySelectorAll('form[data-edited]')].some(form=>form.getClientRects().length>0)||!!app.querySelector('details[open]:not(.proof-card)');
 }
 async function refreshWorkspace(){
- if(!state||refreshing||document.hidden||editingWorkspace())return;
+ if(!state||refreshing||document.hidden)return;
+ // Keep active editors signed in without replacing their unsaved form.
+ if(editingWorkspace()&&Date.now()-lastInteraction>=60000)return;
  const previous=state;
  refreshing=true;
  try{
@@ -1632,6 +1668,8 @@ document.addEventListener('change',async event=>{
  }
  if(event.target.matches('form[data-action="review"] select[name="status"],form[data-action="reviewEngagement"] select[name="status"]')){
   const feedback=event.target.form.elements.feedback;
+  const approve=event.target.form.querySelector('[data-approve]');
+  if(approve)approve.hidden=Boolean(event.target.value);
   const needed=['Changes requested','Rejected'].includes(event.target.value);
   feedback.hidden=feedback.disabled=!needed;
   feedback.required=needed;
@@ -1650,6 +1688,14 @@ document.addEventListener('change',async event=>{
  if(event.target.id==='status-filter'){filter=event.target.value;render();document.querySelector('#status-filter').focus();}
 });
 app.addEventListener('click',event=>{
+ const approve=event.target.closest('[data-approve]');
+ if(approve){
+  if(pending)return;
+  const form=approve.form;
+  form.elements.status.value='Approved';
+  form.requestSubmit();
+  return;
+ }
  const editProof=event.target.closest('[data-edit-proof]');
  if(editProof){
   const editor=document.getElementById(editProof.getAttribute('aria-controls'));
@@ -1715,6 +1761,8 @@ app.addEventListener('submit',async event=>{
   data.platforms=fields.getAll('platforms');
   data.portalLimits=Object.fromEntries(Array.from(form.querySelectorAll('[data-limit]:enabled'),input=>[input.dataset.limit,input.value]));
  }
+ const isReview=action==='reviewEngagement'||action==='review';
+ if(action==='review')data.previousLink=state.submissions.find(row=>row.id===Number(data.submission))?.link;
  const isProof=action==='submitEngagement'||action==='editEngagement';
  const isSubmission=isProof||['submit','submitBatch','submitProject','editLink'].includes(action);
  pending=true;
@@ -1739,7 +1787,9 @@ app.addEventListener('submit',async event=>{
   if(['deleteProject','editEngagementTask','deleteEngagementTask'].includes(action))form.closest('dialog').close();
   if(action==='submitBatch'){try{localStorage.removeItem(draftKey(data.project));}catch{}}
 
-  if(!isProof||!applySavedProof(result))await load();
+  if(isReview&&result.review){
+   applyReview(action,result.review);
+  }else if(!isProof||!applySavedProof(result))await load();
   if(result.taskKey&&tab==='Projects'){
    const project=app.querySelector('[data-project-id="'+Number(data.campaign)+'"]');
    const task=state?.engagementTasks.find(t=>t.campaign===Number(data.campaign)&&t.task_key===result.taskKey);

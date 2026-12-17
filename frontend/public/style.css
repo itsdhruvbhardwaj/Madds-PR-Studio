@@ -1481,3 +1481,10 @@ html[data-theme=dark] body.team-theme :is(.history-count,.status-badge.assigned)
 html[data-theme=dark] body.team-theme .submission-history>summary::before { background:#162b43; color:#90caff; }
 html[data-theme=dark] body.team-theme :is(.task-project-summary,.status-row-submitted) { border-inline-start-color:var(--theme-blue); }
 html[data-theme=dark] body.team-theme .salary-amount { color:#90caff; }
+
+/* Pending reviews have a direct approval action. */
+.team-theme form:has(> [data-approve]) { display:flex; gap:.45rem; align-items:center; flex-wrap:wrap; }
+.team-theme form:has(> [data-approve]) select { flex:1 1 9rem; min-width:0; }
+body.team-theme form button[data-approve] { width:auto; background:#137552; border-color:#137552; color:white; }
+body.team-theme form:has(> [data-approve]:not([hidden])) > button[type=submit],
+body.team-theme form button[data-approve][hidden] { display:none; }

@@ -582,3 +582,22 @@ test('a merged Instagram underscore goes to review without changing the selected
  assert.equal(proof.status,'Submitted');
  assert.equal((await call(1,'finance?project=10')).earned,0);
 });
+
+test('review responses reflect committed decisions and simultaneous approvals pay once',async t=>{
+ const {db,api,call}=await setup(t);
+ db.exec(`
+  INSERT INTO tasks(id,campaign,member,title,portal,due) VALUES(1,10,2,'Link','Blog','2026-12-18');
+  INSERT INTO submissions(id,task,link,canonical,summary) VALUES(1,1,'https://example.com','example.com','Test');
+  INSERT INTO engagement_tasks(id,campaign,member,task_key,title,portal,target_url,due) VALUES(1,10,2,'example','Post','Instagram','https://instagram.com/p/test','2026-12-18');
+  INSERT INTO engagement_submissions(id,task,format,evidence,evidence_hash) VALUES(1,1,'screenshot','photo','hash'),(2,1,'screenshot','photo2','hash2');
+ `);
+ const data={submission:1,status:'Approved',previousStatus:'Submitted'};
+ await call(1,'review',{...data,previousLink:'https://example.com/old'},409);
+ for(const action of ['review','reviewEngagement']){
+  const both=await Promise.all([api(1,action,data),api(1,action,data)]);
+  assert.deepEqual(both.map(r=>r.status).sort(),[200,409]);
+  const result=await both.find(r=>r.ok).json();
+  assert.deepEqual(result.review,{id:1,task:1,status:'Approved',feedback:'',taskStatus:action==='review'?'Approved':'Submitted'});
+ }
+ assert.equal(db.prepare('SELECT SUM(approved) AS n FROM salary_months WHERE member=2').get().n,2);
+});

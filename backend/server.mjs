@@ -104,6 +104,7 @@ await db.transaction(async ()=>{
    if(!columns.some(column=>column.name===name))await db.exec('ALTER TABLE '+table+' ADD COLUMN '+name+' '+type);
   }
  }
+ await ensureColumns('oauth_sessions',{absolute_expiry:'BIGINT'});
  await ensureColumns('project_members',{platforms:'TEXT',allocation:'INTEGER',joined_on:'TEXT'});
  await ensureColumns('tasks',{urgent_deadline:'TEXT',expires_at:'TEXT'});
  await ensureColumns('engagement_tasks',{expires_at:'TEXT',instructions:"TEXT NOT NULL DEFAULT ''",comments_per_id:'INTEGER NOT NULL DEFAULT 1',deleted:'INTEGER NOT NULL DEFAULT 0',submission_limit:'INTEGER',submission_mode:"TEXT NOT NULL DEFAULT 'legacy'",urgent_deadline:'TEXT',start_date:'TEXT',end_date:'TEXT',pay_paise:'INTEGER'});
@@ -137,6 +138,7 @@ await db.transaction(async()=>{
  await run("INSERT INTO studio_settings(name) VALUES('roster_backfilled')");
 });
 const dayMs = 86400000;
+const sessionIdle=7*dayMs, sessionLifetime=30*dayMs;
 const indiaOffset = 330*60000;
 const sqlTime = ms=>new Date(ms).toISOString().slice(0,19).replace('T',' ');
 const indiaDay = ()=>new Date(Date.now()+indiaOffset).toISOString().slice(0,10);
@@ -798,8 +800,12 @@ const mutations = {
   await run('UPDATE engagement_tasks SET status=? WHERE id=?',latest?.status||'Assigned',proof.task);
  },
  async reviewEngagement(data){
-  const submission=await get('SELECT * FROM engagement_submissions WHERE id=?',Number(data.submission));
+  const submission=await get(`SELECT s.id,s.task,s.status,s.evidence_hash,s.approved_month,s.awarded_paise,s.account_key,
+   t.member,t.deleted,COALESCE(t.pay_paise,c.pay_paise,250) AS pay_paise
+   FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task JOIN campaigns c ON c.id=t.campaign
+   WHERE s.id=?`,Number(data.submission));
   if(!submission)fail('Task submission unavailable.',404);
+  if(data.previousStatus&&submission.status!==data.previousStatus)fail('This proof has already been reviewed. Refresh to see its current status.',409);
   if(data.proofHash&&data.proofHash!==submission.evidence_hash)fail('The proof changed. Refresh and review the current screenshot.',409);
   if(!['Approved','Changes requested','Rejected'].includes(data.status))fail('Choose a review decision.');
   if(data.status===submission.status)fail('Choose a different status.',409);
@@ -809,13 +815,12 @@ const mutations = {
    if(Number(limits.used)>=limits.submission_limit||Number(limits.account_used)>=limits.comments_per_id)fail('This slot has already been used. Review the new submission instead.',409);
   }
   const feedback=data.status==='Approved'?'':field(data.feedback,'Feedback',1500);
-  const task=await get('SELECT t.member,t.deleted,COALESCE(t.pay_paise,c.pay_paise,250) AS pay_paise FROM engagement_tasks t JOIN campaigns c ON c.id=t.campaign WHERE t.id=?',submission.task);
-  if(task.deleted&&data.status==='Changes requested')fail('Members cannot revise proofs for a deleted task.',409);
-  const awarded=submission.status==='Approved'?(submission.awarded_paise??250):task.pay_paise;
-  await reviseApproval(task.member,submission.status,data.status,submission.approved_month,awarded);
+  if(submission.deleted&&data.status==='Changes requested')fail('Members cannot revise proofs for a deleted task.',409);
+  const awarded=submission.status==='Approved'?(submission.awarded_paise??250):submission.pay_paise;
+  await reviseApproval(submission.member,submission.status,data.status,submission.approved_month,awarded);
   await run('UPDATE engagement_submissions SET status=?,feedback=?,approved_month=?,awarded_paise=? WHERE id=?',data.status,feedback,data.status==='Approved'?(submission.approved_month||indiaDay().slice(0,7)):null,data.status==='Approved'?awarded:null,submission.id);
-  const latest=await get('SELECT status FROM engagement_submissions WHERE task=? ORDER BY id DESC LIMIT 1',submission.task);
-  if(latest)await run('UPDATE engagement_tasks SET status=? WHERE id=?',latest.status,submission.task);
+  const latest=await get('UPDATE engagement_tasks SET status=(SELECT status FROM engagement_submissions WHERE task=? ORDER BY id DESC LIMIT 1) WHERE id=? RETURNING status',submission.task,submission.task);
+  return {ok:true,review:{id:submission.id,task:submission.task,status:data.status,feedback,taskStatus:latest.status}};
  }, async deleteProject(data){
   const id=Number(data.campaign);
   const project=await get('SELECT title,demo FROM campaigns WHERE id=?',id);
@@ -984,15 +989,16 @@ const mutations = {
   if(data.project)await run('DELETE FROM link_drafts WHERE member=? AND campaign=?',user.id,Number(data.project));
  },
  async review(data) {
-  const submission = await get('SELECT * FROM submissions WHERE id=?',Number(data.submission));
+  const submission = await get('SELECT s.id,s.task,s.status,s.approved_month,s.link,t.member FROM submissions s JOIN tasks t ON t.id=s.task WHERE s.id=?',Number(data.submission));
   if (!submission) fail('Submission unavailable.',404);
+  if((data.previousStatus&&submission.status!==data.previousStatus)||(data.previousLink&&submission.link!==data.previousLink))fail('This submission changed. Refresh before reviewing it.',409);
   if (!['Approved','Changes requested','Rejected'].includes(data.status)) fail('Choose a review decision.');
   if (data.status===submission.status) fail('Choose a different status.',409);
   const feedback = data.status === 'Approved' ? '' : field(data.feedback,'Feedback',1500);
-  const task=await get('SELECT member FROM tasks WHERE id=?',submission.task);
-  await reviseApproval(task.member,submission.status,data.status,submission.approved_month);
+  await reviseApproval(submission.member,submission.status,data.status,submission.approved_month);
   await run('UPDATE submissions SET status=?,feedback=?,approved_month=? WHERE id=?',data.status,feedback,data.status==='Approved'?(submission.approved_month||indiaDay().slice(0,7)):null,submission.id);
   await run('UPDATE tasks SET status=? WHERE id=?',data.status,submission.task);
+  return {ok:true,review:{id:submission.id,task:submission.task,status:data.status,feedback,taskStatus:data.status}};
  },
 };
 const files = {
@@ -1027,6 +1033,7 @@ const server = createServer(async (req,res) => {
   const role=req.headers['x-pr-portal']??(path==='/api/engagement-evidence'?routeURL.searchParams.get('portal'):null);
   if(!['admin','team'].includes(role))fail('Open the Admin or Team portal to continue.',401);
   const cookieName='pr_session_'+role;
+  const issueCookie=(value,ttl)=>res.setHeader('Set-Cookie',cookieName+'='+value+cookieFlags+'; Max-Age='+Math.floor(ttl/1000));
   const token=req.headers.cookie?.match(new RegExp('(?:^|;\\s*)'+cookieName+'=([a-f0-9]{64})(?:;|$)'))?.[1] ?? '';
   if(req.method==='POST'){
    if(req.headers.origin!==origin)fail('Use the dashboard origin.',403);
@@ -1050,15 +1057,28 @@ const server = createServer(async (req,res) => {
      if((user.firebase_uid && user.firebase_uid!==uid)||(linked && linked.id!==user.id))fail('This Google identity is already linked to a different account.',403);
      if(!user.firebase_uid)await run('UPDATE users SET firebase_uid=? WHERE id=?',uid,user.id);
      await run('DELETE FROM oauth_sessions WHERE expires<=? OR token=?',now,sessionHash(token));
-     await run('INSERT INTO oauth_sessions VALUES(?,?,?)',sessionHash(session),user.id,now+8*3600000);
+     await run('INSERT INTO oauth_sessions(token,"user",expires,absolute_expiry) VALUES(?,?,?,?)',sessionHash(session),user.id,now+sessionIdle,now+sessionLifetime);
     });
-    res.setHeader('Set-Cookie',cookieName+'='+session+cookieFlags+'; Max-Age=28800');
+    issueCookie(session,sessionIdle);
     return json(res,200,{ok:true});
    }
   }
-  const findSessionUser=()=>get('SELECT u.id,u.name,u.role,u.email,u.monthly_capacity FROM users u JOIN oauth_sessions s ON s."user"=u.id WHERE s.token=? AND s.expires>? AND u.active=1 AND u.role=?',sessionHash(token),Date.now(),role);
-  const user=await findSessionUser();
+  const hash=sessionHash(token);
+  const findSessionUser=()=>get('SELECT u.id,u.name,u.role,u.email,u.monthly_capacity,s.expires,s.absolute_expiry FROM users u JOIN oauth_sessions s ON s."user"=u.id WHERE s.token=? AND s.expires>? AND u.active=1 AND u.role=?',hash,Date.now(),role);
+  const sessionUser=await findSessionUser();
+  const {expires,absolute_expiry,...user}=sessionUser||{};
   if(!user?.email || (user.role==='admin')!==admins.has(user.email))fail('Sign in to continue.',401);
+  // Background refreshes do not count as activity. Limit renewal writes to once per hour.
+  const activeRequest=req.headers['x-pr-activity']==='1'||req.method==='POST';
+  const now=Date.now();
+  if(activeRequest&&path!=='/api/logout'&&Number(expires)<=now+sessionIdle-3600000){
+   const cap=Number(absolute_expiry??(now+sessionLifetime));
+   const next=Math.min(now+sessionIdle,cap);
+   if(next>Number(expires)){
+    const updated=await run('UPDATE oauth_sessions SET expires=?,absolute_expiry=? WHERE token=? AND expires=? AND expires>?',next,cap,hash,expires,Date.now());
+    if(updated.changes)issueCookie(token,next-now);
+   }
+  }
   if(req.method==='GET' && path==='/api/revision')return json(res,200,{...(await get('SELECT version FROM workspace_revision WHERE slot=1')),today:indiaDay()});
   if(req.method==='GET' && path==='/api/engagement-evidence'){
    const id=Number(new URL(req.url,origin).searchParams.get('id'));
