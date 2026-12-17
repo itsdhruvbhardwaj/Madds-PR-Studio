@@ -80,13 +80,14 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
   const project=await get('SELECT start_date,end_date FROM client_projects WHERE id=?',id);
   if(!project||!token)return;
   const graph=async(path,params)=>{
-   const url=new URL('https://graph.instagram.com/'+(process.env.IG_VERSION||'v24.0')+'/'+path);
+   const host=account.unified?'https://graph.facebook.com/':'https://graph.instagram.com/';
+   const url=new URL(host+(env.IG_VERSION||'v24.0')+'/'+path);
    url.search=new URLSearchParams(params);
-   const response=await fetcher(url.href,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});
+   const response=await fetcher(url.href,{redirect:'error',headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});
    if(!response.ok)reject('Instagram request failed. Check the token, permissions and API version.',502);
    return response.json();
   };
-  const me=await graph('me',{fields:'id,username,followers_count'});
+  const me=await graph(account.unified?account.accountId:'me',{fields:'id,username,followers_count'});
   const handle=me.username.toLowerCase();
   if((account.accountId&&String(me.id)!==account.accountId)||handle!==account.handle||!/^\d+$/.test(me.id))reject('Instagram account mismatch.');
   let partial=false;

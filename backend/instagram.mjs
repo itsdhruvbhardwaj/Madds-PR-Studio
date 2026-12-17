@@ -7,7 +7,9 @@ export async function instagram(db,fetcher=fetch,env=process.env){
  const {get,run,exec,transaction}=db;
  const {IG_APP_ID:client_id,IG_APP_SECRET:client_secret,IG_REDIRECT_URI:redirect_uri}=env;
  const key=Buffer.from(env.IG_TOKEN_KEY||'','base64');
- const ready=!!(client_id&&client_secret&&key.length===32&&/^https:\/\/[^/?#]+\/admin$/.test(redirect_uri));
+ const config=env.IG_CONFIG_ID;
+ const graph='https://graph.facebook.com/'+(env.IG_VERSION||'v24.0');
+ const ready=(!config||/^\d+$/.test(config))&&!!(client_id&&client_secret&&key.length===32&&/^https:\/\/[^/?#]+\/admin$/.test(redirect_uri));
  await exec(`
  CREATE TABLE IF NOT EXISTS ig_pending(
  state TEXT PRIMARY KEY, campaign INTEGER REFERENCES client_projects(id) ON DELETE CASCADE,
@@ -53,6 +55,10 @@ export async function instagram(db,fetcher=fetch,env=process.env){
     await run('DELETE FROM ig_pending WHERE expires<=? OR (campaign=? AND handle=?)',Date.now(),campaign,handle);
     await run('INSERT INTO ig_pending VALUES(?,?,?,?,?)',state,campaign,email,handle,Date.now()+600000);
    });
+   if(config){
+    const params=new URLSearchParams({client_id,redirect_uri,state,response_type:'code',config_id:config});
+    return {url:'https://www.facebook.com/dialog/oauth?'+params,state};
+   }
    const params=new URLSearchParams({client_id,redirect_uri,state,response_type:'code',force_authentication:'1',
     scope:'instagram_business_basic,instagram_business_manage_insights'});
    return {url:'https://www.instagram.com/oauth/authorize?'+params,state};
@@ -61,6 +67,25 @@ export async function instagram(db,fetcher=fetch,env=process.env){
   const pending=await transaction(()=>get('DELETE FROM ig_pending WHERE state=? AND campaign=? AND email=? AND expires>? RETURNING handle',state,campaign,email,Date.now()));
   if(!pending)fail('Instagram authorization expired or already used. Connect again.');
   handle=pending.handle;
+  if(config){
+   const body=new URLSearchParams({client_id,client_secret,redirect_uri,code});
+   const result=await request(graph+'/oauth/access_token',{method:'POST',body});
+   if(!result.access_token)fail('Meta did not issue an access token.',502);
+   const headers={Authorization:'Bearer '+result.access_token};
+   // Follow cursors only on the fixed Graph host. Never persist a different shared asset.
+   const params=new URLSearchParams({fields:'id,username',limit:'100'});
+   for(let page=0;page<10;page++){
+    const {data,paging}=await request(graph+'/me/assigned_instagram_accounts?'+params,{headers});
+    const me=data?.find(a=>a.username?.toLowerCase()===handle);
+    if(me){
+     const expires=result.expires_in?lifetime(result):Number.MAX_SAFE_INTEGER;
+     return saveConnection(campaign,handle,me,result.access_token,expires,true);
+    }
+    if(!paging?.next||!paging.cursors?.after)break;
+    params.set('after',paging.cursors.after);
+   }
+   fail('Meta did not share @'+handle+'. Check the username and select that Instagram account during login.');
+  }
   const body=new FormData();
   for(const [name,value] of Object.entries({client_id,client_secret,redirect_uri,code,grant_type:'authorization_code'}))body.set(name,value);
   const short=await request('https://api.instagram.com/oauth/access_token',{method:'POST',body});
@@ -70,8 +95,12 @@ export async function instagram(db,fetcher=fetch,env=process.env){
   const expires=lifetime(long);
   const me=await request('https://graph.instagram.com/'+(env.IG_VERSION||'v24.0')+'/me?fields=id,username',{
    headers:{Authorization:'Bearer '+long.access_token}});
+  return saveConnection(campaign,handle,me,long.access_token,expires,false);
+ }
+ async function saveConnection(campaign,handle,me,token,expires,unified){
   if(me.username?.toLowerCase()!==handle||!/^\d+$/.test(me.id))fail('The authorized Instagram account does not match @'+handle+'.');
-  const secret=encrypt(long.access_token,campaign+':'+handle+':'+me.id);
+  const prefix=unified?'meta:':'';
+  const secret=prefix+encrypt(token,prefix+campaign+':'+handle+':'+me.id);
   await transaction(async()=>{
    const previous=await get('SELECT account_id FROM ig_connections WHERE campaign=? AND handle=?',campaign,handle);
    if(previous&&previous.account_id!==String(me.id))fail('This handle belongs to a different connected account.');
@@ -85,15 +114,17 @@ export async function instagram(db,fetcher=fetch,env=process.env){
  async function credentials(campaign,handle){
   const row=await get('SELECT * FROM ig_connections WHERE campaign=? AND handle=?',campaign,handle);
   if(!row||Number(row.expires)<=Date.now())fail('Reconnect Instagram.');
-  const aad=campaign+':'+handle+':'+row.account_id;
-  let token=decrypt(row.secret,aad);
-  if(Number(row.expires)<Date.now()+10*day){
+  const unified=row.secret.startsWith('meta:');
+  const prefix=unified?'meta:':'';
+  const aad=prefix+campaign+':'+handle+':'+row.account_id;
+  let token=decrypt(row.secret.slice(prefix.length),aad);
+  if(!unified&&Number(row.expires)<Date.now()+10*day){
    const next=await request('https://graph.instagram.com/refresh_access_token?'+new URLSearchParams({grant_type:'ig_refresh_token',access_token:token}));
    const expires=lifetime(next);
    token=next.access_token;
    await run('UPDATE ig_connections SET secret=?,expires=? WHERE campaign=? AND handle=? AND secret=?',encrypt(token,aad),expires,campaign,handle,row.secret);
   }
-  return {handle,token,accountId:row.account_id};
+  return {handle,token,unified,accountId:row.account_id};
  }
  return {ready,authorize,credentials};
 }

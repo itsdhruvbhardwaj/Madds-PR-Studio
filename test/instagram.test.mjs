@@ -54,3 +54,43 @@ test('Instagram OAuth binds admin, project and username, renews encrypted tokens
  assert.equal(adapter.get('SELECT count(*) AS n FROM ig_connections').n,0);
  await assert.rejects(instagramAction(email,{action:'instagramSync',campaign,handle:'fanpage'}),/Connect/);
 });
+test('Unified Login selects only the requested asset and syncs via Facebook Graph',async t=>{
+ const db=new DatabaseSync(':memory:');
+ t.after(()=>db.close());
+ const adapter={exec:s=>db.exec(s),transaction:fn=>fn()};
+ for(const method of ['get','run','all'])adapter[method]=(s,...args)=>db.prepare(s)[method](...args);
+ const env={IG_APP_ID:'123',IG_CONFIG_ID:'987',IG_APP_SECRET:'secret',IG_REDIRECT_URI:'https://client.example/admin',IG_TOKEN_KEY:randomBytes(32).toString('base64')};
+ const mock=async(url,opts)=>{
+  const {hostname,pathname,searchParams}=new URL(url);
+  assert.equal(hostname,'graph.facebook.com');
+  if(pathname.endsWith('/oauth/access_token')){
+   assert.equal(opts.body.get('client_secret'),'secret');
+   return Response.json({access_token:'private-value'});
+  }
+  assert.equal(opts.headers.Authorization,'Bearer private-value');
+  if(pathname.endsWith('/assigned_instagram_accounts'))return Response.json(searchParams.has('after')?
+   {data:[{id:'456',username:'FanPage'}]}:{data:[{id:'123',username:'other'}],paging:{next:'next',cursors:{after:'abc'}}});
+  if(pathname.endsWith('/456'))return Response.json({id:'456',username:'FanPage',followers_count:30});
+  if(pathname.endsWith('/456/insights'))return Response.json({data:['views','likes','comments'].map(name=>({name,total_value:{value:5}}))});
+  if(pathname.endsWith('/456/media'))return Response.json({data:[]});
+  throw Error('Unexpected request');
+ };
+ const {admin,instagramAction,refresh}=await clientReports(adapter,[],mock,env);
+ const {campaign}=await admin({action:'create',client:'Client',title:'Demo',start_date:dayAt(-7),end_date:dayAt()});
+ async function connect(handle){
+  const call=data=>instagramAction('admin@example.com',{campaign,...data});
+  const {url,state}=await call({action:'instagramStart',handle});
+  assert.equal(new URL(url).searchParams.get('config_id'),'987');
+  assert.equal(new URL(url).hostname,'www.facebook.com');
+  return call({action:'instagramFinish',state,code:'valid'});
+ }
+ await assert.rejects(connect('wrong'),/did not share/);
+ await connect('fanpage');
+ await refresh();
+ const result=await admin({action:'list',campaign});
+ assert.equal(result.links.length,1);
+ assert.equal(result.links[0].status,'Synced');
+ assert.equal(result.rows.length,7);
+ assert.ok(!JSON.stringify(result).includes('private-value'));
+ assert.ok(!adapter.get('SELECT secret FROM ig_connections').secret.includes('private-value'));
+});
