@@ -190,13 +190,16 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
   return result;
  }
  async function admin({campaign,action,email,handle,day,...metrics}){
+  const {start_date:start,end_date:end}=metrics;
+  if(action==='create'||action==='updateDates'){
+   const valid=value=>typeof value==='string'&&validDay(value)&&new Date(value).toISOString().slice(0,10)===value;
+   if(!valid(start)||!valid(end)||start>end)reject('Select a valid project date range.');
+  }
   if(action==='create'){
    const text=(v,max,required=true)=>{
     if(typeof v!=='string'||(required&&!v.trim())||v.trim().length>max)reject('Check the project name, client and description.');
     return v.trim();
    };
-   const {start_date:start,end_date:end}=metrics;
-   if(typeof start!=='string'||typeof end!=='string'||!validDay(start)||!validDay(end)||start>end)reject('Select a valid project date range.');
    // Admin mutations run in the shared serialized transaction.
    const {next}=await get('SELECT COALESCE(MAX(id),0)+1 AS next FROM client_projects');
    campaign=Number(next);
@@ -208,7 +211,9 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
    FROM client_projects c LEFT JOIN report_settings s ON s.campaign=c.id ORDER BY c.title`)};
   const project=Number.isSafeInteger(campaign)&&await get('SELECT * FROM client_projects WHERE id=?',campaign);
   if(!project)reject('Unknown project.');
-  if(action==='rename'){
+  if(action==='updateDates'){
+   await run('UPDATE client_projects SET start_date=?,end_date=? WHERE id=?',start,end,campaign);
+  }else if(action==='rename'){
    const title=String(metrics.title??'').trim();
    if(!title||title.length>160)reject('Enter a campaign title of up to 160 characters.');
    await run('INSERT INTO report_settings VALUES(?,?) ON CONFLICT(campaign) DO UPDATE SET title=excluded.title',campaign,title);

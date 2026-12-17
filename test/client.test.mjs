@@ -21,6 +21,13 @@ test('verified client admin manages reports without membership in the Socials ad
  assert.equal((await request('client','create',fields)).status,403);
  const index=await (await request('manager','create',fields)).json();
  campaign=index.campaign;
+ const dates={start_date:dayAt(-6),end_date:today};
+ assert.equal((await request('client','updateDates',dates)).status,403);
+ assert.equal((await request('manager','updateDates',{...dates,start_date:'2025-02-30'})).status,400);
+ assert.equal((await request('manager','updateDates',{...dates,end_date:dayAt(-7)})).status,400);
+ assert.equal((await request('manager','updateDates',dates)).status,200);
+ assert.equal((await (await request('manager','projects')).json()).projects[0].start_date,dates.start_date);
+ assert.equal((await request('manager','updateDates',{start_date:today,end_date:today})).status,200);
  assert.equal(index.projects[0].client,'Client');
  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM campaigns WHERE title='New campaign'").get().n,0);
  assert.equal((await request('manager','addPage',{handle:'@Example'})).status,200);
