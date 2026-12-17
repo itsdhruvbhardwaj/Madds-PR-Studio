@@ -19,6 +19,10 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
   'SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=?':
   "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",name);
  const firstRun=!await exists('client_projects');
+ const dailySchema=`CREATE TABLE IF NOT EXISTS report_daily(
+ campaign INTEGER REFERENCES client_projects(id) ON DELETE CASCADE, handle TEXT, day TEXT,
+ followers BIGINT, views BIGINT, likes BIGINT, comments BIGINT,
+ source TEXT NOT NULL, updated TEXT NOT NULL, PRIMARY KEY(campaign,handle,day));`;
  await exec(`
  CREATE TABLE IF NOT EXISTS client_projects(
  id INTEGER PRIMARY KEY, title TEXT NOT NULL, client TEXT NOT NULL, description TEXT NOT NULL,
@@ -31,10 +35,7 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
  status TEXT, checked TEXT, PRIMARY KEY(campaign,handle));
  CREATE TABLE IF NOT EXISTS report_access(
  campaign INTEGER REFERENCES client_projects(id) ON DELETE CASCADE, email TEXT NOT NULL, PRIMARY KEY(campaign,email));
- CREATE TABLE IF NOT EXISTS report_daily(
- campaign INTEGER REFERENCES client_projects(id) ON DELETE CASCADE, handle TEXT, day TEXT,
- followers BIGINT, views BIGINT NOT NULL, likes BIGINT NOT NULL, comments BIGINT NOT NULL,
- source TEXT NOT NULL, updated TEXT NOT NULL, PRIMARY KEY(campaign,handle,day));
+ ${dailySchema}
  CREATE TABLE IF NOT EXISTS report_media(
  campaign INTEGER REFERENCES client_projects(id) ON DELETE CASCADE, handle TEXT, media TEXT, day TEXT,
  link TEXT, views BIGINT, likes BIGINT, comments BIGINT, updated TEXT, PRIMARY KEY(campaign,media));`);
@@ -55,13 +56,29 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
    SELECT DISTINCT campaign,handle,1 FROM report_daily WHERE source='Manual'
    ON CONFLICT(campaign,handle) DO NOTHING`);
  }
+ // Existing installations required all three activity counts, even for a follower snapshot.
+ // Startup runs inside the database transaction.
+ if(db.postgres){
+  if(await get("SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='report_daily' AND column_name='views' AND is_nullable='NO'")){
+   await exec('ALTER TABLE report_daily ALTER COLUMN views DROP NOT NULL, ALTER COLUMN likes DROP NOT NULL, ALTER COLUMN comments DROP NOT NULL');
+  }
+ }else if((await all('PRAGMA table_info(report_daily)')).some(c=>c.name==='views'&&c.notnull)){
+  await exec(`ALTER TABLE report_daily RENAME TO report_daily_previous;
+   ${dailySchema}
+   INSERT INTO report_daily SELECT * FROM report_daily_previous;
+   DROP TABLE report_daily_previous;`);
+ }
  const ig=await instagram(db,fetcher,env);
  async function save(id,handle,day,{followers,views,likes,comments},source){
   if(!/^[a-z0-9._]{1,30}$/.test(handle)||!validDay(day)||day>dayAt())reject('Check the Instagram handle and date.');
+  const activity=value=>source==='Instagram'&&value==null?null:count(value);
   await run(`INSERT INTO report_daily VALUES(?,?,?,?,?,?,?,?,?)
    ON CONFLICT(campaign,handle,day) DO UPDATE SET followers=COALESCE(excluded.followers,report_daily.followers),
-   views=excluded.views, likes=excluded.likes, comments=excluded.comments,source=excluded.source,updated=excluded.updated`,
-   id,handle,day,followers===null?null:count(followers),count(views),count(likes),count(comments),source,new Date().toISOString());
+   views=COALESCE(excluded.views,report_daily.views), likes=COALESCE(excluded.likes,report_daily.likes),
+   comments=COALESCE(excluded.comments,report_daily.comments),source=excluded.source,updated=excluded.updated
+   WHERE report_daily.source=excluded.source OR
+   (excluded.views IS NOT NULL AND excluded.likes IS NOT NULL AND excluded.comments IS NOT NULL)`,
+   id,handle,day,followers===null?null:count(followers),activity(views),activity(likes),activity(comments),source,new Date().toISOString());
  }
  async function connections(campaign){
   const settings=await all('SELECT handle,enabled,status,checked FROM report_pages WHERE campaign=?',campaign);
@@ -84,26 +101,43 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
    const url=new URL(host+(env.IG_VERSION||'v24.0')+'/'+path);
    url.search=new URLSearchParams(params);
    const response=await fetcher(url.href,{redirect:'error',headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(15000)});
-   if(!response.ok)reject('Instagram request failed. Check the token, permissions and API version.',502);
+   if(!response.ok){
+    const code=(await response.json().catch(()=>null))?.error?.code;
+    const detail=Number.isInteger(code)?'Meta error '+code:'HTTP '+response.status;
+    throw Object.assign(Error('Instagram request failed'),{detail,code});
+   }
    return response.json();
   };
   const me=await graph(account.unified?account.accountId:'me',{fields:'id,username,followers_count'});
   const handle=me.username.toLowerCase();
   if((account.accountId&&String(me.id)!==account.accountId)||handle!==account.handle||!/^\d+$/.test(me.id))reject('Instagram account mismatch.');
-  let partial=false;
+  const issues=new Set();
+  const valid=v=>Number.isSafeInteger(v)&&v>=0;
+  const names=['views','likes','comments'];
   for(let n=0;n<7;n++){
    const day=dayAt(-n);
    if(day<project.start_date||day>project.end_date)continue;
    const since=(Date.parse(day)-19800000)/1000;
-   try{
-    const {data}=await graph(me.id+'/insights',{metric:'views,likes,comments',period:'day',metric_type:'total_value',since,until:Math.min(since+86400,Math.floor(Date.now()/1000))});
-    const metrics=Object.fromEntries(data.map(m=>[m.name,m.total_value?.value]));
-    await save(id,handle,day,{...metrics,followers:n===0?count(me.followers_count):null},'Instagram');
-   }catch{
-    // Partial-day metrics may not be available yet. Preserve earlier successful reads.
-    partial=true;
-    console.warn('Instagram daily metrics unavailable for campaign',id,day);
+   const metrics={followers:n===0&&valid(me.followers_count)?me.followers_count:null};
+   if(n===0&&metrics.followers===null)issues.add('followers unavailable');
+   const read=async metric=>{
+    const {data}=await graph(me.id+'/insights',{metric,period:'day',metric_type:'total_value',since,until:Math.min(since+86400,Math.floor(Date.now()/1000))});
+    for(const m of data){
+     const value=m.total_value?.value??(m.values?.length===1?m.values[0].value:null);
+     if(names.includes(m.name)&&valid(value))metrics[m.name]=value;
+    }
+   };
+   try{await read(names.join(','))}
+   catch(error){
+    // Meta can reject the whole batch for one unsupported metric.
+    if(error.code===100){
+     for(const name of names){
+      try{await read(name)}catch(e){issues.add(e.detail||'Insights request failed')}
+     }
+    }else issues.add(error.detail||'Insights request failed');
    }
+   for(const name of names)if(metrics[name]==null)issues.add(name+' unavailable');
+   if(Object.values(metrics).some(valid))await save(id,handle,day,metrics,'Instagram');
   }
   const {data}=await graph(me.id+'/media',{fields:'id,media_product_type,permalink,timestamp,like_count,comments_count',limit:25});
   for(const item of data){
@@ -115,7 +149,7 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
     handle=excluded.handle,views=excluded.views,likes=excluded.likes,comments=excluded.comments,updated=excluded.updated`,
     id,handle,item.id,day,item.permalink,count(insights.data[0].values[0].value),count(item.like_count),count(item.comments_count),new Date().toISOString());
   }
-  return partial?'Partial':'Synced';
+  return issues.size?'Partial — '+[...issues].join(', '):'Synced';
  }
  const jobs=new Map();
  function refreshPage(id,page){
@@ -127,7 +161,7 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
     const account=page.oauth?await ig.credentials(id,page.handle):
      accounts.find(a=>a.handle===page.handle&&(a.campaign==null||a.campaign===id));
     status=await sync({...account,campaign:id});
-   }catch{status=page.oauth?'Failed - check permissions or reconnect':'Failed'}
+   }catch(error){status=error.detail?'Failed — '+error.detail:page.oauth?'Failed - check permissions or reconnect':'Failed'}
    await run(`INSERT INTO report_pages VALUES(?,?,1,?,?) ON CONFLICT(campaign,handle)
     DO UPDATE SET status=excluded.status,checked=excluded.checked WHERE report_pages.enabled=1`,
     id,page.handle,status||'Failed',new Date().toISOString());
