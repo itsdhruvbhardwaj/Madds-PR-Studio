@@ -545,22 +545,34 @@ function taskProofHistory(task,submissions,project){
  return '<details class="submission-history"><summary>'+proofIcon('history')+'<strong>Submission History</strong><span class="history-count">'+submissions.length+'</span>'+(approved?'<span class="history-hint">'+approved+' approved</span>':'')+proofIcon('down')+'</summary>'+
   (rows?'<div class="proof-ledger"><table aria-label="Submission history for '+escape(task.title)+'"><thead><tr>'+headings.map(label=>'<th scope="col">'+label+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="no-proof">No submissions yet.</p>')+'</details>';
 }
-function engagementTaskCard(task){
- const submissions=(state.engagementSubmissions||[]).filter(item=>item.task===task.id).sort((a,b)=>a.id-b.id);
- const project=state.campaigns.find(item=>item.id===task.campaign);
+function engagementTaskCards(tasks,project){
+ const byTask=new Map(tasks.map(task=>[task.id,[]]));
+ for(const item of state.engagementSubmissions||[])byTask.get(item.task)?.push(item);
+ const active=[],completed=[];
+ for(const task of tasks){
+  const submissions=byTask.get(task.id).sort((a,b)=>a.id-b.id);
+  const used=submissions.filter(item=>item.status!=='Rejected').length;
+  const remaining=Math.max(0,task.submission_limit-used);
+  const revision=!remaining&&submissions.some(item=>item.status==='Changes requested');
+  const done=!remaining&&!revision;
+  (done?completed:active).push(engagementTaskCard(task,project,submissions,remaining,revision,done));
+ }
+ return active.concat(completed).join('');
+}
+function engagementTaskCard(task,project,submissions,remaining,revision,done){
  const history=taskProofHistory(task,submissions,project);
- const used=submissions.filter(item=>item.status!=='Rejected').length;
- const remaining=Math.max(0,task.submission_limit-used);
- const open=!project?.stopped&&taskWindowOpen(task,project);
+ const open=!project.stopped&&taskWindowOpen(task,project);
  const canSubmit=open&&remaining>0;
- const submissionForm=canSubmit?engagementEntry(task):'<p class="task-limit-message">'+(project?.stopped?'This campaign is stopped.':!taskWindowOpen(task,project)?'The submission window for this task has ended.':'Submission limit reached for this task.')+'</p>';
+ const submissionForm=canSubmit?engagementEntry(task):'<p class="task-limit-message">'+(project.stopped?'This campaign is stopped.':'The submission window for this task has ended.')+'</p>';
  const instructions=task.instructions?'<div class="task-note">'+proofIcon('bulb')+'<div><h4>Task Instructions</h4><p>'+escape(task.instructions)+'</p></div></div>':'';
  const expires=task.expires_at||task.urgent_deadline?proofDate(taskEnd(task),true):(task.end_date||task.due?proofDate(task.end_date||task.due):'');
  const portal=escape(task.portal);
  const postLink='href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer"';
  const logo=socialLogo(task.portal);
  const assignedPost=`<a class="proof-post" ${postLink}>${logo}Open ${portal} Post${proofIcon('open')}</a>`;
- const submit=`<section class="proof-submit">
+ const submit=done?'<p class="task-finished">'+proofIcon('check')+'You have completed this task.</p>':
+  revision?'<p class="task-finished">Changes requested. Open Submission History to review the feedback.</p>':
+  `<section class="proof-submit">
   <div class="proof-intro"><span class="cloud-mark">${proofIcon('upload')}</span>
    <div><h4>Submit Your Proof</h4>${canSubmit?'<p>After completing the '+portal+' task, upload your screenshot here.</p>':''}</div>
    ${open?'<span class="remaining-count">'+remaining+' remaining</span>':''}
@@ -568,15 +580,16 @@ function engagementTaskCard(task){
   ${canSubmit?'<details class="proof-entry"><summary><span>'+proofIcon('send')+'Submit Proof'+proofIcon('arrow')+'</span><span>Close form</span></summary>'+
    submissionForm+'</details><small>'+proofIcon('info')+' Your submission will be reviewed for approval.</small>':submissionForm}
  </section>`;
- return `<article data-task-end="${taskEnd(task)}" class="proof-card">
-  <section class="task-overview">
+ return `<details name="post-tasks" data-task-end="${taskEnd(task)}" data-post-task="${task.id}" class="proof-card">
+  <summary class="task-overview">
    <div class="proof-top"><span>${logo}${portal} task</span>${expires?'<time title="India Standard Time">'+proofIcon('clock')+' Expires '+expires+'</time>':''}</div>
-   <h3>${escape(task.title)}</h3>
+   <h3>${escape(task.title)}${proofIcon('down')}</h3>
    <p class="proof-description">${task.comments_per_id} comment${task.comments_per_id===1?'':'s'} per username.</p>
    <div class="proof-stats"><span>${proofIcon('wallet')}<b>${salaryMoney((task.effective_pay_paise??250)/100)}</b> per approval</span>
-    <strong>${proofIcon('check')}${remaining} submission${remaining===1?'':'s'} left</strong></div>
-   ${assignedPost}${instructions}
-  </section>${submit}${history}</article>`;
+    <strong>${proofIcon('check')}${done?'Completed':revision?'Changes requested':remaining+' submission'+(remaining===1?'':'s')+' left'}</strong></div>
+  </summary>
+  <section class="task-content">${assignedPost}${instructions}</section>
+  ${submit}${history}</details>`;
 }
 function urgentTasks(){
  const urgent=state.tasks.filter(task=>task.urgent_deadline).sort((a,b)=>a.urgent_deadline.localeCompare(b.urgent_deadline));
@@ -590,7 +603,7 @@ function urgentTasks(){
    const retry=task.status==='Rejected'&&!project.stopped?state.submissions.filter(row=>row.task===task.id).sort((a,b)=>b.id-a.id)[0]:null;
    const entry=retry?form('editLink','<input type="hidden" name="submission" value="'+retry.id+'">'+input('Published link','link','type="url" maxlength="1800" value="'+escape(retry.link)+'"'),'Resubmit for review'):open?form('submit','<input type="hidden" name="task" value="'+task.id+'">'+input('Published link','link','type="url" maxlength="1800" placeholder="https://"'),'Submit link'):'';
    return '<article class="task" data-task-end="'+taskEnd(task)+'"><div class="task-top"><strong>Deadline &middot; '+deadline+'</strong>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+escape(task.portal)+'</p>'+history(task,false)+entry+'</article>';
-  }).join('')+posts.map(task=>engagementTaskCard(task)).join(''));
+  }).join('')+engagementTaskCards(posts,project));
  }).join('');
  return projects||empty('No urgent requests for your projects.');
 }
@@ -1294,7 +1307,7 @@ function projectSubmissions(){
  if(project.taskBased){
   const tasks=(state.engagementTasks||[]).filter(task=>task.campaign===project.id&&!task.urgent_deadline);
   const active=tasks.filter(task=>taskWindowOpen(task,project));
-  const taskList=active.length?'<div class="engagement-task-grid">'+active.map(engagementTaskCard).join('')+'</div>':empty('No active tasks for this project. Find past work in Submission history.');
+  const taskList=active.length?'<div class="engagement-task-grid">'+engagementTaskCards(active,project)+'</div>':empty('No active tasks for this project. Find past work in Submission history.');
   const dates=project.start_date&&project.end_date?'<p>'+proofIcon('calendar')+proofDate(project.start_date)+' &ndash; '+proofDate(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':projectDates(project);
   return '<section class="submission-desk proof-desk"><div class="proof-project">'+picker.replace('<label>Project','<label>Select project')+dates+'</div>'+taskList+'<footer class="tasks-footer">MADDs Socials &middot; Your work, your progress.</footer></section>';
  }
@@ -1451,7 +1464,7 @@ function applySavedProof({proof,accountUsage}){
 }
 function editingWorkspace(){
  return pending||!!app.querySelector("dialog[open]")||app.contains(document.activeElement)&&document.activeElement.matches('input,select,textarea')||
-  [...app.querySelectorAll('form[data-edited]')].some(form=>form.getClientRects().length>0)||!!app.querySelector('details[open]');
+  [...app.querySelectorAll('form[data-edited]')].some(form=>form.getClientRects().length>0)||!!app.querySelector('details[open]:not(.proof-card)');
 }
 async function refreshWorkspace(){
  if(!state||refreshing||document.hidden||editingWorkspace())return;
@@ -1463,10 +1476,12 @@ async function refreshWorkspace(){
   if(previous!==state||editingWorkspace())return;
   const latest=await sendRequest('state');
   if(previous!==state||document.hidden||editingWorkspace())return;
+  const expanded=new Set([...app.querySelectorAll('.proof-card[open]')].map(card=>card.dataset.postTask));
   state=latest;
   setWorkspaceTime(state);
   if(projectId&&!state.campaigns.some(p=>String(p.id)===projectId))projectId='';
   render();
+  for(const card of app.querySelectorAll('.proof-card'))card.open=expanded.has(card.dataset.postTask);
  }catch(error){if(error.status===401 && state===previous)await login();}
  finally{refreshing=false;}
 }
