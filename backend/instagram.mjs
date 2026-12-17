@@ -1,0 +1,99 @@
+import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
+
+const day=86400000;
+function fail(message,status=400){throw Object.assign(Error(message),{status})}
+
+export async function instagram(db,fetcher=fetch,env=process.env){
+ const {get,run,exec,transaction}=db;
+ const {IG_APP_ID:client_id,IG_APP_SECRET:client_secret,IG_REDIRECT_URI:redirect_uri}=env;
+ const key=Buffer.from(env.IG_TOKEN_KEY||'','base64');
+ const ready=!!(client_id&&client_secret&&key.length===32&&/^https:\/\/[^/?#]+\/admin$/.test(redirect_uri));
+ await exec(`
+ CREATE TABLE IF NOT EXISTS ig_pending(
+ state TEXT PRIMARY KEY, campaign INTEGER REFERENCES client_projects(id) ON DELETE CASCADE,
+ email TEXT NOT NULL, handle TEXT NOT NULL, expires BIGINT NOT NULL);
+ CREATE TABLE IF NOT EXISTS ig_connections(
+ campaign INTEGER REFERENCES client_projects(id) ON DELETE CASCADE,handle TEXT NOT NULL,
+ account_id TEXT NOT NULL,secret TEXT NOT NULL,expires BIGINT NOT NULL,PRIMARY KEY(campaign,handle));`);
+
+ function encrypt(token,aad){
+  const iv=randomBytes(12);
+  const cipher=createCipheriv('aes-256-gcm',key,iv);
+  cipher.setAAD(Buffer.from(aad));
+  const data=Buffer.concat([cipher.update(token,'utf8'),cipher.final()]);
+  return Buffer.concat([iv,cipher.getAuthTag(),data]).toString('base64');
+ }
+ function decrypt(secret,aad){
+  const data=Buffer.from(secret,'base64');
+  const cipher=createDecipheriv('aes-256-gcm',key,data.subarray(0,12));
+  cipher.setAAD(Buffer.from(aad));
+  cipher.setAuthTag(data.subarray(12,28));
+  return Buffer.concat([cipher.update(data.subarray(28)),cipher.final()]).toString();
+ }
+ async function request(url,options={}){
+  try{
+   const res=await fetcher(url,{...options,redirect:'error',signal:AbortSignal.timeout(9000)});
+   if(res.ok)return await res.json();
+  }catch{}
+  fail('Instagram authorization failed. Check the app settings and account permissions, then reconnect.',502);
+ }
+ function lifetime(response){
+  if(!response.access_token||!(response.expires_in>0))fail('Instagram did not return a renewable token.',502);
+  return Date.now()+Number(response.expires_in)*1000;
+ }
+ async function authorize(email,{campaign,action,handle,state,code}){
+  if(!ready)fail('Instagram setup is incomplete. Configure the Instagram app credentials, redirect URI and token key on the backend.',503);
+  if(!Number.isSafeInteger(campaign))fail('Select a project.');
+  if(action==='instagramStart'){
+   handle=String(handle||'').trim().replace(/^@/,'').toLowerCase();
+   if(!/^[a-z0-9._]{1,30}$/.test(handle))fail('Enter the Instagram username to connect.');
+   state=randomBytes(32).toString('hex');
+   await transaction(async()=>{
+    if(!await get('SELECT id FROM client_projects WHERE id=?',campaign))fail('Unknown project.');
+    await run('DELETE FROM ig_pending WHERE expires<=? OR (campaign=? AND handle=?)',Date.now(),campaign,handle);
+    await run('INSERT INTO ig_pending VALUES(?,?,?,?,?)',state,campaign,email,handle,Date.now()+600000);
+   });
+   const params=new URLSearchParams({client_id,redirect_uri,state,response_type:'code',force_authentication:'1',
+    scope:'instagram_business_basic,instagram_business_manage_insights'});
+   return {url:'https://www.instagram.com/oauth/authorize?'+params,state};
+  }
+  if(action!=='instagramFinish'||typeof code!=='string'||!code||code.length>5000||typeof state!=='string')fail('Invalid Instagram callback.');
+  const pending=await transaction(()=>get('DELETE FROM ig_pending WHERE state=? AND campaign=? AND email=? AND expires>? RETURNING handle',state,campaign,email,Date.now()));
+  if(!pending)fail('Instagram authorization expired or already used. Connect again.');
+  handle=pending.handle;
+  const body=new FormData();
+  for(const [name,value] of Object.entries({client_id,client_secret,redirect_uri,code,grant_type:'authorization_code'}))body.set(name,value);
+  const short=await request('https://api.instagram.com/oauth/access_token',{method:'POST',body});
+  if(!short.access_token)fail('Instagram did not issue an access token.',502);
+  const long=await request('https://graph.instagram.com/access_token?'+new URLSearchParams({
+   grant_type:'ig_exchange_token',client_secret,access_token:short.access_token}));
+  const expires=lifetime(long);
+  const me=await request('https://graph.instagram.com/'+(env.IG_VERSION||'v24.0')+'/me?fields=id,username',{
+   headers:{Authorization:'Bearer '+long.access_token}});
+  if(me.username?.toLowerCase()!==handle||!/^\d+$/.test(me.id))fail('The authorized Instagram account does not match @'+handle+'.');
+  const secret=encrypt(long.access_token,campaign+':'+handle+':'+me.id);
+  await transaction(async()=>{
+   const previous=await get('SELECT account_id FROM ig_connections WHERE campaign=? AND handle=?',campaign,handle);
+   if(previous&&previous.account_id!==String(me.id))fail('This handle belongs to a different connected account.');
+   await run(`INSERT INTO ig_connections VALUES(?,?,?,?,?) ON CONFLICT(campaign,handle)
+    DO UPDATE SET secret=excluded.secret,expires=excluded.expires`,campaign,handle,String(me.id),secret,expires);
+   await run(`INSERT INTO report_pages VALUES(?,?,1,'Queued',NULL) ON CONFLICT(campaign,handle)
+    DO UPDATE SET enabled=1,status='Queued',checked=NULL`,campaign,handle);
+  });
+  return {campaign,handle};
+ }
+ async function credentials(campaign,handle){
+  const row=await get('SELECT * FROM ig_connections WHERE campaign=? AND handle=?',campaign,handle);
+  if(!row||Number(row.expires)<=Date.now())fail('Reconnect Instagram.');
+  const aad=campaign+':'+handle+':'+row.account_id;
+  let token=decrypt(row.secret,aad);
+  if(Number(row.expires)<Date.now()+10*day){
+   const next=await request('https://graph.instagram.com/refresh_access_token?'+new URLSearchParams({grant_type:'ig_refresh_token',access_token:token}));
+   const expires=lifetime(next);
+   token=next.access_token;
+   await run('UPDATE ig_connections SET secret=?,expires=? WHERE campaign=? AND handle=? AND secret=?',encrypt(token,aad),expires,campaign,handle,row.secret);
+  }
+  return {handle,token,accountId:row.account_id};
+ }
+ return {ready,authorize,credentials};
+}

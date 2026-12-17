@@ -84,6 +84,7 @@ function field(value, label, max = 160) {
 
 const firebase = {apiKey:process.env.FIREBASE_API_KEY, authDomain:process.env.FIREBASE_AUTH_DOMAIN, projectId:process.env.FIREBASE_PROJECT_ID, appId:process.env.FIREBASE_APP_ID};
 const configured = Object.values(firebase).every(Boolean);
+const clientAdmins=new Set((process.env.CLIENT_ADMIN_EMAILS??process.env.PR_ADMIN_EMAILS??'').split(',').map(v=>v.trim().toLowerCase()).filter(Boolean));
 const admins = new Set((process.env.PR_ADMIN_EMAILS ?? '').split(',').map(email=>email.trim().toLowerCase()).filter(Boolean));
 const port = Number(process.env.PORT || process.env.PR_PORT || 5190);
 const hosted = process.env.RENDER === 'true';
@@ -1014,12 +1015,38 @@ const release=createHash('sha256');
 for(const file of new Set(Object.values(files).map(([file])=>file)))release.update(readPublic(file));
 const serviceWorker=readPublic('service-worker.js').toString('utf8').replace('__SHELL_VERSION__',release.digest('hex').slice(0,16));
 
+import {clientReports,workbook} from './client.mjs';
+const reports=await db.transaction(()=>clientReports(db,JSON.parse(process.env.IG_ACCOUNTS||'[]')));
+if(process.env.IG_ACCOUNTS||process.env.IG_TOKEN_KEY){
+ const sync=()=>reports.refresh().catch(()=>console.warn('Instagram sync unavailable'));
+ void sync();
+ setInterval(sync,6*3600000).unref();
+}
 const server = createServer(async (req,res) => {
  res.setHeader('X-Content-Type-Options','nosniff');
  res.setHeader('Cross-Origin-Opener-Policy','same-origin-allow-popups');
  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com"+(firebase.authDomain && /^[a-z0-9.-]+$/i.test(firebase.authDomain) ? ' https://'+firebase.authDomain : '')+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
  try {
   const path=new URL(req.url,'http://127.0.0.1').pathname;
+  if((path==='/api/client-report'||path==='/api/client-management')&&req.method==='POST'){
+   if(!configured)fail('Google sign-in is not configured.',503);
+   const data=await body(req);
+   const {email}=await googleIdentity(field(data.idToken,'Firebase token',10000));
+   if(path==='/api/client-management'){
+    if(!clientAdmins.has(email))fail('This Google account does not have Madds Client admin access.',403);
+    if(['instagramStart','instagramFinish','instagramSync'].includes(data.action)){
+     return json(res,200,await reports.instagramAction(email,data));
+    }
+    return json(res,200,await db.transaction(()=>reports.admin(data)));
+   }
+   const report=await reports.report(email,data);
+   if(data.excel===true){
+    const file=await workbook(report);
+    res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Cache-Control':'no-store'});
+    return res.end(file);
+   }
+   return json(res,200,report);
+  }
   if(req.method==='GET'&&path==='/api/firebase-config')return json(res,200,{firebase:configured?firebase:null,temporaryPreview});
   if (req.method === 'GET' && path === '/health') {
    // The public workspace picker can wait for readiness without sending credentials.

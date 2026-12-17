@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 // Run the actual HTTP handlers with isolated SQLite data and no external requests.
-export async function studio({initialSql,scan=false}={}){
+export async function studio({initialSql,scan=false,clientAuth=false}={}){
  const directory=mkdtempSync(join(tmpdir(),'madds-test-'));
  if(initialSql){
   const existing=new DatabaseSync(join(directory,'desk.sqlite'));
@@ -22,6 +22,11 @@ export async function studio({initialSql,scan=false}={}){
  await new Promise(resolve=>probe.close(resolve));
  const origin='http://127.0.0.1:'+port;
  const script=`globalThis.fetch=async (url,{body})=>{
+  if(url==='https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=mock'){
+   const {idToken}=JSON.parse(body);
+   const {sub}=JSON.parse(Buffer.from(idToken.split('.')[1],'base64url'));
+   return Response.json({users:[{localId:sub,email:sub+'@example.com',emailVerified:true,providerUserInfo:[{providerId:'google.com'}]}]});
+  }
   if(url==='https://openrouter.ai/api/v1/chat/completions'&&process.env.OPENROUTER_API_KEY==='test'){
    const comments=[{author:'jaipalsingh_007',text:'Amazing',clear:true}];
    return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({comments})}}]});
@@ -34,7 +39,8 @@ export async function studio({initialSql,scan=false}={}){
  const child=spawn(process.execPath,['-e',script],{
   cwd:fileURLToPath(new URL('../',import.meta.url)),windowsHide:true,stdio:['ignore','pipe','inherit'],
   env:{...process.env,OPENROUTER_API_KEY:scan?'test':'',PORT:String(port),PR_ORIGIN:origin,RENDER:'false',PR_DATA_DIR:directory,DATABASE_URL:'',
-   PR_ADMIN_EMAILS:'admin@example.com',CLOUDINARY_CLOUD_NAME:'mock',CLOUDINARY_API_KEY:'mock',CLOUDINARY_API_SECRET:'mock'}
+   IG_ACCOUNTS:'',...(clientAuth?{CLIENT_ADMIN_EMAILS:'manager@example.com',FIREBASE_PROJECT_ID:'mock',FIREBASE_APP_ID:'mock',
+   FIREBASE_AUTH_DOMAIN:'mock.firebaseapp.com',FIREBASE_API_KEY:'mock'}:{}),PR_ADMIN_EMAILS:'admin@example.com',CLOUDINARY_CLOUD_NAME:'mock',CLOUDINARY_API_KEY:'mock',CLOUDINARY_API_SECRET:'mock'}
  });
  let db;
  async function close(){

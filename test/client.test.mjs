@@ -1,0 +1,92 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {studio} from '../test-support/studio.mjs';
+import {clientReports,workbook,dayAt} from '../backend/client.mjs';
+import ExcelJS from 'exceljs';
+
+test('verified client admin manages reports without membership in the Socials admin list',async t=>{
+ const {api,close,db,today}=await studio({clientAuth:true});
+ let campaign;
+ t.after(close);
+ function request(sub,action,data={},path='client-management'){
+  const claims={sub,aud:'mock',iss:'https://securetoken.google.com/mock',firebase:{sign_in_provider:'google.com'}};
+  const idToken='mock.'+Buffer.from(JSON.stringify(claims)).toString('base64url')+'.mock';
+  return api(2,path,{idToken,action,campaign,...data});
+ }
+ for(const sub of ['admin','client','riya'])assert.equal((await request(sub,'projects')).status,403);
+ assert.deepEqual((await (await request('manager','projects')).json()).projects,[]);
+ const fields={title:'New campaign',client:'Client',start_date:today,end_date:today};
+ assert.equal((await request('manager','create',{...fields,end_date:'2000-01-01'})).status,400);
+ assert.equal((await request('client','create',fields)).status,403);
+ const index=await (await request('manager','create',fields)).json();
+ campaign=index.campaign;
+ assert.equal(index.projects[0].client,'Client');
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM campaigns WHERE title='New campaign'").get().n,0);
+ assert.equal((await request('manager','addPage',{handle:'@Example'})).status,200);
+ assert.equal((await request('manager','addPage',{handle:'example'})).status,400);
+ assert.equal((await request('manager','addPage',{handle:'second'})).status,200);
+ const save={handle:'example',day:today,followers:55,views:100,likes:5,comments:3};
+ assert.equal((await request('manager','save',{...save,likes:-5})).status,400);
+ assert.equal((await request('manager','save',save)).status,200);
+ assert.equal((await request('client','list',{},'client-report')).status,403);
+ assert.equal((await request('manager','grant',{email:'client@example.com'})).status,200);
+ assert.equal((await request('manager','rename',{title:'Public title'})).status,200);
+ assert.equal((await request('client','grant',{email:'other@example.com'})).status,403);
+ const report=await (await request('client','list',{},'client-report')).json();
+ assert.deepEqual(report.projects,[{id:campaign,title:'Public title'}]);
+ assert.deepEqual(report.pages,['example','second']);
+ assert.equal(report.daily[0].views,100);
+ assert.equal((await request('manager','revoke',{email:'client@example.com'})).status,200);
+ assert.equal((await request('client','list',{},'client-report')).status,403);
+});
+
+test('existing reports migrate once and survive Socials deletion',async t=>{
+ const db=new DatabaseSync(':memory:');
+ t.after(()=>db.close());
+ db.exec(`CREATE TABLE campaigns(id INTEGER PRIMARY KEY,title TEXT,start_date TEXT,end_date TEXT);
+ INSERT INTO campaigns VALUES(7,'Old',NULL,NULL),(8,'Unrelated',NULL,NULL);
+ CREATE TABLE client_access(campaign INTEGER REFERENCES campaigns(id) ON DELETE CASCADE,email TEXT);
+ INSERT INTO client_access VALUES(7,'old@example.com');
+ CREATE TABLE client_daily(campaign INTEGER,handle TEXT,day TEXT,followers INTEGER,views INTEGER,likes INTEGER,comments INTEGER,source TEXT,updated TEXT);
+ INSERT INTO client_daily VALUES(7,'example','${dayAt()}',12,34,5,6,'Manual','2026-01-01');`);
+ const adapter={exec:s=>db.exec(s)};
+ for(const method of ['get','run','all'])adapter[method]=(s,...args)=>db.prepare(s)[method](...args);
+ await clientReports(adapter);
+ db.exec('DELETE FROM campaigns WHERE id=7');
+ const {admin,report}=await clientReports(adapter);
+ assert.equal((await admin({action:'projects'})).projects.length,1);
+ assert.equal((await report('old@example.com',{})).daily[0].views,34);
+ assert.deepEqual((await admin({action:'list',campaign:7})).pages,['example']);
+});
+
+test('Instagram sync, date selection, project isolation, XLSX and revocation',async t=>{
+ const db=new DatabaseSync(':memory:');
+ t.after(()=>db.close());
+ db.exec("CREATE TABLE campaigns(id INTEGER PRIMARY KEY,title TEXT,start_date TEXT,end_date TEXT); INSERT INTO campaigns VALUES(1,'First',NULL,NULL),(2,'Private',NULL,NULL)");
+ const adapter={exec:s=>db.exec(s)};
+ for(const method of ['get','run','all'])adapter[method]=(s,...args)=>db.prepare(s)[method](...args);
+ const mock=async url=>Response.json(url.endsWith('followers_count')?{id:'123',username:'page',followers_count:600}:url.includes('/media?')?{data:[{id:'9',media_product_type:'REELS',permalink:'https://www.instagram.com/reel/test/',timestamp:new Date().toISOString(),like_count:2,comments_count:1}]}:url.includes('/9/insights')?{data:[{values:[{value:80}]}]}:{data:['views','likes','comments'].map(name=>({name,total_value:{value:10}}))});
+ const {admin,report,refresh}=await clientReports(adapter,[{campaign:1,token:'secret',handle:'page'}],mock);
+ const email='test@example.com';
+ await admin({campaign:1,email,action:'grant'});
+ await refresh();await refresh();
+ const settings=await admin({campaign:1,action:'list'});
+ assert.equal(settings.links[0].status,'Synced');
+ assert.equal(JSON.stringify(settings).includes('secret'),false);
+ assert.equal((await admin({campaign:1,action:'disconnect',handle:'page'})).pages.length,0);
+ assert.deepEqual((await admin({campaign:1,action:'connect',handle:'page'})).pages,['page']);
+ const data=await report(email,{});
+ assert.equal(data.daily.length,7);
+ assert.equal(data.daily[0].followers,600);
+ assert.equal(data.daily[1].followers,null);
+ assert.equal(data.reels[0].views,80);
+ assert.equal((await report(email,{from:dayAt()})).daily.length,1);
+ assert.equal(JSON.stringify(data).includes('secret'),false);
+ const book=new ExcelJS.Workbook();
+ await book.xlsx.load(await workbook(data));
+ assert.equal(book.worksheets[0].rowCount,8);
+ await assert.rejects(report(email,{campaign:2}),{status:403});
+ await admin({campaign:1,email,action:'revoke'});
+ await assert.rejects(report(email,{}),{status:403});
+});
