@@ -11,7 +11,28 @@ import { mailSchema, mailHistory, sendTeamMail } from './team-mail.mjs';
 import { openDatabase } from './database.mjs';
 import { cleanRemovedMembers, deleteMember } from './member-removal.mjs';
 
+const port = Number(process.env.PORT || process.env.PR_PORT || 5190);
+const hosted = process.env.RENDER === 'true';
+let ready=false;
+const started=Date.now();
+function startup(stage){
+ console.log('[startup] '+stage+' ('+(Date.now()-started)+'ms)');
+}
+const server=createServer((req,res)=>{
+ if(ready)return handleRequest(req,res);
+ res.writeHead(503,{'Content-Type':'application/json','Cache-Control':'no-store','Retry-After':'5'});
+ res.end('{"ok":false,"error":"Service starting"}');
+});
+await new Promise((resolve,reject)=>{
+ server.once('error',reject);
+ server.listen(port,hosted?'0.0.0.0':'127.0.0.1',()=>{
+  server.off('error',reject);
+  startup('Listening on '+server.address().port+'; opening database');
+  resolve();
+ });
+});
 const db = await openDatabase();
+startup('Initializing schema');
 const {get,all,run} = db;
 const schema = `
  CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, password TEXT NOT NULL);
@@ -86,8 +107,7 @@ const firebase = {apiKey:process.env.FIREBASE_API_KEY, authDomain:process.env.FI
 const configured = Object.values(firebase).every(Boolean);
 const clientAdmins=new Set((process.env.CLIENT_ADMIN_EMAILS??process.env.PR_ADMIN_EMAILS??'').split(',').map(v=>v.trim().toLowerCase()).filter(Boolean));
 const admins = new Set((process.env.PR_ADMIN_EMAILS ?? '').split(',').map(email=>email.trim().toLowerCase()).filter(Boolean));
-const port = Number(process.env.PORT || process.env.PR_PORT || 5190);
-const hosted = process.env.RENDER === 'true';
+startup('Validating configuration');
 const deployedOrigin = hosted ? process.env.RENDER_EXTERNAL_URL : process.env.PR_ORIGIN;
 const temporaryPreview = hosted && process.env.PR_TEMPORARY_PREVIEW === 'true' && !process.env.PR_DATA_DIR && !db.postgres;
 if (hosted && (!deployedOrigin || (!temporaryPreview && !process.env.PR_DATA_DIR && !db.postgres) || !configured || !admins.size)) {
@@ -184,6 +204,7 @@ await db.transaction(async()=>{
  }
  await run("INSERT INTO studio_settings(name) VALUES('task_salary_backfilled')");
 });
+startup('Checking removed accounts');
 await db.transaction(()=>cleanRemovedMembers(db));
 function monthlySalary(month,approved,paise){
  return {month,approved:Number(approved),amount:Number(paise)/100};
@@ -1034,13 +1055,14 @@ for(const file of new Set(Object.values(files).map(([file])=>file)))release.upda
 const serviceWorker=readPublic('service-worker.js').toString('utf8').replace('__SHELL_VERSION__',release.digest('hex').slice(0,16));
 
 import {clientReports,workbook} from './client.mjs';
+startup('Initializing client reports');
 const reports=await db.transaction(()=>clientReports(db,JSON.parse(process.env.IG_ACCOUNTS||'[]')));
 if(process.env.IG_ACCOUNTS||process.env.IG_TOKEN_KEY){
  const sync=()=>reports.refresh().catch(()=>console.warn('Instagram sync unavailable'));
  void sync();
  setInterval(sync,6*3600000).unref();
 }
-const server = createServer(async (req,res) => {
+const handleRequest = (async (req,res) => {
  res.setHeader('X-Content-Type-Options','nosniff');
  res.setHeader('Cross-Origin-Opener-Policy','same-origin-allow-popups');
  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com"+(firebase.authDomain && /^[a-z0-9.-]+$/i.test(firebase.authDomain) ? ' https://'+firebase.authDomain : '')+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
@@ -1367,4 +1389,7 @@ async function migrateProof(){
 }
 setInterval(migrateProof,60000).unref();
 
-server.listen(port,hosted?'0.0.0.0':'127.0.0.1',() => console.log('Madds Socials: '+origin+'/'));
+await get('SELECT 1');
+ready=true;
+startup('Database ready');
+console.log('Madds Socials: '+origin+'/');
