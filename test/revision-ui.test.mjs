@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
-const source=readFileSync(new URL('../frontend/public/app.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
 function view(names,context){
  const functions=names.map(name=>{
   const start=source.indexOf('function '+name+'(');
@@ -40,9 +40,9 @@ test('a full task with requested changes stays ongoing without opening a new slo
 test('team and task filters intersect and update dashboard counts',()=>{
  const items=[{member:1,title:'Reel 1'},{member:2,title:'Reel 1'},{member:1,title:'Reel 2'}]
   .map((row,id)=>({...row,id,campaign:1,name:'Member '+row.member,status:'Approved',created:'2026-12-17'}));
- const ui=view(['assignments','assignmentResults','taskTitleLink','matchesAssignment','reviewablePosts','engagementMode'],{
+ const ui=view(['listPage','assignments','assignmentResults','taskTitleLink','matchesAssignment','reviewablePosts','engagementMode'],{
   state:{campaigns:[],tasks:[],submissions:[],teamGroups:[{id:3,name:'Editors',members:[1]}],engagementTasks:items,engagementSubmissions:items},
-  assignmentSearch:'',assignmentGroup:'3',assignmentTitle:'Reel 1',assignmentMember:'',assignmentProject:'',assignmentStatus:'Approved',
+  listPages:{posts:0,links:0},assignmentSearch:'',assignmentGroup:'3',assignmentTitle:'Reel 1',assignmentMember:'',assignmentProject:'',assignmentStatus:'Approved',
   reviewFilters:{},escape:String,reviewDecision:()=>'',reviewedTaskTitle:t=>t.title,commentName:()=>'',platformChip:()=>'',badge:()=>'',extractedComment:()=>'',empty:()=>'',reviewQueue:()=>'',linkAssignments:()=>''
  });
  assert.match(ui.assignments(),/1 approved/);

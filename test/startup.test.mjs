@@ -1,12 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {runInNewContext} from 'node:vm';
-import {studio} from '../test-support/studio.mjs';
+import {createPortal} from '../server.mjs';
+import {once} from 'node:events';
 
 test('returning visits use the public Madds Socials shell even if the host would return startup HTML',async t=>{
- const {api,close}=await studio();
- t.after(close);
- const {origin}=new URL((await api(2,'state')).url);
+ const server=createPortal().listen(0,'127.0.0.1');
+ await once(server,'listening');
+ t.after(()=>server.close());
+ const origin='http://127.0.0.1:'+server.address().port;
  const worker=await (await fetch(origin+'/service-worker.js')).text();
  assert.doesNotMatch(worker,/__SHELL_VERSION__/);
  const handlers={},shell=new Map();
@@ -48,18 +50,4 @@ test('returning visits use the public Madds Socials shell even if the host would
  }
  assert.equal(visit('/api/submitEngagement','POST'),undefined);
  assert.equal(visit('/','POST'),undefined);
-});
-
-test('the website can check readiness anonymously without cross-origin access to member data',async t=>{
- const {api,close}=await studio();
- t.after(close);
- const {origin}=new URL((await api(2,'state')).url);
- const headers={Origin:'https://workspace.maddsofficial.com'};
- const health=await fetch(origin+'/health',{headers});
- assert.equal(health.headers.get('access-control-allow-origin'),'*');
- assert.equal(health.headers.get('access-control-allow-credentials'),null);
- assert.deepEqual(await health.json(),{ok:true});
- const data=await fetch(origin+'/api/state',{headers});
- assert.equal(data.status,401);
- assert.equal(data.headers.get('access-control-allow-origin'),null);
 });

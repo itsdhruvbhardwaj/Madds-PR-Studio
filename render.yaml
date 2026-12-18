@@ -1,21 +1,16 @@
 services:
   - type: web
-    name: madds-pr-studio
+    name: madds-pr-sg-test
+    branch: frontend
     runtime: node
     plan: free
     buildCommand: npm ci && npm run check
     startCommand: npm start
     healthCheckPath: /health
     envVars:
-      - key: DATABASE_URL
-        sync: false
-      - key: FIREBASE_API_KEY
-        sync: false
-      - key: FIREBASE_AUTH_DOMAIN
-        sync: false
-      - key: FIREBASE_PROJECT_ID
-        sync: false
-      - key: FIREBASE_APP_ID
-        sync: false
-      - key: PR_ADMIN_EMAILS
-        sync: false
+      - key: NODE_VERSION
+        value: "24"
+      - key: HOST
+        value: "0.0.0.0"
+      - key: BACKEND_URL
+        value: https://madds-pr-api.onrender.com
