@@ -987,6 +987,70 @@ function reviewDecision(action,id,status,deleted=false,proof=null){
  const previous='<input type="hidden" name="previousStatus" value="'+escape(status)+'">';
  return form(action,previous+hash+'<input type="hidden" name="submission" value="'+id+'">'+quick+'<select required name="status" aria-label="New status"><option value="">Choose status</option>'+options(choices,x=>x,x=>x)+'</select><input hidden disabled name="feedback" maxlength="1500" aria-label="Feedback" placeholder="Required feedback">','Save');
 }
+const listPages={posts:0,links:0,progress:0};
+function listPage(items,key){
+ const size=15,total=items.length,last=Math.max(0,Math.ceil(total/size)-1);
+ const page=listPages[key]=Math.max(0,Math.min(last,listPages[key]));
+ const start=page*size;
+ const button=(label,index)=>'<button type="button" class="secondary" data-list="'+key+'" data-index="'+index+'" '+(index<0||index>last?'disabled':'')+'>'+label+'</button>';
+ const nav=last?'<div class="review-pages"><span>'+(start+1)+'–'+Math.min(start+size,total)+' of '+total+' · Page '+(page+1)+' of '+(last+1)+'</span>'+button('Previous',page-1)+button('Next',page+1)+'</div>':'';
+ return {items:items.slice(start,start+size),nav};
+}
+
+const progressFilters={project:'',group:'',member:'',status:'',search:''};
+function activeMemberRows(){
+ const f=progressFilters;
+ const projects=new Map(state.campaigns.filter(p=>p.taskBased&&!p.stopped&&(!f.project||String(p.id)===f.project)).map(p=>[p.id,p]));
+ const eligible=new Set([...projects.values()].flatMap(p=>p.roster));
+ const group=state.teamGroups.find(g=>String(g.id)===f.group);
+ const rows=new Map();
+ for(const m of state.members){
+  if(!m.active||!eligible.has(m.id)||(f.group&&!group?.members.includes(m.id)))continue;
+  rows.set(m.id,{member:m,active:0,submitted:0,complete:0,revisions:0});
+ }
+ const proofs=new Map();
+ for(const proof of state.engagementSubmissions){
+  if(!proofs.has(proof.task))proofs.set(proof.task,[]);
+  proofs.get(proof.task).push(proof);
+ }
+ for(const task of state.engagementTasks){
+  const project=projects.get(task.campaign),row=rows.get(task.member);
+  if(!row||!project||task.urgent_deadline||!project.roster.includes(task.member)||!taskWindowOpen(task,project))continue;
+  const items=proofs.get(task.id)||[];
+  const progress=proofProgress(task,items);
+  row.active++;
+  if(items.some(x=>x.status!=='Rejected'))row.submitted++;
+  if(progress.done)row.complete++;
+  if(progress.revisions)row.revisions++;
+ }
+ return [...rows.values()].sort((a,b)=>(b.active-b.complete)-(a.active-a.complete)||a.member.name.localeCompare(b.member.name));
+}
+function progressTable(rows=activeMemberRows()){
+ const f=progressFilters;
+ const matches=rows.filter(({member:m,active,submitted,complete,revisions})=>{
+  if(f.member&&String(m.id)!==f.member)return false;
+  if(![m.name,m.email].some(v=>v?.toLowerCase().includes(f.search.trim().toLowerCase())))return false;
+  return !f.status||({'Pending':active>complete,'All complete':active>0&&active===complete,'No submissions':active>0&&!submitted,'Changes requested':revisions>0,'No active tasks':!active})[f.status];
+ });
+ if(!matches.length)return empty('No members match these filters.');
+ const page=listPage(matches,'progress');
+ const body=page.items.map(r=>'<tr><td>'+memberIdentity(r.member)+'</td><td>'+r.active+'</td><td>'+r.submitted+'</td><td><strong>'+r.complete+'</strong></td><td>'+(r.active-r.complete)+'</td><td>'+r.revisions+'</td><td>'+(r.active?Math.round(100*r.complete/r.active)+'%':'—')+'</td></tr>').join('');
+ return page.nav+'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Active</th><th>Submitted</th><th>Complete</th><th>Pending</th><th>Needs changes</th><th>Completion</th></tr></thead><tbody>'+body+'</tbody></table></div>';
+}
+function activeMemberProgress(){
+ const f=progressFilters;
+ function filter(key,label,all,choices){
+  if(!choices.some(([id])=>String(id)===f[key]))f[key]='';
+  return '<label>'+label+'<select data-progress-filter="'+key+'"><option value="">'+all+'</option>'+choices.map(([id,name])=>'<option value="'+escape(String(id))+'" '+(String(id)===f[key]?'selected':'')+'>'+escape(name)+'</option>').join('')+'</select></label>';
+ }
+ const project=filter('project','Project','All projects',state.campaigns.filter(p=>p.taskBased&&!p.stopped).map(p=>[p.id,p.title]));
+ const group=filter('group','Team','All teams',state.teamGroups.map(g=>[g.id,g.name]));
+ const rows=activeMemberRows();
+ const member=filter('member','Member','All members',rows.map(({member:m})=>[m.id,m.name+' · '+(m.email||m.id)]));
+ const status=filter('status','Progress','All members',['Pending','All complete','No submissions','Changes requested','No active tasks'].map(x=>[x,x]));
+ return '<section class="panel"><div class="assignment-filters">'+project+group+member+status+'<label>Search<input type="search" id="progress-search" placeholder="Name or email" value="'+escape(f.search)+'"></label></div><p>Active tasks from My Tasks only. Urgent tasks and stopped projects are excluded.</p><p>Submitted counts each task with at least one non-rejected proof. Complete means all required proofs are in and no changes are outstanding. Pending includes tasks that need changes.</p><div id="progress-table">'+progressTable(rows)+'</div></section>';
+}
+
 function assignments(){
  return '<label class="assignment-search">Search by name<input id="assignment-search" type="search" placeholder="Task or member name" value="'+escape(assignmentSearch)+'"></label><div id="assignment-results">'+assignmentResults()+'</div>';
 }
@@ -1006,7 +1070,8 @@ function assignmentResults(){
  const statusSelect='<label>Status<select data-assignment-filter="status">'+['Approved','Submitted','Changes requested','Rejected','All statuses'].map(value=>'<option '+(value===assignmentStatus?'selected':'')+'>'+value+'</option>').join('')+'</select></label>';
  const proofs=state.engagementSubmissions.filter(proof=>matchesAssignment(proof)&&(!assignmentProject||String(proof.campaign)===assignmentProject)&&(!assignmentMember||String(proof.member)===assignmentMember));
  const approved=proofs.filter(proof=>proof.status==='Approved').length;
- const rows=proofs.filter(proof=>assignmentStatus==='All statuses'||proof.status===assignmentStatus).sort((a,b)=>b.created.localeCompare(a.created)||b.id-a.id).map(proof=>{
+ const posts=listPage(proofs.filter(proof=>assignmentStatus==='All statuses'||proof.status===assignmentStatus).sort((a,b)=>b.created.localeCompare(a.created)||b.id-a.id),'posts');
+ const rows=posts.items.map(proof=>{
   const mode=engagementMode(proof);
   const link=(mode==='link'||mode==='both')&&proof.evidence?'<a href="'+escape(proof.evidence)+'" target="_blank" rel="noopener noreferrer">Open link</a>':'';
   const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+proof.id+'&portal=admin" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
@@ -1014,14 +1079,15 @@ function assignmentResults(){
   return '<tr><td>'+escape(proof.campaignTitle)+'</td><td>'+taskTitleLink(proof)+'</td><td>'+escape(proof.name)+commentName(proof)+'</td><td>'+platformChip(proof.portal)+'</td><td>'+badge(proof.status)+'</td><td>'+link+' '+image+extractedComment(proof)+'</td><td>'+decision+'</td></tr>';
  }).join('');
  const table=rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Project</th><th>Task</th><th>Member</th><th>Platform</th><th>Status</th><th>Proof</th><th>Change status</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No task submissions match these filters.');
- const summary='<section class="panel"><div class="assignment-filters">'+projectSelect+groupSelect+titleSelect+memberSelect+statusSelect+'</div><div class="assignment-summary"><p><strong>'+approved+' approved</strong> &middot; '+proofs.length+' task submissions</p><button type="button" class="secondary" data-member-report '+(assignmentMember?'':'disabled title="Select a member first"')+'>Download member breakdown (.xlsx)</button></div>'+table+'</section>';
+ const summary='<section class="panel"><div class="assignment-filters">'+projectSelect+groupSelect+titleSelect+memberSelect+statusSelect+'</div><div class="assignment-summary"><p><strong>'+approved+' approved</strong> &middot; '+proofs.length+' task submissions</p><button type="button" class="secondary" data-member-report '+(assignmentMember?'':'disabled title="Select a member first"')+'>Download member breakdown (.xlsx)</button></div>'+posts.nav+table+'</section>';
  const linkTasks=state.tasks.filter(row=>matchesAssignment(row)).filter(task=>!assignmentProject||String(task.campaign)===assignmentProject).filter(task=>!assignmentMember||String(task.member)===assignmentMember);
  const linkIds=new Set(linkTasks.map(task=>task.id));
- const linkRows=state.submissions.filter(item=>linkIds.has(item.task)&&(!assignmentStatus||assignmentStatus==='All statuses'||item.status===assignmentStatus)).sort((a,b)=>b.created.localeCompare(a.created)||b.id-a.id).map(item=>{
+ const links=listPage(state.submissions.filter(item=>linkIds.has(item.task)&&(!assignmentStatus||assignmentStatus==='All statuses'||item.status===assignmentStatus)).sort((a,b)=>b.created.localeCompare(a.created)||b.id-a.id),'links');
+ const linkRows=links.items.map(item=>{
   const task=linkTasks.find(row=>row.id===item.task);
   return '<tr><td>'+escape(task.campaignTitle)+'</td><td>'+escape(task.name)+'</td><td>'+platformChip(task.portal)+'</td><td><a href="'+escape(item.link)+'" target="_blank" rel="noopener noreferrer">Open link</a></td><td>'+badge(item.status)+'</td><td>'+reviewDecision('review',item.id,item.status)+'</td></tr>';
  }).join('');
- const linksPanel='<section class="panel"><h2>Links</h2>'+(linkRows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Project</th><th>Member</th><th>Platform</th><th>Link</th><th>Status</th><th>Change status</th></tr></thead><tbody>'+linkRows+'</tbody></table></div>':empty('No links match these filters.'))+'</section>';
+ const linksPanel='<section class="panel"><h2>Links</h2>'+links.nav+(linkRows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Project</th><th>Member</th><th>Platform</th><th>Link</th><th>Status</th><th>Change status</th></tr></thead><tbody>'+linkRows+'</tbody></table></div>':empty('No links match these filters.'))+'</section>';
  reviewFilters.project=assignmentProject;
  const review='<section class="assignment-review"><h2>Review pending submissions</h2>'+reviewQueue()+'</section>';
  return summary+linksPanel+review+'<details class="assignment-legacy"><summary>Link assignments</summary>'+linkAssignments()+'</details>';
@@ -1430,6 +1496,7 @@ const navigationPaths={
  Salary:'M3 7h18v13H3z M3 7V5l14-2v4 M16 12h5v4h-5z',
  Overview:'M3 10l9-7 9 7 M5 9v12h5v-7h4v7h5V9',
  Projects:'M3 6h7l2 3h9v11H3z',
+ 'Member progress':'M4 20V4 M4 20H21 M8 16v-5 M13 16V6 M18 16V9',
  Assignments:'M8 5H5v16h14V5h-3 M9 3h6v4H9z M8 12h8 M8 16h6',
  'Urgent tasks':'M13 2L4 14h7l-1 8 10-13h-7z',
  'Review queue':'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M8 12l3 3 5-6',
@@ -1471,7 +1538,7 @@ document.addEventListener('keydown',event=>{
 });
 function render() {
  const admin=state.user.role==='admin';
- const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Urgent tasks':()=>panel('Project requests',[...state.tasks.filter(t=>t.urgent_deadline),...(state.engagementTasks||[]).filter(t=>t.urgent_deadline)].map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(taskExpiry(t))+' &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Team':team,'Social Accounts':socialAccounts,'Email':()=>'<div id="team-mail"></div>','Salary':adminSalary,'Finance':()=>'<div id="project-finance"></div>'} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Submission history':submissionHistory,'Urgent tasks':urgentTasks,'Salary':salary,'Profile':()=>'<div id="profile-page"></div>'};
+ const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Member progress':activeMemberProgress,'Urgent tasks':()=>panel('Project requests',[...state.tasks.filter(t=>t.urgent_deadline),...(state.engagementTasks||[]).filter(t=>t.urgent_deadline)].map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(taskExpiry(t))+' &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Team':team,'Social Accounts':socialAccounts,'Email':()=>'<div id="team-mail"></div>','Salary':adminSalary,'Finance':()=>'<div id="project-finance"></div>'} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Submission history':submissionHistory,'Urgent tasks':urgentTasks,'Salary':salary,'Profile':()=>'<div id="profile-page"></div>'};
  const items=Object.keys(views);
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';
@@ -1564,7 +1631,15 @@ async function refreshWorkspace(){
  refreshing=true;
  try{
   const update=await request('revision');
-  if(update.version===previous.version && update.today===previous.today)return;
+  if(update.version===previous.version && update.today===previous.today){
+   // Task windows can close without a database update.
+   const table=app.querySelector('#progress-table');
+   if(table&&state===previous&&tab==='Member progress'){
+    const html=progressTable();
+    if(table.innerHTML!==html&&!table.contains(document.activeElement))table.innerHTML=html;
+   }
+   return;
+  }
   if(previous!==state||editingWorkspace())return;
   const latest=await sendRequest('state');
   if(previous!==state||document.hidden||editingWorkspace())return;
@@ -1582,7 +1657,13 @@ app.addEventListener('input',event=>{
  if(event.target.name==='screenshotFile'){
   event.target.closest('.proof-upload').querySelector('strong').textContent=event.target.files[0]?.name||'Upload screenshot';
  }
+ if(event.target.id==='progress-search'){
+  progressFilters.search=event.target.value;
+  listPages.progress=0;
+  app.querySelector('#progress-table').innerHTML=progressTable();
+ }
  if(event.target.id==='assignment-search'){
+  listPages.posts=listPages.links=0;
   assignmentSearch=event.target.value;
   reviewPage=0;
   Object.assign(engagementReviewFilters,{task:'',member:''});
@@ -1682,6 +1763,13 @@ document.addEventListener('click',async event=>{
   return;
  }
 
+ if(target.dataset.list&&Object.hasOwn(listPages,target.dataset.list)){
+  const key=target.dataset.list;
+  listPages[key]=Number(target.dataset.index);
+  render();
+  app.querySelector('[data-list="'+key+'"]:not(:disabled)')?.focus();
+  return;
+ }
  if(target.dataset.reviewPage){reviewPage+=Number(target.dataset.reviewPage);render();return;}
  if(target.matches('[data-add],[data-remove]')){if(!pending){const form=target.form;updateLinkRows(target);captureDraft(form);}return;}
  if(target.dataset.project){projectId=target.dataset.project;historyPage=0;tab='Submissions';message('');render();document.querySelector('#workspace-project')?.focus();return;}
@@ -1699,7 +1787,17 @@ document.addEventListener('change',async event=>{
  if(event.target.matches('[data-original-account]')&&event.target.form.elements.screenshotFile){
   event.target.form.elements.screenshotFile.required=event.target.value!==event.target.dataset.originalAccount;
  }
+ if(event.target.dataset.progressFilter){
+  const key=event.target.dataset.progressFilter;
+  progressFilters[key]=event.target.value;
+  if(key==='group'||key==='project')progressFilters.member='';
+  listPages.progress=0;
+  render();
+  app.querySelector('[data-progress-filter="'+key+'"]')?.focus();
+  return;
+ }
  if(event.target.dataset.assignmentFilter){
+  listPages.posts=listPages.links=0;
   if(event.target.dataset.assignmentFilter==='project'){
    assignmentProject=event.target.value;
    assignmentSearch=assignmentGroup=assignmentTitle='';
