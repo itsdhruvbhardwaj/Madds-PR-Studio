@@ -93,6 +93,11 @@ test('Instagram sync, date selection, project isolation, XLSX and revocation',as
  const book=new ExcelJS.Workbook();
  await book.xlsx.load(await workbook(data));
  assert.equal(book.worksheets[0].rowCount,8);
+ db.prepare("INSERT INTO report_daily VALUES(1,'page',?,NULL,1,2,3,'Instagram','today')").run(dayAt(-400));
+ const overall=await report(email,{overall:true});
+ assert.equal(overall.from,dayAt(-400));
+ assert.equal(overall.daily.length,8);
+ await assert.rejects(report(email,{overall:true,campaign:2}),{status:403});
  await assert.rejects(report(email,{campaign:2}),{status:403});
  await admin({campaign:1,email,action:'revoke'});
  await assert.rejects(report(email,{}),{status:403});

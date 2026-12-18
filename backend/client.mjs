@@ -69,6 +69,12 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
    DROP TABLE report_daily_previous;`);
  }
  const ig=await instagram(db,fetcher,env);
+ await exec('INSERT INTO ig_library(handle) SELECT DISTINCT handle FROM report_pages WHERE enabled=1 ON CONFLICT(handle) DO NOTHING');
+ async function library(){
+  const pages=await all('SELECT handle,account_id IS NOT NULL AS connected FROM ig_library ORDER BY handle');
+  const assignments=await all('SELECT handle,campaign FROM report_pages WHERE enabled=1');
+  return pages.map(p=>({...p,projects:assignments.filter(a=>a.handle===p.handle).map(a=>a.campaign)}));
+ }
  async function save(id,handle,day,{followers,views,likes,comments},source){
   if(!/^[a-z0-9._]{1,30}$/.test(handle)||!validDay(day)||day>dayAt())reject('Check the Instagram handle and date.');
   const activity=value=>source==='Instagram'&&value==null?null:count(value);
@@ -82,7 +88,7 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
  }
  async function connections(campaign){
   const settings=await all('SELECT handle,enabled,status,checked FROM report_pages WHERE campaign=?',campaign);
-  const authorized=await all('SELECT handle FROM ig_connections WHERE campaign=?',campaign);
+  const authorized=await all('SELECT handle FROM ig_connections WHERE campaign=? UNION SELECT handle FROM ig_assignments WHERE campaign=?',campaign,campaign);
   const available=authorized.map(a=>({...a,oauth:true,campaign})).concat(
    accounts.filter(a=>(a.campaign===campaign||a.campaign==null)&&!authorized.some(p=>p.handle===a.handle)));
   const manual=settings.filter(r=>r.enabled&&!available.some(a=>a.handle===r.handle))
@@ -149,7 +155,7 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
     handle=excluded.handle,views=excluded.views,likes=excluded.likes,comments=excluded.comments,updated=excluded.updated`,
     id,handle,item.id,day,item.permalink,count(insights.data[0].values[0].value),count(item.like_count),count(item.comments_count),new Date().toISOString());
   }
-  return issues.size?'Partial — '+[...issues].join(', '):'Synced';
+  return issues.size?'Partial - '+[...issues].join(', '):'Synced';
  }
  const jobs=new Map();
  function refreshPage(id,page){
@@ -161,7 +167,7 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
     const account=page.oauth?await ig.credentials(id,page.handle):
      accounts.find(a=>a.handle===page.handle&&(a.campaign==null||a.campaign===id));
     status=await sync({...account,campaign:id});
-   }catch(error){status=error.detail?'Failed — '+error.detail:page.oauth?'Failed - check permissions or reconnect':'Failed'}
+   }catch(error){status=error.detail?'Failed - '+error.detail:page.oauth?'Failed - check permissions or reconnect':'Failed'}
    await run(`INSERT INTO report_pages VALUES(?,?,1,?,?) ON CONFLICT(campaign,handle)
     DO UPDATE SET status=excluded.status,checked=excluded.checked WHERE report_pages.enabled=1`,
     id,page.handle,status||'Failed',new Date().toISOString());
@@ -186,10 +192,24 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
    return {queued:true};
   }
   const result=await ig.authorize(email,data);
-  if(action==='instagramFinish')void refreshPage(campaign,{handle:result.handle,oauth:true});
+  if(action==='instagramFinish'&&campaign!==null)void refreshPage(campaign,{handle:result.handle,oauth:true});
   return result;
  }
  async function admin({campaign,action,email,handle,day,...metrics}){
+  if(action==='removeGlobal'){
+   if(typeof handle!=='string'||await get('SELECT 1 FROM report_pages WHERE enabled=1 AND handle=?',handle))reject('Remove the page from its projects first.');
+   await run('DELETE FROM ig_pending WHERE handle=?',handle);
+   await run('DELETE FROM ig_library WHERE handle=?',handle);
+   return {};
+  }
+  if(action==='addGlobal'||action==='library'){
+   if(action==='addGlobal'){
+    handle=String(handle??'').trim().replace(/^@/,'').toLowerCase();
+    if(!/^[a-z0-9._]{1,30}$/.test(handle))reject('Enter an Instagram username without a URL.');
+    await run('INSERT INTO ig_library(handle) VALUES(?) ON CONFLICT DO NOTHING',handle);
+   }
+   return {library:await library(),instagramReady:ig.ready};
+  }
   const {start_date:start,end_date:end}=metrics;
   if(action==='create'||action==='updateDates'){
    const valid=value=>typeof value==='string'&&validDay(value)&&new Date(value).toISOString().slice(0,10)===value;
@@ -217,13 +237,20 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
    const title=String(metrics.title??'').trim();
    if(!title||title.length>160)reject('Enter a campaign title of up to 160 characters.');
    await run('INSERT INTO report_settings VALUES(?,?) ON CONFLICT(campaign) DO UPDATE SET title=excluded.title',campaign,title);
-  }else if(action==='connect'||action==='disconnect'||action==='addPage'){
+  }else if(action==='connect'||action==='disconnect'||action==='addPage'||action==='assignPage'){
    handle=String(handle??'').trim().replace(/^@/,'').toLowerCase();
    if(!/^[a-z0-9._]{1,30}$/.test(handle))reject('Enter an Instagram username without a URL.');
    const page=(await connections(campaign)).find(p=>p.handle===handle);
    if(action==='addPage'&&page)reject('This fanpage is already listed. Use its connection controls.');
-   if(action!=='addPage'&&!page)reject('Unknown Instagram page.');
+   if(action==='addPage')await run('INSERT INTO ig_library(handle) VALUES(?) ON CONFLICT DO NOTHING',handle);
+   if(action==='assignPage'){
+    const saved=await get('SELECT account_id FROM ig_library WHERE handle=?',handle);
+    if(!saved)reject('Unknown library page.');
+    if(page?.enabled&&!page.manual)reject('Already connected.');
+    if(saved.account_id)await run('INSERT INTO ig_assignments VALUES(?,?) ON CONFLICT DO NOTHING',campaign,handle);
+   }else if(action!=='addPage'&&!page)reject('Unknown Instagram page.');
    if(action==='disconnect'){
+    await run('DELETE FROM ig_assignments WHERE campaign=? AND handle=?',campaign,handle);
     await run('DELETE FROM ig_connections WHERE campaign=? AND handle=?',campaign,handle);
     await run('DELETE FROM ig_pending WHERE campaign=? AND handle=?',campaign,handle);
    }
@@ -246,15 +273,23 @@ export async function clientReports(db,accounts=[],fetcher=fetch,env=process.env
    await run("DELETE FROM report_daily WHERE campaign=? AND handle=? AND day=? AND source='Manual'",campaign,handle,day);
   }else if(action!=='list')reject('Unknown action.');
   const links=await connections(campaign);
-  return {instagramReady:ig.ready,links,today:dayAt(),access:await all('SELECT email FROM report_access WHERE campaign=?',campaign),
+  return {library:await library(),instagramReady:ig.ready,links,today:dayAt(),access:await all('SELECT email FROM report_access WHERE campaign=?',campaign),
    pages:links.filter(a=>a.enabled).map(a=>a.handle),
    rows:await all('SELECT * FROM report_daily WHERE campaign=? ORDER BY day DESC,handle',campaign)};
  }
- async function report(email,{campaign,from=dayAt(-6),to=dayAt()}){
+ async function report(email,{campaign,overall=false,from=dayAt(-6),to=dayAt()}){
   const projects=await all('SELECT c.id,COALESCE(s.title,c.title) AS title FROM client_projects c JOIN report_access a ON a.campaign=c.id LEFT JOIN report_settings s ON s.campaign=c.id WHERE a.email=? ORDER BY c.title',email);
   const id=campaign??projects[0]?.id;
   if(!projects.some(p=>p.id===id))reject('Ask your project administrator for client access.',403);
-  if(!validDay(from)||!validDay(to)||from>to||to>dayAt()||Date.parse(to)-Date.parse(from)>365*dayMs)reject('Choose up to 366 days ending today or earlier.');
+  if(overall===true){
+   const first=await get(`SELECT MIN(day) AS first_day FROM (
+    SELECT MIN(day) AS day FROM report_daily WHERE campaign=?
+    UNION ALL SELECT MIN(day) AS day FROM report_media WHERE campaign=?
+   ) AS history`,id,id);
+   to=dayAt();
+   from=first.first_day||to;
+  }
+  if(!validDay(from)||!validDay(to)||from>to||to>dayAt()||(overall!==true&&Date.parse(to)-Date.parse(from)>365*dayMs))reject('Choose up to 366 days ending today or earlier.');
   const read=async(table,fields)=>all('SELECT '+fields+' FROM '+table+' JOIN report_access USING(campaign) WHERE email=? AND campaign=? AND day BETWEEN ? AND ? ORDER BY day DESC,handle',email,id,from,to);
   const pages=await all('SELECT handle FROM report_pages JOIN report_access USING(campaign) WHERE campaign=? AND email=? AND enabled=1 ORDER BY handle',id,email);
   return {projects,id,from,to,pages:pages.map(p=>p.handle),today:dayAt(),daily:await read('report_daily','day,handle,followers,views,likes,comments,source,updated'),

@@ -49,9 +49,28 @@ test('Instagram OAuth binds admin, project and username, renews encrypted tokens
  assert.equal(result.rows.length,7);
  assert.equal(result.links[0].status,'Synced');
  assert.ok(!JSON.stringify(result).includes('renewed-token'));
- assert.ok(!adapter.get('SELECT secret FROM ig_connections').secret.includes('renewed-token'));
+ assert.ok(!adapter.get('SELECT secret FROM ig_library').secret.includes('renewed-token'));
+ // Simulate the pre-library schema and verify that migration preserves the encryption context.
+ db.exec(`INSERT INTO ig_connections SELECT aad_campaign,handle,account_id,secret,expires FROM ig_library;
+  DELETE FROM ig_assignments; DELETE FROM ig_library;`);
+ const migrated=await clientReports(adapter,[],mock,env);
+ await migrated.refresh();
+ assert.equal((await migrated.admin({action:'list',campaign})).links[0].status,'Synced');
  await admin({action:'disconnect',campaign,handle:'fanpage'});
- assert.equal(adapter.get('SELECT count(*) AS n FROM ig_connections').n,0);
+ assert.equal(adapter.get('SELECT count(*) AS n FROM ig_assignments').n,0);
+ const global=await instagramAction(email,{action:'instagramStart',campaign:null,handle:'fanpage'});
+ await assert.rejects(finish(global.state),/expired/);
+ await finish(global.state,email,null);
+ const saved=await admin({action:'library'});
+ assert.deepEqual(saved.library[0].projects,[]);
+ assert.ok(!JSON.stringify(saved).includes('secret'));
+ const second=await admin({action:'create',client:'B',title:'Other',start_date:dayAt(),end_date:dayAt()});
+ for(const id of [campaign,second.campaign])await admin({action:'assignPage',campaign:id,handle:'fanpage'});
+ assert.equal((await admin({action:'library'})).library[0].projects.length,2);
+ await admin({action:'disconnect',campaign,handle:'fanpage'});
+ await refresh();
+ assert.equal((await admin({action:'list',campaign:second.campaign})).rows.length,1);
+ assert.deepEqual((await admin({action:'library'})).library[0].projects,[second.campaign]);
  await assert.rejects(instagramAction(email,{action:'instagramSync',campaign,handle:'fanpage'}),/Connect/);
 });
 test('Unified Login selects only the requested asset and syncs via Facebook Graph',async t=>{
@@ -92,7 +111,7 @@ test('Unified Login selects only the requested asset and syncs via Facebook Grap
  assert.equal(result.links[0].status,'Synced');
  assert.equal(result.rows.length,7);
  assert.ok(!JSON.stringify(result).includes('private-value'));
- assert.ok(!adapter.get('SELECT secret FROM ig_connections').secret.includes('private-value'));
+ assert.ok(!adapter.get('SELECT secret FROM ig_library').secret.includes('private-value'));
 });
 test('partial insights keep snapshots, missing metrics, actual zeros and earlier readings distinct',async t=>{
  const db=new DatabaseSync(':memory:');
