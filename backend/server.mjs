@@ -1106,7 +1106,7 @@ const handleRequest = (async (req,res) => {
   const issueCookie=(value,ttl)=>res.setHeader('Set-Cookie',cookieName+'='+value+cookieFlags+'; Max-Age='+Math.floor(ttl/1000));
   const token=req.headers.cookie?.match(new RegExp('(?:^|;\\s*)'+cookieName+'=([a-f0-9]{64})(?:;|$)'))?.[1] ?? '';
   if(req.method==='POST'){
-   if(req.headers.origin!==origin)fail('Use the dashboard origin.',403);
+   if(req.headers.origin!==origin && !(hosted && req.headers.origin==='https://socials.maddsofficial.com'))fail('Use the dashboard origin.',403);
    if(path==='/api/login'){
     if(!configured)fail('Firebase Google sign-in is not configured.',503);
     const data=await body(req);
