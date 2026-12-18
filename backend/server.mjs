@@ -6,7 +6,7 @@ import { financeSchema, projectFinance, recordTransaction, voidTransaction } fro
 import sharp from 'sharp';
 import { scanEnabled, scanProof } from './proof-scan.mjs';
 import { accountKey, commentOptions, commentIdentity, commentLimit, checkLimitChange } from './comment-accounts.mjs';
-import { readProfile, saveProfile } from './member-profile.mjs';
+import { readProfile, saveProfile, memberTaskStats } from './member-profile.mjs';
 import { mailSchema, mailHistory, sendTeamMail } from './team-mail.mjs';
 import { openDatabase } from './database.mjs';
 import { cleanRemovedMembers, deleteMember } from './member-removal.mjs';
@@ -107,7 +107,7 @@ await db.transaction(async ()=>{
  }
  await ensureColumns('oauth_sessions',{absolute_expiry:'BIGINT'});
  await ensureColumns('project_members',{platforms:'TEXT',allocation:'INTEGER',joined_on:'TEXT'});
- await ensureColumns('tasks',{urgent_deadline:'TEXT',expires_at:'TEXT'});
+ await ensureColumns('tasks',{assigned_on:'TEXT',urgent_deadline:'TEXT',expires_at:'TEXT'});
  await ensureColumns('engagement_tasks',{task_state:"TEXT NOT NULL DEFAULT 'Active'",expires_at:'TEXT',instructions:"TEXT NOT NULL DEFAULT ''",comments_per_id:'INTEGER NOT NULL DEFAULT 1',deleted:'INTEGER NOT NULL DEFAULT 0',submission_limit:'INTEGER',submission_mode:"TEXT NOT NULL DEFAULT 'legacy'",urgent_deadline:'TEXT',start_date:'TEXT',end_date:'TEXT',pay_paise:'INTEGER'});
  await run("UPDATE engagement_tasks SET start_date=substr(created,1,10) WHERE start_date IS NULL");
  await run("UPDATE engagement_tasks SET end_date=due WHERE end_date IS NULL");
@@ -902,7 +902,7 @@ const mutations = {
    const allocation=await durationAllocation(project,member);
    if(allocation && allocation.occupied>=allocation.share)continue;
    assigned++;
-   await run('INSERT INTO tasks(campaign,member,title,portal,due,urgent_deadline,expires_at) VALUES(?,?,?,?,?,?,?)',project,member,title,portal,deadline.slice(0,10),deadline,window?.expires_at??null);
+   await run('INSERT INTO tasks(campaign,member,title,portal,due,urgent_deadline,expires_at,assigned_on) VALUES(?,?,?,?,?,?,?,?)',project,member,title,portal,deadline.slice(0,10),deadline,window?.expires_at??null,indiaDay());
   }
   if(!assigned)fail('Every project member has already submitted their allocation.',409);
  },
@@ -924,7 +924,7 @@ const mutations = {
     if(value==='')await run('DELETE FROM portal_limits WHERE campaign=? AND portal=?',Number(data.campaign),portal);
     else await run('INSERT INTO portal_limits(campaign,portal,daily_limit) VALUES(?,?,?) ON CONFLICT(campaign,portal) DO UPDATE SET daily_limit=excluded.daily_limit',Number(data.campaign),portal,dailyLimit(value));
    }
-   await run('INSERT INTO tasks(campaign,member,title,portal,due) VALUES(?,?,?,?,?)',Number(data.campaign),member.id,title,portal,data.due);
+   await run('INSERT INTO tasks(campaign,member,title,portal,due,assigned_on) VALUES(?,?,?,?,?,?)',Number(data.campaign),member.id,title,portal,data.due,indiaDay());
   }
  },
  async submit(data,user) {
@@ -1146,7 +1146,9 @@ const server = createServer(async (req,res) => {
    return json(res,200,await db.transaction(()=>projectFinance(db,user,campaign,routeURL.searchParams.get('day'))));
   }
   if(req.method==='GET'&&path==='/api/profile'){
-   return json(res,200,await readProfile(db,user,routeURL.searchParams.get('member')));
+   const profile=await readProfile(db,user,routeURL.searchParams.get('member'));
+   if(admin)profile.taskStats=await memberTaskStats(db,profile.id,indiaDay());
+   return json(res,200,profile);
   }
   if(path==='/api/team-mail'){
    if(!admin)fail('Admin access required.',403);

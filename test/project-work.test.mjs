@@ -719,3 +719,25 @@ test('post controls pause, resume and permanently stop all assignments while pre
  assert.equal((await call(2,'state')).engagementSubmissions.find(p=>p.id===proof.id).status,'Approved');
  assert.equal((await call(1,'finance?project=10')).earned,250);
 });
+
+test('admin profile counts assignments once across 30 IST days and requires all proofs',async t=>{
+ const {db,today,call}=await setup(t);
+ const start=new Date(Date.parse(today)-29*86400000).toISOString().slice(0,10);
+ const boundary=new Date(Date.parse(start)-19800000).toISOString().slice(0,19).replace('T',' ');
+ const old=new Date(Date.parse(start)-19801000).toISOString().slice(0,19).replace('T',' ');
+ const stats=async()=> (await call(1,'profile?member=2')).taskStats;
+ assert.deepEqual(await stats(),{assigned:0,completed:0});
+ db.exec(`INSERT INTO engagement_tasks(id,campaign,member,task_key,portal,title,target_url,due,created,submission_limit,deleted)
+ VALUES (1,10,2,'first','Instagram','Post','url','${today}','${boundary}',2,0),
+ (2,10,2,'old','Instagram','Old','url','${today}','${old}',1,0),
+ (3,10,3,'other','Instagram','Other','url','${today}','${boundary}',1,0),
+ (4,10,2,'deleted','Instagram','Deleted','url','${today}','${boundary}',1,1);
+ INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,status) VALUES
+ (1,'link','one','a','Approved'),(1,'link','two','b','Changes requested'),(1,'link','three','c','Rejected');
+ INSERT INTO tasks(campaign,member,portal,title,due,assigned_on,status) VALUES
+ (10,2,'Medium','Link','${today}','${today}','Submitted'),(10,2,'Medium','Monthly platform submission','${today}',NULL,'Approved');`);
+ assert.deepEqual(await stats(),{assigned:2,completed:1});
+ db.exec("UPDATE engagement_submissions SET status='Submitted' WHERE evidence_hash='b'");
+ assert.deepEqual(await stats(),{assigned:2,completed:2});
+ assert.equal((await call(2,'profile')).taskStats,undefined);
+});

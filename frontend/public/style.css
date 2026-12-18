@@ -861,6 +861,11 @@ body.team-theme .profile-footer .profile-error{color:var(--rose)}
 .member-details{overflow-wrap:anywhere}
 .member-details dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.65rem 1.5rem;margin:1.25rem 0;padding:1rem 0;border-block:1px solid var(--line)}
 .member-details dt{color:var(--muted)}
+.member-details .profile-activity{margin-bottom:1.25rem}
+.member-details .profile-activity dl{grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;margin:.6rem 0 .35rem;padding:0;border:0}
+.profile-activity dl>div{padding:.8rem;border:1px solid var(--line);border-radius:.75rem;background:color-mix(in srgb,var(--link) 6%,transparent)}
+.profile-activity dt,.profile-activity small{font-size:.85rem;color:var(--muted)}
+.profile-activity dd{font-size:1.55rem;line-height:1.3;font-variant-numeric:tabular-nums}
 .member-details dd{margin:0;font-weight:600}
 .member-details ul{margin:0;padding:0;list-style:none}
 .member-details li{display:grid;grid-template-columns:minmax(7rem,35%) minmax(0,1fr);align-items:start;gap:.65rem;padding:.85rem 0}
