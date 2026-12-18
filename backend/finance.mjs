@@ -46,11 +46,16 @@ export async function voidTransaction(db,viewer,data,today){
  if(!result.changes)fail('That entry is unavailable or already voided.',409);
 }
 
-export async function projectFinance(db,viewer,value){
+export async function projectFinance(db,viewer,value,day=null){
+ if(day!==null&&(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day))||new Date(day).toISOString().slice(0,10)!==day))fail('Choose a valid expense date.');
+ // Submission timestamps are stored as UTC text. Compare against the half-open IST day.
+ const bounds=day?[0,86400000].map(offset=>new Date(Date.parse(day)-19800000+offset).toISOString().slice(0,19).replace('T',' ')):[];
+ const workDate=day?' AND s.created>=? AND s.created<?':'';
+
  const id=await projectId(db,viewer,value);
  const entries=await db.all(`SELECT e.entry_id,e.kind,e.paise,e.posted_on,e.note,e.voided_on,u.name AS author,v.name AS voided_by
   FROM project_transactions e JOIN users u ON u.id=e.created_by LEFT JOIN users v ON v.id=e.voided_by
-  WHERE e.campaign=? ORDER BY e.posted_on DESC,e.entry_id DESC`,id);
+  WHERE e.campaign=?${day?' AND e.posted_on=?':''} ORDER BY e.posted_on DESC,e.entry_id DESC`,id,...(day?[day]:[]));
  let received=0,expenses=0;
  for(const entry of entries){
   entry.paise=Number(entry.paise);
@@ -61,17 +66,17 @@ export async function projectFinance(db,viewer,value){
  // Claims cover an entire member-month. Only attribute this project's approved rows to it.
  const costs=await db.all(`WITH work AS (
   SELECT t.member,s.approved_month,250 AS paise,1 AS is_link
-   FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.campaign=? AND s.status='Approved'
+   FROM submissions s JOIN tasks t ON t.id=s.task WHERE t.campaign=? AND s.status='Approved'${workDate}
   UNION ALL
   SELECT t.member,s.approved_month,COALESCE(s.awarded_paise,250) AS paise,0 AS is_link
-   FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE t.campaign=? AND s.status='Approved'
+   FROM engagement_submissions s JOIN engagement_tasks t ON t.id=s.task WHERE t.campaign=? AND s.status='Approved'${workDate}
  )
  SELECT u.name,SUM(w.is_link) AS links,COUNT(*)-SUM(w.is_link) AS proofs,SUM(w.paise) AS earned,
   SUM(CASE WHEN c.status='Paid' THEN w.paise ELSE 0 END) AS paid
  FROM work w JOIN users u ON u.id=w.member
  LEFT JOIN salary_claim_months m ON m.member=w.member AND m.month=w.approved_month
  LEFT JOIN salary_claims c ON c.claim_id=m.claim_id AND c.member=w.member
- GROUP BY w.member,u.name ORDER BY u.name`,id,id);
+ GROUP BY w.member,u.name ORDER BY u.name`,id,...bounds,id,...bounds);
  let earned=0,paid=0;
  for(const row of costs){
   for(const key of ['links','proofs','earned','paid'])row[key]=Number(row[key]);

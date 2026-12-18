@@ -108,7 +108,7 @@ await db.transaction(async ()=>{
  await ensureColumns('oauth_sessions',{absolute_expiry:'BIGINT'});
  await ensureColumns('project_members',{platforms:'TEXT',allocation:'INTEGER',joined_on:'TEXT'});
  await ensureColumns('tasks',{urgent_deadline:'TEXT',expires_at:'TEXT'});
- await ensureColumns('engagement_tasks',{expires_at:'TEXT',instructions:"TEXT NOT NULL DEFAULT ''",comments_per_id:'INTEGER NOT NULL DEFAULT 1',deleted:'INTEGER NOT NULL DEFAULT 0',submission_limit:'INTEGER',submission_mode:"TEXT NOT NULL DEFAULT 'legacy'",urgent_deadline:'TEXT',start_date:'TEXT',end_date:'TEXT',pay_paise:'INTEGER'});
+ await ensureColumns('engagement_tasks',{task_state:"TEXT NOT NULL DEFAULT 'Active'",expires_at:'TEXT',instructions:"TEXT NOT NULL DEFAULT ''",comments_per_id:'INTEGER NOT NULL DEFAULT 1',deleted:'INTEGER NOT NULL DEFAULT 0',submission_limit:'INTEGER',submission_mode:"TEXT NOT NULL DEFAULT 'legacy'",urgent_deadline:'TEXT',start_date:'TEXT',end_date:'TEXT',pay_paise:'INTEGER'});
  await run("UPDATE engagement_tasks SET start_date=substr(created,1,10) WHERE start_date IS NULL");
  await run("UPDATE engagement_tasks SET end_date=due WHERE end_date IS NULL");
  await run(`UPDATE engagement_tasks SET submission_limit=CASE
@@ -243,26 +243,32 @@ async function checkDuplicate(canonical,editingId=0){
  if(existing)fail('This link has already been submitted. Enter a different link.',409);
 }
 function proofMode(task){
+ // Historical 'link' tasks were upgraded to screenshot requirements.
+ if(task.submission_mode==='link_only')return 'link_only';
  // Also cover Instagram tasks created when admins could request a comment URL.
  if(task.portal==='Instagram')return 'screenshot';
  return ['legacy','link'].includes(task.submission_mode)?'both':task.submission_mode;
 }
 async function engagementProof(task,data,identity,previous){
  const mode=proofMode(task);
- if(!['screenshot','both'].includes(mode))fail('This task has an unsupported submission requirement.');
- const needsLink=mode==='both';
+ if(!['screenshot','both','link_only'].includes(mode))fail('This task has an unsupported submission requirement.');
+ const needsLink=mode!=='screenshot';
  let link=null;
  if(needsLink){
   const oldLink=previous?.link||(previous?.format==='link'?previous.evidence:'');
   link=field(data.link??data.evidence??oldLink,'Published link',1800);
-  canonicalize(link,task.portal);
+  const canonical=canonicalize(link,task.portal);
+  if(mode==='link_only'){
+   const evidenceHash=createHash('sha256').update(canonical).digest('hex');
+   return {format:'link',evidence:link,evidenceHash,link,cloudId:null,imageHash:null,comment:null,review:null,scan:null};
+  }
  }
  const requireMatchingAuthor=status=>{
   if(status==='not_found')fail('We could not find @'+identity.username.replace(/^@/,'')+' among the visible comment authors. Choose the correct account or upload a screenshot showing your comment.',422);
  };
  const newImage=data.screenshot||(typeof data.evidence==='string'&&data.evidence.startsWith('data:image/')?data.evidence:'');
  if(!newImage&&previous?.status!=='Rejected'&&previous?.cloud_id&&previous.account_key===identity.key){
-  requireMatchingAuthor(previous.ai_scan);
+  if(task.portal==='Instagram')requireMatchingAuthor(previous.ai_scan);
   return {format:mode,evidence:previous.evidence,evidenceHash:previous.image_hash,link,cloudId:previous.cloud_id,imageHash:previous.image_hash,comment:previous.comment_text,review:previous.ocr_review,scan:previous.ai_scan};
  }
  if(!newImage&&previous)fail('Upload a screenshot showing your username and full comment so we can check this proof.',422);
@@ -286,7 +292,7 @@ async function engagementProof(task,data,identity,previous){
   fail('Upload a readable, single PNG, JPG or WebP screenshot.',422);
  }
  // Check before storage and outside the write transaction. Only a clear mismatch blocks a proof.
- const scan=scanEnabled?await scanProof({bytes,member:task.member,username:identity.username,platform:task.portal}):null;
+ const scan=task.portal==='Instagram'&&scanEnabled?await scanProof({bytes,member:task.member,username:identity.username,platform:task.portal}):null;
  requireMatchingAuthor(scan?.status);
  const asset=await uploadProof(task.campaign,file?newImage:new Blob([bytes],{type:'image/'+match[1]}));
  data.createdAssets.push(asset.id);
@@ -519,7 +525,7 @@ function expired(task,now=Date.now()){
 function visibleTasks(rows,admin){
  if(admin)return rows;
  const now=Date.now();
- return rows.filter(task=>!expired(task,now));
+ return rows.filter(task=>(!task.task_state||task.task_state==='Active')&&!expired(task,now));
 }
 
 // A post has one assignment per member. Keep the assignment IDs referenced by proofs.
@@ -532,6 +538,7 @@ async function saveEngagementTask(data,taskKey=null,urgent=false){
   project,taskKey
  ):[];
  const previous=assignments[0];
+ if(previous?.task_state==='Stopped')fail('A stopped task cannot be edited.',409);
  if(taskKey&&!previous)fail('This task is no longer available. Refresh the project.',404);
  if(!previous){
   await requireRunning(project);
@@ -545,9 +552,9 @@ async function saveEngagementTask(data,taskKey=null,urgent=false){
  const taskPay=payRate(data.taskPay);
  const submissionLimit=Number(data.submissionLimit);
  if(!Number.isSafeInteger(submissionLimit)||submissionLimit<1||submissionLimit>1000000)fail('Enter a task limit between 1 and 1,000,000.');
- const commentsPerId=commentLimit(data.commentsPerId??previous?.comments_per_id??1);
- const submissionMode=portal==='Instagram'?'screenshot':field(data.submissionMode,'Submission proof');
- if(!['screenshot','both'].includes(submissionMode))fail('Require a screenshot or a link and screenshot.');
+ const commentsPerId=portal==='Instagram'?commentLimit(data.commentsPerId??(previous?.portal==='Instagram'?previous.comments_per_id:1)):1;
+ const submissionMode=portal==='Instagram'&&data.submissionMode!=='link_only'?'screenshot':field(data.submissionMode,'Submission proof');
+ if(!['screenshot','both','link_only'].includes(submissionMode))fail('Choose a valid proof requirement.');
  const targetUrl=field(data.targetUrl,'Post link',1800);
  canonicalize(targetUrl,portal);
 
@@ -581,7 +588,7 @@ async function saveEngagementTask(data,taskKey=null,urgent=false){
  for(const member of selected)if(!allowed.has(member))fail('Choose active members assigned to this project.');
  const used=Math.max(0,...assignments.map(row=>Number(row.active_proofs)));
  if(assignments.some(row=>Number(row.proofs))){
-  if(commentsPerId<previous.comments_per_id)await checkLimitChange(db,project,taskKey,commentsPerId);
+  if(portal==='Instagram'&&commentsPerId<previous.comments_per_id)await checkLimitChange(db,project,taskKey,commentsPerId);
   if(submissionLimit<used)fail('A member already submitted '+used+' proofs. Set the limit to at least '+used+'.',409);
   if(assignments.some(row=>Number(row.proofs)>0&&!selected.has(row.member)))fail('Members who submitted proof must remain on this task.',409);
   if(portal!==previous.portal||targetUrl!==previous.target_url||submissionMode!==proofMode(previous)){
@@ -599,7 +606,7 @@ async function saveEngagementTask(data,taskKey=null,urgent=false){
   await run('UPDATE engagement_tasks SET title=?,instructions=?,portal=?,target_url=?,due=?,submission_mode=?,submission_limit=?,comments_per_id=?,urgent_deadline=?,start_date=?,end_date=?,pay_paise=?,expires_at=? WHERE campaign=? AND task_key=? AND deleted=0',...values,project,key);
  }
  for(const member of selected){
-  await run('INSERT INTO engagement_tasks(campaign,task_key,member,title,instructions,portal,target_url,due,submission_mode,submission_limit,comments_per_id,urgent_deadline,start_date,end_date,pay_paise,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',project,key,member,...values);
+  await run('INSERT INTO engagement_tasks(campaign,task_key,member,title,instructions,portal,target_url,due,submission_mode,submission_limit,comments_per_id,urgent_deadline,start_date,end_date,pay_paise,expires_at,task_state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',project,key,member,...values,previous?.task_state??'Active');
  }
  return {taskKey:key};
 }
@@ -619,6 +626,7 @@ async function checkComment(data,user,editing){
   WHERE t.id=? AND t.member=? AND t.deleted=0`,(data.username===undefined?prior?.account_key:accountKey(data.username))||'',editing?prior.task:Number(data.task),user.id);
  if(!task)fail('Task unavailable.',404);
  if(task.stopped)fail('This campaign has stopped accepting work.',409);
+ if(task.task_state!=='Active')fail('This task is '+task.task_state.toLowerCase()+'. Submissions are closed.',409);
  const now=indiaDay();
  if((task.project_start&&now<task.project_start)||(task.project_end&&now>task.project_end)||(task.start_date&&now<task.start_date)||expired(task))fail('This task is outside its submission window.',409);
  if(!['Assigned','Changes requested','Submitted','Approved','Rejected'].includes(task.status))fail('This task is not open for submissions.',409);
@@ -626,7 +634,7 @@ async function checkComment(data,user,editing){
  const identity=commentIdentity(task,data.username,prior);
  if(!editing&&Number(task.submissions_used)>=task.submission_limit)fail('You have used all submissions for this task.',409);
  const uploadTask=data.preparedProof?.task;
- if(uploadTask&&(identity.key!==data.preparedProof.accountKey||prior?.status!==data.preparedProof.previousStatus||prior?.image_hash!==data.preparedProof.previousHash)){
+ if(uploadTask&&(identity.key!==data.preparedProof.accountKey||prior?.status!==data.preparedProof.previousStatus||prior?.evidence_hash!==data.preparedProof.previousHash)){
   fail('The account or proof changed during upload. Refresh and check your submission.',409);
  }
  if(uploadTask&&(task.task_key!==uploadTask.task_key||task.portal!==uploadTask.portal||task.target_url!==uploadTask.target_url||proofMode(task)!==proofMode(uploadTask))){
@@ -769,6 +777,16 @@ const mutations = {
  editEngagementTask(data){
   return saveEngagementTask(data,field(data.taskKey,'Task'));
  },
+ async changeTaskState(data){
+  const project=Number(data.campaign);
+  const key=field(data.taskKey,'Task');
+  const {from,to}=data;
+  if(!Number.isSafeInteger(project)||project<1)fail('Select a project.');
+  if(!['Active','Paused'].includes(from)||!(to==='Stopped'||to===(from==='Active'?'Paused':'Active')))fail('Invalid task state change.');
+  const result=await run('UPDATE engagement_tasks SET task_state=? WHERE campaign=? AND task_key=? AND deleted=0 AND task_state=?',to,project,key,from);
+  if(!result.changes)fail('The task changed. Refresh the project and try again.',409);
+  return {taskKey:key};
+ },
  async deleteEngagementTask(data){
   const project=Number(data.campaign);
   const key=field(data.taskKey,'Task');
@@ -810,13 +828,13 @@ const mutations = {
    WHERE s.id=?`,Number(data.submission));
   if(!submission)fail('Task submission unavailable.',404);
   if(data.previousStatus&&submission.status!==data.previousStatus)fail('This proof has already been reviewed. Refresh to see its current status.',409);
-  if(data.proofHash&&data.proofHash!==submission.evidence_hash)fail('The proof changed. Refresh and review the current screenshot.',409);
+  if(data.proofHash&&data.proofHash!==submission.evidence_hash)fail('The proof changed. Refresh and review the current proof.',409);
   if(!['Approved','Changes requested','Rejected'].includes(data.status))fail('Choose a review decision.');
   if(data.status===submission.status)fail('Choose a different status.',409);
   if(submission.status==='Rejected'){
    // A retry may already occupy the released member or shared account slot.
-   const limits=await get("SELECT t.submission_limit,t.comments_per_id,(SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=t.id AND s.status<>'Rejected') AS used,(SELECT COUNT(*) FROM engagement_submissions s JOIN engagement_tasks o ON o.id=s.task WHERE o.campaign=t.campaign AND o.task_key=t.task_key AND o.portal=t.portal AND s.account_key=? AND s.status<>'Rejected') AS account_used FROM engagement_tasks t WHERE t.id=?",submission.account_key,submission.task);
-   if(Number(limits.used)>=limits.submission_limit||Number(limits.account_used)>=limits.comments_per_id)fail('This slot has already been used. Review the new submission instead.',409);
+   const limits=await get("SELECT t.portal,t.submission_limit,t.comments_per_id,(SELECT COUNT(*) FROM engagement_submissions s WHERE s.task=t.id AND s.status<>'Rejected') AS used,(SELECT COUNT(*) FROM engagement_submissions s JOIN engagement_tasks o ON o.id=s.task WHERE o.campaign=t.campaign AND o.task_key=t.task_key AND o.portal=t.portal AND s.account_key=? AND s.status<>'Rejected') AS account_used FROM engagement_tasks t WHERE t.id=?",submission.account_key,submission.task);
+   if(Number(limits.used)>=limits.submission_limit||(limits.portal==='Instagram'&&Number(limits.account_used)>=limits.comments_per_id))fail('This slot has already been used. Review the new submission instead.',409);
   }
   const feedback=data.status==='Approved'?'':field(data.feedback,'Feedback',1500);
   if(submission.deleted&&data.status==='Changes requested')fail('Members cannot revise proofs for a deleted task.',409);
@@ -1125,7 +1143,7 @@ const server = createServer(async (req,res) => {
   if(req.method==='GET'&&path==='/api/finance'){
    if(!admin)fail('Admin access required.',403);
    const campaign=routeURL.searchParams.get('project');
-   return json(res,200,await db.transaction(()=>projectFinance(db,user,campaign)));
+   return json(res,200,await db.transaction(()=>projectFinance(db,user,campaign,routeURL.searchParams.get('day'))));
   }
   if(req.method==='GET'&&path==='/api/profile'){
    return json(res,200,await readProfile(db,user,routeURL.searchParams.get('member')));
@@ -1289,7 +1307,7 @@ const server = createServer(async (req,res) => {
     if(!current)fail('Your session ended. Sign in again.',401);
     const {task,prior,identity}=await checkComment(data,current,action==='editEngagement');
     const proof=await engagementProof(task,data,identity,prior);
-    data.preparedProof={...proof,task,accountKey:identity.key,previousStatus:prior?.status,previousHash:prior?.image_hash};
+    data.preparedProof={...proof,task,accountKey:identity.key,previousStatus:prior?.status,previousHash:prior?.evidence_hash};
    }
    result = await db.transaction(async ()=>{
    const current=await findSessionUser();

@@ -17,9 +17,18 @@ test('AI matches only a single clear author, keeping punctuation and digits',()=
  assert.equal(check([null]).status,'unavailable');
 });
 
+test('only Instagram proofs can reach OpenRouter',async()=>{
+ let requests=0;
+ for(const platform of ['YouTube','Twitter','Other',undefined]){
+  const result=await scanProof({platform,member:2},async()=>{requests++});
+  assert.equal(result,null);
+ }
+ assert.equal(requests,0);
+});
+
 test('OpenRouter receives image data without the selected handle and fails safely',async()=>{
  const bytes=await sharp({create:{width:60,height:60,channels:3,background:'white'}}).png().toBuffer();
- const input={bytes,member:2,username:'jaipalsingh_007'};
+ const input={bytes,platform:'Instagram',member:2,username:'jaipalsingh_007'};
  let request;
  const result=await scanProof(input,async(url,options)=>{
   request=options.body;

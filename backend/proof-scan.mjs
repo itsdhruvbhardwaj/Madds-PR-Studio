@@ -40,6 +40,7 @@ export function matchComment(rows,username,platform){
 let active=0;
 const usage=new Map();
 export async function scanProof({bytes,member,username,platform},send=fetch){
+ if(platform!=='Instagram')return null;
  if(active>=4)return {status:'unavailable'};
  const now=Date.now();
  for(const [id,record] of usage)if(record.until<=now)usage.delete(id);

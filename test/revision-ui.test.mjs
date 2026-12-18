@@ -59,3 +59,56 @@ test('team and task filters intersect and update dashboard counts',()=>{
  assert.match(link,/target="_blank"/);
  assert.equal(ui.taskTitleLink({title:'Reel',target_url:'javascript:alert()'}),'Reel');
 });
+
+test('only Instagram displays and submits the username limit',()=>{
+ const ui=view(['commentLimitInput','syncProofSelector'],{});
+ assert.match(ui.commentLimitInput(),/disabled/);
+ assert.match(ui.commentLimitInput({portal:'Instagram',comments_per_id:3}),/value="3"/);
+ const label={style:{}};
+ const fields={commentsPerId:{closest:()=>label},portal:{},submissionMode:{querySelector:()=>({})}};
+ for(const platform of ['Instagram','YouTube','Twitter','Instagram']){
+  fields.portal.value=platform;
+  ui.syncProofSelector(fields);
+  assert.equal(fields.commentsPerId.disabled,platform!=='Instagram');
+  assert.equal(label.style.display,platform==='Instagram'?'':'none');
+ }
+});
+
+test('X link-only proof needs just a comment URL for submission and correction',()=>{
+ const ui=view(['engagementEntry','engagementMode','form','input'],{state:{commentAccounts:[]},escape:String});
+ const task={id:4,portal:'X / Twitter',submission_mode:'link_only'};
+ for(const prior of [null,{id:7,status:'Changes requested',link:'https://x.com/demo/status/123'}]){
+  const html=ui.engagementEntry(task,prior);
+  assert.match(html,/Comment link<input name="link" type="url"/);
+  assert.doesNotMatch(html,/username|profile|screenshot/i);
+  if(prior)assert.ok(html.includes(prior.link));
+ }
+});
+
+test('project controls reflect active, paused and stopped states',()=>{
+ const task={id:1,campaign:10,task_key:'demo',portal:'Instagram',title:'Demo',comments_per_id:1};
+ const ui=view(['projectPostTasks','reviewedTaskTitle'],{state:{engagementTasks:[task]},displayDate:String,escape:String,platformKey:String,socialLogo:String,salaryMoney:String});
+ const render=()=>ui.projectPostTasks({id:10});
+ assert.match(render(),/>Pause</);
+ assert.match(render(),/>Stop</);
+ task.task_state='Paused';
+ assert.match(render(),/>Resume</);
+ task.task_state='Stopped';
+ assert.doesNotMatch(render(),/changeTaskState|data-edit-task/);
+ assert.match(render(),/data-delete-task/);
+});
+
+test('assignment picker balances remaining submissions including corrections',()=>{
+ const task={campaign:10,member:2,submission_limit:3};
+ const state={members:[{id:2,active:true}],teamGroups:[],tasks:[],
+  engagementTasks:[1,2,3,4].map(id=>({...task,id,task_key:String(id)})),engagementSubmissions:[]};
+ const ui=view(['taskRecipients','proofProgress'],{state,memberIdentity:()=>'',memberSearch:'',memberSelection:'',taskWindowOpen:()=>true});
+ const render=()=>ui.taskRecipients({id:10,roster:[2]});
+ assert.match(render(),/12 pending submissions/);
+ state.engagementSubmissions=['Approved','Submitted','Changes requested','Rejected'].map((status,i)=>({task:i+1,status}));
+ assert.match(render(),/data-open="10"/);
+ assert.match(render(),/10 pending submissions/);
+ state.engagementTasks.length=1;
+ state.engagementTasks[0].submission_limit=2;
+ assert.match(render(),/>1 pending submission</);
+});

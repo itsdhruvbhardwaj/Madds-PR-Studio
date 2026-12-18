@@ -57,7 +57,7 @@ async function withLoading(work,label){
 function request(path,data,signal){
  const send=()=>sendRequest(path,data,signal);
  if(path==='revision'||path==='saveDraft')return send();
- return withLoading(send,['editEngagement','submitEngagement'].includes(path)?(state?.scanEnabled?'Checking screenshot…':'Uploading proof…'):undefined);
+ return withLoading(send,['editEngagement','submitEngagement'].includes(path)?'Submitting proof…':undefined);
 }
 let lastInteraction=0;
 for(const type of ['pointerdown','keydown','wheel','input']){
@@ -266,7 +266,7 @@ function reviewablePosts(projectId){
  return [...records.values()];
 }
 function reviewedTaskTitle(row){
- return escape(row.title)+(row.task_deleted?' (deleted)':'');
+ return escape(row.title)+(row.task_deleted?' (deleted)':row.task_state&&row.task_state!=='Active'?' ('+escape(row.task_state)+')':'');
 }
 function taskTitleLink(row){
  const label=reviewedTaskTitle(row);
@@ -380,16 +380,22 @@ function projectTeam(project){
  return '<section class="project-team">'+((members.length||state.tasks.some(t=>t.campaign===project.id&&t.status==='Approved')||reviewablePosts(project.id).length)?'<details class="member-progress"><summary>Member progress <span>('+members.length+')</span></summary>'+selector+'<div data-member-results>'+memberProgress(project)+'</div></details>':empty('No members assigned to this project.'))+'</section>';
 }
 function commentLimitInput(task){
- return input('Comments per username','commentsPerId','type="number" min="1" max="1000000" value="'+(task?.comments_per_id??1)+'"');
+ const enabled=task?.portal==='Instagram';
+ return '<label'+(enabled?'':' style="display:none"')+'>Comments per username<input name="commentsPerId" type="number" min="1" max="1000000" required value="'+(enabled?task.comments_per_id:1)+'"'+(enabled?'':' disabled')+'></label>';
 }
 function proofSelector(){
- return '<label>Required proof<select name="submissionMode" required><option value="screenshot">Screenshot</option><option value="both">Link and screenshot</option></select></label>';
+ return '<label>Required proof<select name="submissionMode" required><option value="screenshot">Screenshot</option><option value="link_only">Link only</option><option value="both">Link and screenshot</option></select></label>';
 }
 function syncProofSelector(fields){
  if(!fields?.submissionMode)return;
  const instagram=fields.portal.value==='Instagram';
- if(instagram)fields.submissionMode.value='screenshot';
- fields.submissionMode.disabled=instagram||fields.portal.disabled;
+ if(fields.commentsPerId){
+  fields.commentsPerId.disabled=!instagram;
+  fields.commentsPerId.closest('label').style.display=instagram?'':'none';
+ }
+ fields.submissionMode.querySelector('[value="both"]').disabled=instagram;
+ if(instagram&&fields.submissionMode.value==='both')fields.submissionMode.value='screenshot';
+ fields.submissionMode.disabled=fields.portal.disabled;
 }
 function taskInstructionsField(task){
  return '<label>Task instructions (optional)<textarea name="instructions" rows="3" maxlength="1500" placeholder="Describe what members should do and what to include in their proof.">'+escape(task?.instructions)+'</textarea></label>';
@@ -426,6 +432,7 @@ function urgentTaskForm(project){
 }
 function engagementMode(task){
  if(task.format)return task.format;
+ if(task.submission_mode==='link_only')return 'link_only';
  return task.portal==='Instagram'||task.submission_mode==='screenshot'?'screenshot':'both';
 }
 function commentName(proof){
@@ -438,19 +445,21 @@ function extractedComment(proof){
  return note+(proof.comment_text?'<div class="proof-text"><strong>'+(proof.ai_scan?'AI transcription':'Comment from screenshot')+'</strong><span>'+escape(proof.comment_text)+'</span></div>':'');
 }
 function engagementEntry(task,prior=null){
- const limit=task.comments_per_id;
- const accounts=state.commentAccounts.filter(account=>account.platform===task.portal);
+ const limit=task.portal==='Instagram'?task.comments_per_id:Infinity;
+ const needsAccount=task.portal==='Instagram'||engagementMode(task)!=='link_only';
+ const accounts=needsAccount?state.commentAccounts.filter(account=>account.platform===task.portal):[];
  const used=account=>account.usage[task.task_key]||0;
  const exhausted=accounts.filter(account=>used(account)>=limit);
  let fields='';
  if(prior?.username&&prior.status==='Changes requested'&&task.portal==='Instagram'){
   const options=accounts.filter(a=>a.username!==prior.username).map(a=>
    '<option value="'+escape(a.username)+'" '+(used(a)>=limit?'disabled':'')+'>'+escape(a.username)+' ('+used(a)+'/'+limit+' used)</option>').join('');
-  fields='<label>Instagram account<select required name="username" data-original-account="'+escape(prior.username)+'"><option selected value="'+escape(prior.username)+'">'+escape(prior.username)+' (current)</option>'+options+'</select></label><small>Changing accounts requires a new screenshot.</small>';
- }else if(prior?.username){
+  fields='<label>Instagram account<select required name="username" data-original-account="'+escape(prior.username)+'"><option selected value="'+escape(prior.username)+'">'+escape(prior.username)+' (current)</option>'+options+'</select></label>'+(engagementMode(task)==='link_only'?'':'<small>Changing accounts requires a new screenshot.</small>');
+ }else if(needsAccount&&prior?.username){
   fields='<div class="comment-account">Commented as <strong>'+escape(prior.username)+'</strong></div>';
- }else{
+ }else if(needsAccount){
   const choices=accounts.map(account=>{
+   if(task.portal!=='Instagram')return '<option value="'+escape(account.username)+'">'+escape(account.username)+'</option>';
    const count=used(account);
    return '<option value="'+escape(account.username)+'" '+(count>=limit?'disabled':'')+'>'+escape(account.username)+' ('+count+'/'+limit+' used)</option>';
   }).join('');
@@ -461,12 +470,13 @@ function engagementEntry(task,prior=null){
   }
   fields=picker;
  }
- if(engagementMode(task)==='both')fields+=input('Published comment link','link','type="url" maxlength="1800" placeholder="https://" value="'+escape(prior?.link||prior?.evidence||'')+'"');
+ const mode=engagementMode(task);
+ if(mode!=='screenshot')fields+=input('Comment link','link','type="url" maxlength="1800" placeholder="https://" value="'+escape(prior?.link||prior?.evidence||'')+'"');
  const keepImage=prior&&['both','screenshot'].includes(prior.format);
- fields+='<label class="comment-image">Screenshot proof<span class="proof-upload">'+proofIcon('upload')+
+ if(mode!=='link_only')fields+='<label class="comment-image">Screenshot proof<span class="proof-upload">'+proofIcon('upload')+
   '<span><strong>Upload screenshot</strong><small>PNG, JPG or WebP &middot; Max 2 MB</small></span>'+
   '<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp" '+(keepImage?'':'required')+'></span></label>'+
-  '<small class="proof-note">'+proofIcon('info')+(keepImage?'Leave blank to keep the current proof with the same account.':'Show your username and full comment. '+(state.scanEnabled?'OpenRouter AI scans the screenshot to assist admin review.':'An admin will check the screenshot.'))+'</small>';
+  '<small class="proof-note">'+proofIcon('info')+(keepImage?'Leave blank to keep the current proof with the same account.':'Show your username and full comment. '+(task.portal==='Instagram'&&state.scanEnabled?'OpenRouter AI scans the screenshot to assist admin review.':'An admin will check the screenshot.'))+'</small>';
  const id=prior?'name="submission" value="'+prior.id+'"':'name="task" value="'+task.id+'"';
  return form(prior?'editEngagement':'submitEngagement','<input type="hidden" '+id+'>'+fields,prior?'Save and resubmit':'Submit proof');
 }
@@ -480,6 +490,7 @@ function taskEnd(task){
  return task.end_date?Date.parse(task.end_date+'T00:00:00+05:30')+86400000:Infinity;
 }
 function taskWindowOpen(task,project){
+ if(task.task_state&&task.task_state!=='Active')return false;
  const now=Date.now()+clockOffset;
  const today=new Date(now+330*60000).toISOString().slice(0,10);
  return (!project.start_date||today>=project.start_date)&&(!project.end_date||today<=project.end_date)&&(!task.start_date||today>=task.start_date)&&now<taskEnd(task);
@@ -593,7 +604,7 @@ function engagementTaskCard(task,project,submissions,remaining,revision,done){
   revision&&!remaining?'':
   `<section class="proof-submit">
   <div class="proof-intro"><span class="cloud-mark">${proofIcon('upload')}</span>
-   <div><h4>Submit Your Proof</h4>${canSubmit?'<p>After completing the '+portal+' task, upload your screenshot here.</p>':''}</div>
+   <div><h4>Submit Your Proof</h4>${canSubmit?(engagementMode(task)==='link_only'?'<p>Paste the link to your '+portal+' comment.</p>':'<p>After completing the '+portal+' task, upload your screenshot here.</p>'):''}</div>
    ${open?'<span class="remaining-count">'+remaining+' remaining</span>':''}
   </div>
   ${canSubmit?'<details class="proof-entry"><summary><span>'+proofIcon('send')+'Submit Proof'+proofIcon('arrow')+'</span><span>Close form</span></summary>'+
@@ -603,7 +614,7 @@ function engagementTaskCard(task,project,submissions,remaining,revision,done){
   <summary class="task-overview">
    <div class="proof-top"><span>${logo}${portal} task</span>${expires?'<time title="India Standard Time">'+proofIcon('clock')+' Expires '+expires+'</time>':''}</div>
    <h3>${taskTitleLink(task)}${proofIcon('down')}</h3>
-   <p class="proof-description">${task.comments_per_id} comment${task.comments_per_id===1?'':'s'} per username.</p>
+   <p class="proof-description">${task.portal==='Instagram'?task.comments_per_id+' comment'+(task.comments_per_id===1?'':'s')+' per username':task.submission_limit+' submission'+(task.submission_limit===1?'':'s')+' per member'}.</p>
    <div class="proof-stats"><span>${proofIcon('wallet')}<b>${salaryMoney((task.effective_pay_paise??250)/100)}</b> per approval</span>
     <strong>${proofIcon(revision?'clock':'check')}${done?'Completed':revision?'Changes requested':remaining+' submission'+(remaining===1?'':'s')+' left'}</strong></div>
   </summary>
@@ -757,25 +768,30 @@ function taskRecipients(project,assignments=[],counts=new Map()){
    '<span>'+escape(group.name)+'</span><small>'+ids.length+' eligible</small></label>';
  }).join('');
  const workload=new Map();
- const add=id=>workload.set(id,(workload.get(id)||0)+1);
- const used=new Map();
- for(const proof of state.engagementSubmissions)if(!['Rejected','Changes requested'].includes(proof.status))used.set(proof.task,(used.get(proof.task)||0)+1);
+ const add=(id,count=1)=>workload.set(id,(workload.get(id)||0)+count);
+ const proofs=new Map();
+ for(const proof of state.engagementSubmissions){
+  if(!proofs.has(proof.task))proofs.set(proof.task,[]);
+  proofs.get(proof.task).push(proof);
+ }
  for(const task of state.engagementTasks){
-  if(task.campaign===project.id&&task.task_key!==assignments[0]?.task_key&&taskWindowOpen(task,project)&&
-     (used.get(task.id)||0)<task.submission_limit)add(task.member);
+  if(task.campaign!==project.id||task.task_key===assignments[0]?.task_key||!taskWindowOpen(task,project))continue;
+  const {remaining,revisions}=proofProgress(task,proofs.get(task.id)||[]);
+  add(task.member,remaining+revisions);
  }
  for(const task of state.tasks){
   if(task.campaign===project.id&&task.urgent_deadline&&['Assigned','Changes requested'].includes(task.status)&&taskWindowOpen(task,project))add(task.member);
  }
  const members=state.members.filter(m=>m.active&&(eligible.has(m.id)||assigned.has(m.id))).map(m=>{
   const checked=!assignments.length||assigned.has(m.id);
-  return '<label><input type="checkbox" name="members" value="'+m.id+'" '+(checked?'checked ':'')+(eligible.has(m.id)?'data-open="'+(workload.get(m.id)||0)+'" ':'')+(counts.has(m.id)?'disabled':'')+'>'+
-   '<span class="roster-person">'+memberIdentity(m)+'</span><small>'+(eligible.has(m.id)?(workload.get(m.id)||0)+' open':'Former member')+'</small></label>';
+  const pendingSubmissions=workload.get(m.id)||0;
+  return '<label><input type="checkbox" name="members" value="'+m.id+'" '+(checked?'checked ':'')+(eligible.has(m.id)?'data-open="'+pendingSubmissions+'" ':'')+(counts.has(m.id)?'disabled':'')+'>'+
+   '<span class="roster-person">'+memberIdentity(m)+'</span><small>'+(eligible.has(m.id)?pendingSubmissions+' pending submission'+(pendingSubmissions===1?'':'s'):'Former member')+'</small></label>';
  }).join('');
  const teams=groups?'<div class="task-teams"><strong>Saved teams</strong><div class="team-choices">'+groups+'</div>'+
   '<small>Choosing teams replaces the selection with their active project members. You can adjust individual names below.</small></div>':'';
  return '<fieldset class="task-recipients"><legend>Assign to project members</legend>'+
-  (members?teams+memberSearch+'<small>Open counts show other unfinished tasks in this project.</small><button type="button" class="secondary" data-balance>Keep least busy among selected</button><small>Includes everyone tied for the fewest open tasks. Members with proof stay assigned.</small>'+memberSelection+
+  (members?teams+memberSearch+'<small>Counts include remaining submissions and requested corrections on other tasks in this project.</small><button type="button" class="secondary" data-balance>Keep least busy among selected</button><small>Includes everyone tied for the fewest pending submissions. Members with proof stay assigned.</small>'+memberSelection+
    '<div class="engagement-members">'+members+'</div>':empty('Add active members to this project first.'))+'</fieldset>';
 }
 const memberSearch='<label class="member-search">Find member<input type="search" data-member-search placeholder="Name or email"></label>';
@@ -819,11 +835,20 @@ function projectPostTasks(project){
  if(!groups.size)return '';
  const rows=[...groups.values()].map(group=>{
   const task=group[0];
+  const current=task.task_state||'Active';
+  const paused=current==='Paused';
+  const controls=current==='Stopped'?'':`<form data-action="changeTaskState" class="task-state-controls">
+   <input type="hidden" name="campaign" value="${project.id}">
+   <input type="hidden" name="taskKey" value="${escape(task.task_key)}">
+   <input type="hidden" name="from" value="${current}">
+   <button type="submit" class="secondary" value="${paused?'Active':'Paused'}" aria-label="${paused?'Resume':'Pause'} ${escape(task.title)}">${paused?'Resume':'Pause'}</button>
+   <button type="submit" class="secondary" value="Stopped" aria-label="Stop ${escape(task.title)}">Stop</button>
+  </form>`;
   const dates=(task.urgent_deadline?'Urgent \u00b7 ':'')+(task.expires_at||task.urgent_deadline?'Expires '+taskExpiry(task):displayDate(task.start_date)+' to '+displayDate(task.end_date));
   return '<li class="platform-'+platformKey(task.portal)+'"><span class="task-platform-mark">'+socialLogo(task.portal)+'</span>'+
-   '<div><strong>'+escape(task.title)+'</strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+' &middot; '+task.comments_per_id+' per username</small></div>'+
+   '<div><strong>'+reviewedTaskTitle(task)+'</strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+' &middot; '+(task.portal==='Instagram'?task.comments_per_id+' per username':task.submission_limit+' per member')+'</small></div>'+
    '<span class="task-assignment-info">'+group.length+' member'+(group.length===1?'':'s')+' &middot; '+salaryMoney(task.effective_pay_paise/100)+' per approval</span>'+
-   '<div class="post-task-actions"><button type="button" class="secondary" data-edit-task="'+task.id+'" aria-label="Edit task '+escape(task.title)+'" aria-haspopup="dialog">Edit task</button>'+
+   '<div class="post-task-actions">'+controls+(current==='Stopped'?'':'<button type="button" class="secondary" data-edit-task="'+task.id+'" aria-label="Edit task '+escape(task.title)+'" aria-haspopup="dialog">Edit task</button>')+
    '<button type="button" class="secondary" data-delete-task="'+task.id+'" aria-label="Delete task '+escape(task.title)+'" aria-haspopup="dialog">Delete task</button></div></li>';
  }).join('');
  return '<section class="project-post-tasks"><h3>Post tasks ('+groups.size+')</h3><ul>'+rows+'</ul></section>';
@@ -1671,7 +1696,7 @@ document.addEventListener('click',async event=>{
 document.addEventListener('change',async event=>{
  if(event.target.name==='expiryMode')changeExpiryMode(event.target);
  if(event.target.name==='portal')syncProofSelector(event.target.form?.elements);
- if(event.target.matches('[data-original-account]')){
+ if(event.target.matches('[data-original-account]')&&event.target.form.elements.screenshotFile){
   event.target.form.elements.screenshotFile.required=event.target.value!==event.target.dataset.originalAccount;
  }
  if(event.target.dataset.assignmentFilter){
@@ -1782,7 +1807,15 @@ app.addEventListener('submit',async event=>{
  const form=event.target;
  const action=form.dataset.action;
  const fields=new FormData(form);
- if(action==='deleteEngagement'&&!window.confirm('Delete submission #'+fields.get('submission')+' and its screenshot from your history? This cannot be undone.'))return;
+ if(action==='changeTaskState'){
+  const to=event.submitter?.value;
+  if(!to)return;
+  const task=state.engagementTasks.find(t=>t.task_key===fields.get('taskKey')&&t.campaign===Number(fields.get('campaign')));
+  if(!task)return;
+  if(to==='Stopped'&&!window.confirm('Stop "'+task.title+'" for all assigned members? This permanently closes submissions and edits. Existing proofs and earnings are kept.'))return;
+  fields.set('to',to);
+ }
+ if(action==='deleteEngagement'&&!window.confirm('Delete submission #'+fields.get('submission')+' from your history? This cannot be undone.'))return;
  const data=Object.fromEntries(fields);
  if(action==='teamGroup'||action==='urgentTask')data.members=Array.from(form.querySelectorAll('[name=members]:checked'),el=>el.value);
  if(action==='editProject'||action==='campaigns'){
@@ -1822,14 +1855,14 @@ app.addEventListener('submit',async event=>{
  const isProof=action==='submitEngagement'||action==='editEngagement';
  const isSubmission=isProof||['submit','submitBatch','submitProject','editLink'].includes(action);
  pending=true;
- const button=form.querySelector('button[type="submit"]');
+ const button=event.submitter||form.querySelector('button[type="submit"]');
  const buttonLabel=button.textContent;
  button.disabled=true;
  message('');
  try {
   let payload=data;
   if(isProof){
-   const file=form.elements.screenshotFile.files[0];
+   const file=form.elements.screenshotFile?.files[0];
    if(file){
     if(file.size>2*1024*1024)throw new Error('Screenshot must be 2 MB or smaller.');
     button.textContent='Uploading screenshot…';
@@ -1851,12 +1884,13 @@ app.addEventListener('submit',async event=>{
    const task=state?.engagementTasks.find(t=>t.campaign===Number(data.campaign)&&t.task_key===result.taskKey);
    if(project){
     project.open=true;
-    const focusTarget=task?'[data-edit-task="'+task.id+'"]':'[data-edit-task]';
+    const focusTarget=task?'[data-edit-task="'+task.id+'"], [data-delete-task="'+task.id+'"]':'[data-edit-task]';
     (project.querySelector(focusTarget)||project.querySelector('summary')).focus();
    }
   }
   if(action==='deleteMember'){message('Member permanently deleted.');return;}
   if(action==='memberAccess'){message(data.active?'Team access restored.':'Team access revoked.');return;}
+  if(action==='changeTaskState'){message(data.to==='Active'?'Task resumed.':data.to==='Paused'?'Task paused. The deadline is unchanged.':'Task stopped.');return;}
   if(action==='deleteEngagementTask'){message('Task deleted.');return;}
   if(isSubmission){
    showSubmissionResult({proof:result.proof,count:data.rows?.length});

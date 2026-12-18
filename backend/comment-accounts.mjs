@@ -39,6 +39,9 @@ export async function commentOptions(db,member){
 }
 
 export function commentIdentity(task,username,prior=null){
+ if(task.submission_mode==='link_only'&&task.portal!=='Instagram'){
+  return {username:prior?.username??null,key:prior?.account_key??null};
+ }
  // Only a requested correction may move a proof to another saved account.
  if(prior?.account_key&&!(prior.status==='Changes requested'&&task.portal==='Instagram'&&username!==undefined&&username!==prior.username)){
   if(username!==undefined&&username!==prior.username)fail('The username on an existing comment cannot be changed.',409);
@@ -49,7 +52,7 @@ export function commentIdentity(task,username,prior=null){
  const account=JSON.parse(task.social_accounts||'[]').find(a=>a.platform===task.portal&&a.username===username);
  if(!account)fail('Choose a saved '+task.portal+' username from your profile.',403);
  const used=Number(task.comments_used);
- if(used>=task.comments_per_id)fail(account.username+' has already made '+used+' comment'+(used===1?'':'s')+' on this task. Choose another username.',409);
+ if(task.portal==='Instagram'&&used>=task.comments_per_id)fail(account.username+' has already made '+used+' comment'+(used===1?'':'s')+' on this task. Choose another username.',409);
  return {username:account.username,key};
 }
 

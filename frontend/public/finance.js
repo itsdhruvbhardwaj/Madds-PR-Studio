@@ -1,4 +1,4 @@
-let projectId='';
+let projectId='',selectedDay='';
 
 export async function mountFinance(root,state,{request,escape,dateField,displayDate,salaryMoney,login,flash}){
  const money=paise=>escape(salaryMoney(paise/100));
@@ -11,6 +11,8 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
  root.innerHTML=`<section class="panel finance-controls">
   <div class="finance-toolbar">
    <label>Project<select id="finance-project">${projects.map(project=>`<option value="${project.id}">${escape(project.title)}</option>`).join('')}</select></label>
+   <label>Expense view<select id="finance-view"><option value="overall">Overall expenses</option><option value="daily">Day-wise expenses</option></select></label>
+   <label id="finance-date-label">Date (IST)<input type="date" id="finance-date" max="${state.today}" required></label>
    <div class="finance-actions">
     <button type="button" class="secondary" data-entry="receipt">+ Client payment</button>
     <button type="button" class="secondary" data-entry="expense">+ Expense</button>
@@ -25,11 +27,32 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
  const notice=root.querySelector('.finance-notice');
  const body=root.querySelector('.finance-body');
  picker.value=projectId;
+ const view=root.querySelector('#finance-view');
+ const date=root.querySelector('#finance-date');
+ view.value=selectedDay?'daily':'overall';
+ date.value=selectedDay||state.today;
+ function showDate(){
+  root.querySelector('#finance-date-label').hidden=view.value!=='daily';
+ }
+ showDate();
+ view.onchange=()=>{
+  selectedDay=view.value==='daily'?date.value:'';
+  showDate();
+  notice.textContent='';
+  load();
+ };
+ date.onchange=()=>{
+  if(!date.value||!date.validity.valid){date.value=selectedDay;return}
+  selectedDay=date.value;
+  notice.textContent='';
+  load();
+ };
  let busy=false;
  function lock(value){
   busy=value;
   picker.disabled=value||!!editor.firstElementChild;
   for(const button of root.querySelectorAll('[data-entry], [data-void]'))button.disabled=picker.disabled;
+  date.disabled=view.disabled=picker.disabled;
   editor.inert=value;
  }
  function closeEditor(){
@@ -40,7 +63,7 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
   const metric=(label,value,detail,accent='')=>`<div class="finance-metric ${accent}"><span>${label}</span>
    <strong>${money(value)}</strong><small>${detail}</small></div>`;
   const costRows=costs.map(row=>`<tr><th scope="row">${escape(row.name)}</th>
-   <td>${row.links}</td><td>${row.proofs}</td><td>${money(row.earned)}</td><td>${money(row.paid)}</td><td>${money(row.earned-row.paid)}</td></tr>`).join('');
+   <td>${row.links}</td><td>${row.proofs}</td><td>${money(row.earned)}</td></tr>`).join('');
   const history=entries.map(entry=>{
    const receipt=entry.kind==='receipt';
    return `<li class="finance-item${entry.voided_on?' voided':''}">
@@ -54,19 +77,19 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
   }).join('');
   body.innerHTML=`<section class="panel finance-metrics" aria-label="Project balances">
     ${metric('Received',received,'Client payments')}
-    ${metric('Spent',spent,money(paid)+' team pay + '+money(expenses)+' expenses')}
-    ${metric('Team pay due',owed,'Approved work still unpaid')}
-    ${metric('After all costs',remaining,'Cash balance '+money(cash),remaining<0?'finance-negative':'finance-balance')}
+    ${selectedDay?metric('Expenses',expenses,'Outside team pay'):metric('Spent',spent,money(paid)+' team pay + '+money(expenses)+' expenses')}
+    ${selectedDay?metric('Team costs',earned,'Approved work submitted this day'):metric('Team pay due',owed,'Approved work still unpaid')}
+    ${metric('After all costs',remaining,selectedDay?'Net for '+displayDate(selectedDay):'Cash balance '+money(cash),remaining<0?'finance-negative':'finance-balance')}
    </section>
    <section class="panel finance-team">
     <div class="finance-heading"><h2>Team costs</h2><strong>${money(earned)}</strong></div>
-    <p>Approved work counts at the rate earned. Marking a salary claim paid moves that amount from due to spent.</p>
+    <p>${selectedDay?'Approved work submitted on '+displayDate(selectedDay)+' (IST).':'Approved work across all submission dates.'}</p>
     ${costRows?`<div class="table-scroll"><table class="workspace-table">
-     <thead><tr><th>Member</th><th>Links</th><th>Task proofs</th><th>Earned</th><th>Paid</th><th>Due</th></tr></thead>
-     <tbody>${costRows}</tbody></table></div>`:'<p>No approved work yet.</p>'}
+     <thead><tr><th>Member</th><th>Links</th><th>Task proofs</th><th>Earned</th></tr></thead>
+     <tbody>${costRows}</tbody></table></div>`:'<p>No approved work for this period.</p>'}
    </section>
    <section class="panel finance-ledger"><h2>Payments and expenses</h2>
-    ${history?`<ul>${history}</ul>`:'<p>No payments or expenses recorded for this project.</p>'}
+    ${history?`<ul>${history}</ul>`:'<p>No payments or expenses recorded for this period.</p>'}
    </section>`;
   for(const button of body.querySelectorAll('[data-void]')){
    button.onclick=()=>{
@@ -83,7 +106,7 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
   lock(true);
   body.textContent='Loading balances...';
   try{
-   const data=await request('finance?project='+picker.value);
+   const data=await request('finance?project='+picker.value+(selectedDay?'&day='+selectedDay:''));
    if(root.isConnected)render(data);
   }catch(error){
    if(error.status===401)return login();
@@ -114,7 +137,7 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
    ${receipt?'':'<p>Enter costs outside team pay. Approved submissions are already counted.</p>'}
    <div class="finance-fields">
     <label>Amount (₹)<input name="amount" type="number" inputmode="decimal" min="0.01" max="9999999999.99" step="0.01" placeholder="0.00" required></label>
-    ${dateField('Date',{name:'postedOn',value:state.today,max:state.today})}
+    ${dateField('Date',{name:'postedOn',value:selectedDay||state.today,max:state.today})}
     <label>${receipt?'Note (optional)':'Expense description'}<input type="text" name="note" maxlength="200" ${receipt?'':'required'}></label>
    </div>
    <div class="finance-actions">

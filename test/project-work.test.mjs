@@ -397,12 +397,15 @@ test('urgent posts and existing link-only posts require account and screenshot f
  await call(1,'urgentTask',draft);
  const {engagementTasks}=await call(2,'state');
  assert.equal(engagementTasks[0].instructions,draft.instructions);
- assert.equal(engagementTasks[0].comments_per_id,3);
+ assert.equal(engagementTasks[0].submission_limit,6);
  const proof={task:engagementTasks[0].id,username:'@Video',screenshot:await screenshot('@Video','Thank you for sharing!',true,'webp')};
  await call(2,'submitEngagement',proof,403);
  await call(2,'saveProfile',{mobile:'',accounts:[{platform:'YouTube',username:'@Video'}]});
  await call(2,'submitEngagement',proof);
  assert.equal((await call(2,'state')).engagementSubmissions[0].comment_text,null);
+ // Same saved account can use every member slot regardless of the old username cap.
+ for(let i=1;i<6;i++)await call(2,'submitEngagement',proof);
+ await call(2,'submitEngagement',proof,409);
  db.exec(`INSERT INTO engagement_tasks(id,campaign,member,task_key,portal,title,target_url,due,submission_mode,submission_limit)
   VALUES (40,10,2,'old','YouTube','Video','https://youtu.be/example','2099-03-10','link',5);
   INSERT INTO engagement_submissions(id,task,format,evidence,evidence_hash) VALUES(45,40,'link','https://youtu.be/example?lc=1','hash');`);
@@ -410,9 +413,9 @@ test('urgent posts and existing link-only posts require account and screenshot f
  await call(2,'submitEngagement',old,400);
  await call(2,'submitEngagement',{task:40,username:'@Video',screenshot:proof.screenshot},400);
  await call(2,'submitEngagement',{...old,screenshot:proof.screenshot});
- await call(2,'editEngagement',{submission:45,username:'@Video',screenshot:proof.screenshot},409);
+ await call(2,'editEngagement',{submission:45,username:'@Video',screenshot:proof.screenshot});
  const work=(await call(2,'state')).engagementSubmissions.filter(item=>item.task===40);
- assert.deepEqual(work.map(item=>item.format),['both','link']);
+ assert.deepEqual(work.map(item=>item.format),['both','both']);
  assert.equal(work[1].evidence,'https://youtu.be/example?lc=1');
  // The disabled proof selector is omitted from urgent Instagram form submissions.
  const {submissionMode,...urgent}=draft;
@@ -626,4 +629,93 @@ test('review responses reflect committed decisions and simultaneous approvals pa
   assert.deepEqual(result.review,{id:1,task:1,status:'Approved',feedback:'',taskStatus:action==='review'?'Approved':'Submitted'});
  }
  assert.equal(db.prepare('SELECT SUM(approved) AS n FROM salary_months WHERE member=2').get().n,2);
+});
+
+test('link-only post tasks accept a platform URL without screenshot and allow corrections',async t=>{
+ const {db,today,call}=await setup(t);
+ const draft={campaign:10,title:'Link proof',portal:'Instagram',targetUrl:'https://instagram.com/p/test/',
+  startDate:today,endDate:today,submissionMode:'link_only',submissionLimit:1,commentsPerId:1,members:[2]};
+ const {taskKey}=await call(1,'engagementTask',draft);
+ const task=db.prepare('SELECT id FROM engagement_tasks WHERE task_key=?').get(taskKey).id;
+ await call(2,'saveProfile',{mobile:'',accounts:[{platform:'Instagram',username:'demo'}]});
+ const proof={task,username:'demo'};
+ for(const link of ['', 'http://instagram.com/p/test/', 'https://example.com/test'])
+  await call(2,'submitEngagement',{...proof,link},400);
+ const link='https://instagram.com/p/test/c/123/';
+ const {proof:saved}=await call(2,'submitEngagement',{...proof,link});
+ assert.equal(saved.format,'link');
+ assert.equal(saved.evidence,link);
+ const submission=saved.id;
+ await call(1,'editEngagementTask',{...draft,taskKey,submissionMode:'screenshot'},409);
+ await call(1,'reviewEngagement',{submission,status:'Changes requested',feedback:'Update link'});
+ const corrected='https://instagram.com/p/test/c/456/';
+ await call(2,'editEngagement',{submission,link:corrected});
+ assert.equal((await call(1,'state')).engagementSubmissions.find(s=>s.id===submission).evidence,corrected);
+ await call(1,'reviewEngagement',{submission,status:'Approved'});
+});
+
+test('X link-only proof works without a profile username and respects the member limit',async t=>{
+ const {db,today,call}=await setup(t);
+ const {taskKey}=await call(1,'engagementTask',{campaign:10,title:'Reply',portal:'X / Twitter',
+  targetUrl:'https://x.com/example/status/123',startDate:today,endDate:today,submissionMode:'link_only',submissionLimit:1,members:[2]});
+ const task=db.prepare('SELECT id FROM engagement_tasks WHERE task_key=?').get(taskKey).id;
+ await call(2,'submitEngagement',{task,link:'https://youtube.com/watch?v=123'},400);
+ const link='https://x.com/demo/status/456';
+ const {proof}=await call(2,'submitEngagement',{task,link});
+ assert.equal(proof.username,null);
+ assert.equal(proof.evidence,link);
+ await call(2,'submitEngagement',{task,link},409);
+ await call(1,'reviewEngagement',{submission:proof.id,status:'Changes requested',feedback:'Correct the URL'});
+ const corrected='https://twitter.com/demo/status/789';
+ const result=await call(2,'editEngagement',{submission:proof.id,link:corrected});
+ assert.equal(result.proof.evidence,corrected);
+});
+
+test('Finance filters member earnings at IST midnight and transactions by posting date',async t=>{
+ const {db,call}=await setup(t);
+ db.exec(`INSERT INTO tasks(id,campaign,member,portal,title,due) VALUES(1,10,2,'Medium','Blog','2025-05-03');
+ INSERT INTO submissions(task,link,canonical,summary,status,created) VALUES
+ (1,'a','a','','Approved','2025-05-01 18:29:59'),(1,'b','b','','Approved','2025-05-01 18:30:00');
+ INSERT INTO engagement_tasks(id,campaign,member,task_key,portal,title,target_url,due)
+ VALUES(40,10,2,'example','YouTube','Video','https://youtu.be/example','2025-05-03');
+ INSERT INTO engagement_submissions(task,format,evidence,evidence_hash,status,created,awarded_paise) VALUES
+ (40,'link','one','a','Approved','2025-05-02 18:29:59',300),
+ (40,'link','two','b','Approved','2025-05-02 18:30:00',500);`);
+ for(const postedOn of ['2025-05-01','2025-05-02'])await call(1,'recordTransaction',{campaign:10,entryId:randomUUID(),kind:'expense',note:'Design',amount:'10',postedOn});
+ const daily=await call(1,'finance?project=10&day=2025-05-02');
+ assert.deepEqual([daily.costs[0].links,daily.costs[0].proofs,daily.earned,daily.expenses,daily.remaining],[1,1,550,1000,-1550]);
+ assert.equal(daily.entries.length,1);
+ assert.equal((await call(1,'finance?project=10')).earned,1300);
+ assert.equal((await call(1,'finance?project=10&day=2025-05-04')).costs.length,0);
+ await call(1,'finance?project=10&day=2025-02-30',undefined,400);
+});
+
+test('post controls pause, resume and permanently stop all assignments while preserving reviews',async t=>{
+ const {today,call}=await setup(t);
+ const draft={campaign:10,title:'Reply',portal:'X / Twitter',targetUrl:'https://x.com/example/status/123',
+  startDate:today,endDate:today,submissionMode:'link_only',submissionLimit:2,members:[2,3]};
+ const {taskKey}=await call(1,'engagementTask',draft);
+ const tasks=async member=>(await call(member,'state')).engagementTasks.filter(t=>t.task_key===taskKey);
+ const [first]=await tasks(2),[second]=await tasks(3);
+ const link='https://x.com/demo/status/555';
+ const {proof}=await call(2,'submitEngagement',{task:first.id,link});
+ const pause={campaign:10,taskKey,from:'Active',to:'Paused'};
+ await call(2,'changeTaskState',pause,403);
+ await call(1,'changeTaskState',pause);
+ await call(1,'changeTaskState',pause,409);
+ assert.equal((await tasks(2)).length,0);
+ assert.equal((await tasks(3)).length,0);
+ assert.deepEqual((await tasks(1)).map(t=>t.task_state),['Paused','Paused']);
+ await call(3,'submitEngagement',{task:second.id,link},409);
+ await call(2,'editEngagement',{submission:proof.id,link},409);
+ await call(1,'changeTaskState',{...pause,from:'Paused',to:'Active'});
+ assert.equal((await tasks(2))[0].id,first.id);
+ await call(3,'submitEngagement',{task:second.id,link});
+ await call(1,'changeTaskState',{...pause,to:'Stopped'});
+ await call(1,'changeTaskState',{...pause,from:'Stopped',to:'Active'},400);
+ await call(1,'editEngagementTask',{...draft,taskKey},409);
+ await call(2,'submitEngagement',{task:first.id,link},409);
+ await call(1,'reviewEngagement',{submission:proof.id,status:'Approved'});
+ assert.equal((await call(2,'state')).engagementSubmissions.find(p=>p.id===proof.id).status,'Approved');
+ assert.equal((await call(1,'finance?project=10')).earned,250);
 });

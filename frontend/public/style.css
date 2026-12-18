@@ -208,7 +208,11 @@ tr[data-staff][hidden],.platform-picker[hidden],.platform-picker label[hidden] {
 .project-post-tasks strong,.project-post-tasks small{display:block;overflow-wrap:anywhere}
 .project-post-tasks small,.task-assignment-info{color:var(--muted);font-size:.85rem;line-height:1.5}
 body.team-theme .post-task-actions button.secondary{min-height:2.75rem;white-space:nowrap;box-shadow:none}
-.post-task-actions{display:flex;gap:.5rem}
+.post-task-actions{display:flex;gap:.5rem;flex-wrap:wrap;justify-content:flex-end}
+.post-task-actions form.task-state-controls{display:contents}
+body.team-theme .post-task-actions .task-state-controls button[value="Stopped"]{color:var(--rose);background:transparent}
+@media (max-width:1350px){.post-task-actions{max-width:16rem}.post-task-actions button{flex:1 1 45%}}
+@media (max-width:760px){.post-task-actions{max-width:none}}
 body.team-theme .post-task-actions button[data-delete-task],body.team-theme .task-delete-dialog button.confirm-delete{
  color:var(--rose);background:transparent;border-color:var(--line);box-shadow:none
 }
@@ -930,7 +934,7 @@ html[data-theme=dark] body.team-theme .engagement-task :is(.history-count,.submi
 .finance-toolbar,.finance-heading{justify-content:space-between}
 .finance-toolbar{align-items:flex-end;gap:1rem}
 .finance-toolbar label{flex:1;max-width:32rem}
-.finance-toolbar select{width:100%}
+.finance-toolbar select,.finance-toolbar input{width:100%;min-width:0}.finance-toolbar label{min-width:min(100%,10rem)}.finance-toolbar label[hidden]{display:none}
 .finance-notice:empty{display:none}
 .finance-controls .finance-notice{margin:.85rem 0 0;font-weight:600}
 #project-finance .finance-editor form{max-width:none;display:grid;gap:.85rem;margin:1rem 0 0;padding:1rem 0 0;border-top:1px solid var(--line)}
@@ -976,8 +980,6 @@ html[data-theme=dark] body.team-theme .engagement-task :is(.history-count,.submi
  .finance-team tbody td:nth-child(2)::before{content:"Links"}
  .finance-team tbody td:nth-child(3)::before{content:"Task proofs"}
  .finance-team tbody td:nth-child(4)::before{content:"Earned"}
- .finance-team tbody td:nth-child(5)::before{content:"Paid"}
- .finance-team tbody td:nth-child(6)::before{content:"Due"}
 }
 
 /* Keep access changes visually distinct from general directory actions. */
