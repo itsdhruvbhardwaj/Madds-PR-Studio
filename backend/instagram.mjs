@@ -58,17 +58,15 @@ export async function instagram(db,fetcher=fetch,env=process.env){
   if(!response.access_token||!(response.expires_in>0))fail('Instagram did not return a renewable token.',502);
   return Date.now()+Number(response.expires_in)*1000;
  }
- async function authorize(email,{campaign,action,handle,state,code}){
+ async function authorize(email,{action,handle,state,code}){
   if(!ready)fail('Instagram setup is incomplete. Configure the Instagram app credentials, redirect URI and token key on the backend.',503);
-  if(campaign!==null&&(!Number.isSafeInteger(campaign)||campaign<=0))fail('Select a project.');
   if(action==='instagramStart'){
    handle=String(handle||'').trim().replace(/^@/,'').toLowerCase();
    if(!/^[a-z0-9._]{1,30}$/.test(handle))fail('Enter the Instagram username to connect.');
    state=randomBytes(32).toString('hex');
    await transaction(async()=>{
-    if(campaign!==null&&!await get('SELECT id FROM client_projects WHERE id=?',campaign))fail('Unknown project.');
-    await run('DELETE FROM ig_pending WHERE expires<=? OR (COALESCE(campaign,0)=? AND handle=?)',Date.now(),campaign??0,handle);
-    await run('INSERT INTO ig_pending VALUES(?,?,?,?,?)',state,campaign,email,handle,Date.now()+600000);
+    await run('DELETE FROM ig_pending WHERE expires<=? OR (campaign IS NULL AND handle=?)',Date.now(),handle);
+    await run('INSERT INTO ig_pending VALUES(?,?,?,?,?)',state,null,email,handle,Date.now()+600000);
    });
    if(config){
     const params=new URLSearchParams({client_id,redirect_uri,state,response_type:'code',config_id:config});
@@ -79,7 +77,7 @@ export async function instagram(db,fetcher=fetch,env=process.env){
    return {url:'https://www.instagram.com/oauth/authorize?'+params,state};
   }
   if(action!=='instagramFinish'||typeof code!=='string'||!code||code.length>5000||typeof state!=='string')fail('Invalid Instagram callback.');
-  const pending=await transaction(()=>get('DELETE FROM ig_pending WHERE state=? AND COALESCE(campaign,0)=? AND email=? AND expires>? RETURNING handle',state,campaign??0,email,Date.now()));
+  const pending=await transaction(()=>get('DELETE FROM ig_pending WHERE state=? AND campaign IS NULL AND email=? AND expires>? RETURNING handle',state,email,Date.now()));
   if(!pending)fail('Instagram authorization expired or already used. Connect again.');
   handle=pending.handle;
   if(config){
@@ -94,7 +92,7 @@ export async function instagram(db,fetcher=fetch,env=process.env){
     const me=data?.find(a=>a.username?.toLowerCase()===handle);
     if(me){
      const expires=result.expires_in?lifetime(result):Number.MAX_SAFE_INTEGER;
-     return saveConnection(campaign,handle,me,result.access_token,expires,true);
+     return saveConnection(handle,me,result.access_token,expires,true);
     }
     if(!paging?.next||!paging.cursors?.after)break;
     params.set('after',paging.cursors.after);
@@ -110,39 +108,33 @@ export async function instagram(db,fetcher=fetch,env=process.env){
   const expires=lifetime(long);
   const me=await request('https://graph.instagram.com/'+(env.IG_VERSION||'v24.0')+'/me?fields=id,username',{
    headers:{Authorization:'Bearer '+long.access_token}});
-  return saveConnection(campaign,handle,me,long.access_token,expires,false);
+  return saveConnection(handle,me,long.access_token,expires,false);
  }
- async function saveConnection(campaign,handle,me,token,expires,unified){
+ async function saveConnection(handle,me,token,expires,unified){
   if(me.username?.toLowerCase()!==handle||!/^\d+$/.test(me.id))fail('The authorized Instagram account does not match @'+handle+'.');
   const prefix=unified?'meta:':'';
-  const secret=prefix+encrypt(token,prefix+campaign+':'+handle+':'+me.id);
+  const secret=prefix+encrypt(token,prefix+'null:'+handle+':'+me.id);
   await transaction(async()=>{
    const previous=await get('SELECT account_id FROM ig_library WHERE handle=?',handle);
    if(previous?.account_id&&previous.account_id!==String(me.id))fail('This handle belongs to a different connected account.');
    await run(`INSERT INTO ig_library VALUES(?,?,?,?,?) ON CONFLICT(handle)
     DO UPDATE SET account_id=excluded.account_id,secret=excluded.secret,expires=excluded.expires,aad_campaign=excluded.aad_campaign`,
-    handle,String(me.id),secret,expires,campaign);
-   if(campaign===null)return;
-   await run('INSERT INTO ig_assignments VALUES(?,?) ON CONFLICT DO NOTHING',campaign,handle);
-   await run(`INSERT INTO report_pages VALUES(?,?,1,'Queued',NULL) ON CONFLICT(campaign,handle)
-    DO UPDATE SET enabled=1,status='Queued',checked=NULL`,campaign,handle);
+    handle,String(me.id),secret,expires,null);
   });
-  return {campaign,handle};
+  return {handle};
  }
- async function credentials(campaign,handle){
-  const legacy=await get('SELECT * FROM ig_connections WHERE campaign=? AND handle=?',campaign,handle);
-  const row=legacy||await get('SELECT l.* FROM ig_library l JOIN ig_assignments a USING(handle) WHERE a.campaign=? AND a.handle=?',campaign,handle);
+ async function credentials(handle){
+  const row=await get('SELECT * FROM ig_library WHERE handle=?',handle);
   if(!row||Number(row.expires)<=Date.now())fail('Reconnect Instagram.');
   const unified=row.secret.startsWith('meta:');
   const prefix=unified?'meta:':'';
-  const aad=prefix+(legacy?campaign:row.aad_campaign)+':'+handle+':'+row.account_id;
+  const aad=prefix+row.aad_campaign+':'+handle+':'+row.account_id;
   let token=decrypt(row.secret.slice(prefix.length),aad);
   if(!unified&&Number(row.expires)<Date.now()+10*day){
    const next=await request('https://graph.instagram.com/refresh_access_token?'+new URLSearchParams({grant_type:'ig_refresh_token',access_token:token}));
    const expires=lifetime(next);
    token=next.access_token;
-   if(legacy)await run('UPDATE ig_connections SET secret=?,expires=? WHERE campaign=? AND handle=? AND secret=?',encrypt(token,aad),expires,campaign,handle,row.secret);
-   else await run('UPDATE ig_library SET secret=?,expires=? WHERE handle=? AND secret=?',encrypt(token,aad),expires,handle,row.secret);
+   await run('UPDATE ig_library SET secret=?,expires=? WHERE handle=? AND secret=?',encrypt(token,aad),expires,handle,row.secret);
   }
   return {handle,token,unified,accountId:row.account_id};
  }

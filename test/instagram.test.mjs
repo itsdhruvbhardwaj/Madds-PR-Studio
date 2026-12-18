@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {randomBytes} from 'node:crypto';
 import {clientReports,dayAt} from '../backend/client.mjs';
 
-test('Instagram OAuth binds admin, project and username, renews encrypted tokens and disconnects',async t=>{
+test('Instagram OAuth binds admin and username, renews encrypted tokens and disconnects',async t=>{
  const db=new DatabaseSync(':memory:');
  t.after(()=>db.close());
  const adapter={exec:s=>db.exec(s),transaction:fn=>fn()};
@@ -31,47 +31,29 @@ test('Instagram OAuth binds admin, project and username, renews encrypted tokens
   throw Error('Unexpected request');
  };
  const {admin,instagramAction,refresh}=await clientReports(adapter,[],mock,env);
- const {campaign}=await admin({action:'create',client:'Client',title:'Demo',start_date:dayAt(-7),end_date:dayAt()});
  const email='admin@example.com';
- const start=handle=>instagramAction(email,{action:'instagramStart',campaign,handle});
- const finish=(state,actor=email,id=campaign)=>instagramAction(actor,{action:'instagramFinish',state,code:'valid',campaign:id});
+ const start=handle=>instagramAction(email,{action:'instagramStart',handle});
+ const finish=(state,actor=email)=>instagramAction(actor,{action:'instagramFinish',state,code:'valid'});
  await assert.rejects(finish((await start('wrong')).state),/does not match/);
  const {url,state}=await start('@fanpage');
  assert.equal(new URL(url).searchParams.get('redirect_uri'),env.IG_REDIRECT_URI);
  assert.ok(!url.includes(env.IG_APP_SECRET));
  await assert.rejects(finish(state,'other@example.com'),/expired/);
- await assert.rejects(finish(state,email,2),/expired/);
  await finish(state);
  await assert.rejects(finish(state),/already used/);
  await refresh();
  assert.ok(renewed);
- const result=await admin({action:'list',campaign});
+ const result=await admin({action:'list'});
  assert.equal(result.rows.length,7);
  assert.equal(result.links[0].status,'Synced');
  assert.ok(!JSON.stringify(result).includes('renewed-token'));
  assert.ok(!adapter.get('SELECT secret FROM ig_library').secret.includes('renewed-token'));
- // Simulate the pre-library schema and verify that migration preserves the encryption context.
- db.exec(`INSERT INTO ig_connections SELECT aad_campaign,handle,account_id,secret,expires FROM ig_library;
-  DELETE FROM ig_assignments; DELETE FROM ig_library;`);
  const migrated=await clientReports(adapter,[],mock,env);
  await migrated.refresh();
- assert.equal((await migrated.admin({action:'list',campaign})).links[0].status,'Synced');
- await admin({action:'disconnect',campaign,handle:'fanpage'});
- assert.equal(adapter.get('SELECT count(*) AS n FROM ig_assignments').n,0);
- const global=await instagramAction(email,{action:'instagramStart',campaign:null,handle:'fanpage'});
- await assert.rejects(finish(global.state),/expired/);
- await finish(global.state,email,null);
- const saved=await admin({action:'library'});
- assert.deepEqual(saved.library[0].projects,[]);
- assert.ok(!JSON.stringify(saved).includes('secret'));
- const second=await admin({action:'create',client:'B',title:'Other',start_date:dayAt(),end_date:dayAt()});
- for(const id of [campaign,second.campaign])await admin({action:'assignPage',campaign:id,handle:'fanpage'});
- assert.equal((await admin({action:'library'})).library[0].projects.length,2);
- await admin({action:'disconnect',campaign,handle:'fanpage'});
- await refresh();
- assert.equal((await admin({action:'list',campaign:second.campaign})).rows.length,1);
- assert.deepEqual((await admin({action:'library'})).library[0].projects,[second.campaign]);
- await assert.rejects(instagramAction(email,{action:'instagramSync',campaign,handle:'fanpage'}),/Connect/);
+ assert.equal((await migrated.admin({action:'list'})).links[0].status,'Synced');
+ await admin({action:'removeGlobal',handle:'fanpage'});
+ assert.equal((await admin({action:'list'})).links.length,0);
+ await assert.rejects(instagramAction(email,{action:'instagramSync',handle:'fanpage'}),/Connect/);
 });
 test('Unified Login selects only the requested asset and syncs via Facebook Graph',async t=>{
  const db=new DatabaseSync(':memory:');
@@ -95,9 +77,8 @@ test('Unified Login selects only the requested asset and syncs via Facebook Grap
   throw Error('Unexpected request');
  };
  const {admin,instagramAction,refresh}=await clientReports(adapter,[],mock,env);
- const {campaign}=await admin({action:'create',client:'Client',title:'Demo',start_date:dayAt(-7),end_date:dayAt()});
  async function connect(handle){
-  const call=data=>instagramAction('admin@example.com',{campaign,...data});
+  const call=data=>instagramAction('admin@example.com',data);
   const {url,state}=await call({action:'instagramStart',handle});
   assert.equal(new URL(url).searchParams.get('config_id'),'987');
   assert.equal(new URL(url).hostname,'www.facebook.com');
@@ -106,7 +87,7 @@ test('Unified Login selects only the requested asset and syncs via Facebook Grap
  await assert.rejects(connect('wrong'),/did not share/);
  await connect('fanpage');
  await refresh();
- const result=await admin({action:'list',campaign});
+ const result=await admin({action:'list'});
  assert.equal(result.links.length,1);
  assert.equal(result.links[0].status,'Synced');
  assert.equal(result.rows.length,7);
@@ -131,16 +112,15 @@ test('partial insights keep snapshots, missing metrics, actual zeros and earlier
   if(mode==='blocked'||metric.includes(','))return Response.json({error:{code:mode==='blocked'?10:100,message:'private'}},{status:400});
   return Response.json({data:metric==='likes'?[]:[{name:metric,total_value:{value:metric==='views'?14:0}}]});
  };
- const accounts=[];
+ const accounts=[{handle:'fan',token:'secret'}];
  const {admin,refresh}=await clientReports(adapter,accounts,mock);
- const {campaign}=await admin({action:'create',client:'Client',title:'Demo',start_date:dayAt(),end_date:dayAt()});
- accounts.push({campaign,handle:'fan',token:'secret'});
- assert.equal(adapter.get("SELECT views FROM report_daily WHERE handle='old'").views,2);
- const current=()=>adapter.get("SELECT * FROM report_daily WHERE handle='fan'");
+
+ assert.equal(adapter.get("SELECT views FROM page_daily WHERE handle='old'").views,2);
+ const current=()=>adapter.get("SELECT * FROM page_daily WHERE handle='fan' ORDER BY day DESC LIMIT 1");
  await refresh();
  assert.equal(current().followers,50);
  assert.equal(current().views,null);
- const status=(await admin({action:'list',campaign})).links[0].status;
+ const status=(await admin({action:'list'})).links[0].status;
  assert.match(status,/Meta error 10/);
  assert.ok(!status.includes('private'));
  mode='split';
