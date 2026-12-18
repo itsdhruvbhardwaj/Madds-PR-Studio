@@ -95,7 +95,7 @@ function showSubmissionResult({proof,count=1,error}={}){
  dialog.setAttribute('aria-labelledby','submission-result-title');
  dialog.setAttribute('aria-describedby','submission-result-description');
  const title=error?'Submission issue':count>1?count+' links submitted successfully':'Task submitted successfully';
- const details=proof?[proof.title,proof.username,'#'+proof.id].filter(Boolean).join(' · '):'';
+ const details=proof?[proof.title,proof.username].filter(Boolean).join(' · '):'';
  const icon=error?'M28 16v15 M28 39v.2':'m16 28 8 8 16-16';
  dialog.innerHTML='<svg aria-hidden="true" width="56" height="56" viewBox="0 0 56 56"><circle cx="28" cy="28" r="28" fill="currentColor" opacity=".14"/><path d="'+icon+'" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>'+
   '<h2 id="submission-result-title">'+title+'</h2>'+
