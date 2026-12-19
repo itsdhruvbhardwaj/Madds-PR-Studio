@@ -21,6 +21,13 @@ export function syncNotificationDevice(send){
 }
 function decodeKey(key){return Uint8Array.from(atob(key.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));}
 function deviceLabel(member){return Number(member.enabled)>0?'Enabled · '+member.enabled+' device'+(Number(member.enabled)===1?'':'s'):member.checked?'Not enabled':'Not checked';}
+const destinationLabels={home:'Home',submissions:'Submissions',task:'Specific task',inbox:'Notification inbox'};
+function notificationAction(item){
+ if(item.post_task||item.link_task||item.destination==='task')return 'Open task';
+ if(item.destination==='home')return 'Open home';
+ if(item.destination==='submissions')return 'Open submissions';
+ return item.read_at?'View':'Read';
+}
 
 export async function mountMemberNotifications(root,{send,escape,onOpen,onUnread}){
  const refresh=async()=>{
@@ -29,7 +36,7 @@ export async function mountMemberNotifications(root,{send,escape,onOpen,onUnread
   onUnread(data.unread);
   const enabled=await syncNotificationDevice(send).catch(()=>false);
   if(!root.isConnected)return;
-  root.innerHTML=`<section class="panel notification-panel"><div class="notification-toolbar"><div><h2>Device notifications</h2><p class="muted">${enabled?'Enabled on this device':!supported()?'Web push is unavailable here. On iPhone, install the web app from Safari.':Notification.permission==='denied'?'Blocked by browser settings':'Enable to receive new tasks and announcements.'}</p></div>${supported()?`<button type="button" data-push-toggle ${Notification.permission==='denied'?'disabled':''}>${enabled?'Disable':'Enable'} notifications</button>`:''}</div><p role="status" data-notification-status></p></section><section class="panel notification-panel"><div class="notification-toolbar"><h2>Inbox (${data.unread} unread)</h2><button type="button" class="secondary" data-notification-refresh>Refresh</button></div>${data.items.length?data.items.map(item=>`<article class="notification-entry ${item.read_at?'':'is-unread'}"><div><strong>${escape(item.title)}</strong><p>${escape(item.message)}</p><small>${date(item.created)}${item.read_at?'':' · Unread'}</small></div><button type="button" class="secondary" data-notification-id="${escape(item.id)}">${item.post_task||item.link_task?'Open task':item.read_at?'View':'Read'}</button></article>`).join(''):'<p class="muted">No notifications yet.</p>'}</section>`;
+  root.innerHTML=`<section class="panel notification-panel"><div class="notification-toolbar"><div><h2>Device notifications</h2><p class="muted">${enabled?'Enabled on this device':!supported()?'Web push is unavailable here. On iPhone, install the web app from Safari.':Notification.permission==='denied'?'Blocked by browser settings':'Enable to receive new tasks and announcements.'}</p></div>${supported()?`<button type="button" data-push-toggle ${Notification.permission==='denied'?'disabled':''}>${enabled?'Disable':'Enable'} notifications</button>`:''}</div><p role="status" data-notification-status></p></section><section class="panel notification-panel"><div class="notification-toolbar"><h2>Inbox (${data.unread} unread)</h2><button type="button" class="secondary" data-notification-refresh>Refresh</button></div>${data.items.length?data.items.map(item=>`<article class="notification-entry ${item.read_at?'':'is-unread'}"><div><strong>${escape(item.title)}</strong><p>${escape(item.message)}</p><small>${date(item.created)}${item.read_at?'':' · Unread'}</small></div><button type="button" class="secondary" data-notification-id="${escape(item.id)}">${notificationAction(item)}</button></article>`).join(''):'<p class="muted">No notifications yet.</p>'}</section>`;
   const toggle=root.querySelector('[data-push-toggle]');
   if(toggle)toggle.onclick=async()=>{
    toggle.disabled=true;
@@ -58,83 +65,101 @@ export async function mountMemberNotifications(root,{send,escape,onOpen,onUnread
  try{await refresh()}catch(error){if(root.isConnected)root.textContent=error.message;}
 }
 
-let selectedProject='',selectedTask='';
 function taskOptions(state,project){
  const tasks=new Map();
+ const today=state.today||new Date(Date.now()+19800000).toISOString().slice(0,10);
+ const now=Date.now();
+ const roster=new Set(state.campaigns.find(row=>String(row.id)===project)?.roster||[]);
+ const available=task=>String(task.campaign)===project&&roster.has(task.member)&&task.due>=today&&(!task.expires_at||Date.parse(task.expires_at)>now)&&(!task.urgent_deadline||Date.parse(task.urgent_deadline+':00+05:30')>now);
+ function group(key,task,type,label){
+  if(!tasks.has(key))tasks.set(key,{value:type+':'+task.id,label,members:new Set()});
+  tasks.get(key).members.add(task.member);
+ }
  for(const task of state.engagementTasks||[]){
-  if(String(task.campaign)!==project)continue;
-  const key='post:'+task.task_key;
-  if(!tasks.has(key))tasks.set(key,{value:'post:'+task.id,label:task.title+' · '+task.due});
+  if(!available(task)||task.deleted||task.task_state!=='Active')continue;
+  group('post:'+task.task_key,task,'post',task.title+' · '+task.due);
  }
  for(const task of state.tasks||[]){
-  if(String(task.campaign)!==project||!task.assigned_on)continue;
-  const key=JSON.stringify(['link',task.title,task.portal,task.due]);
-  if(!tasks.has(key))tasks.set(key,{value:'link:'+task.id,label:task.title+' · '+task.portal+' · '+task.due});
+  if(!available(task)||!task.assigned_on)continue;
+  group(JSON.stringify(['link',task.title,task.portal,task.due]),task,'link',task.title+' · '+task.portal+' · '+task.due);
  }
  return [...tasks.values()];
 }
 export async function mountAdminNotifications(root,state,{send,escape}){
- root.innerHTML=`<section class="panel notification-panel"><div class="notification-toolbar"><h2>Send general notification</h2></div><form data-announcement><label>Title<input name="title" required maxlength="100" placeholder="Announcement title"></label><label>Message<textarea name="message" required maxlength="500" rows="3" placeholder="Notification message"></textarea></label><label>Recipients<select name="audience"><option value="all">All active members</option><option value="group">One team</option><option value="members">Selected members</option></select></label><label data-recipient-group hidden>Team<select name="group"><option value="">Choose team</option>${state.teamGroups.map(group=>`<option value="${group.id}">${escape(group.name)}</option>`).join('')}</select></label><div data-recipient-members hidden class="notification-members">${state.members.filter(member=>member.active).map(member=>`<label><input type="checkbox" name="members" value="${member.id}">${escape(member.name)}</label>`).join('')}</div><div class="notification-toolbar"><button type="submit">Send notification</button><span role="status" data-send-status></span></div></form></section><section class="panel notification-panel"><div class="notification-toolbar"><h2>Notification access</h2><button type="button" class="secondary" data-status-refresh>Refresh</button></div><label>Search members<input type="search" data-member-search placeholder="Search by name"></label><div data-devices></div></section><section class="panel notification-panel"><h2>Task opening status</h2><div class="notification-filters"><label>Project<select data-receipt-project><option value="">Select project</option>${state.campaigns.map(project=>`<option value="${project.id}">${escape(project.title)}</option>`).join('')}</select></label><label>Task<select data-receipt-task><option value="">Select task</option></select></label></div><div data-receipts></div></section><section class="panel notification-panel"><h2>Recent announcements</h2><div data-announcements></div></section>`;
+ const projects=state.campaigns.filter(project=>!project.stopped);
+ const projectOptions=projects.map(project=>`<option value="${project.id}">${escape(project.title)}</option>`).join('');
+ root.innerHTML=`<section class="panel notification-panel"><h2>Send general notification</h2><form data-announcement><label>Title<input name="title" required maxlength="100" placeholder="Announcement title"></label><label>Message<textarea name="message" required maxlength="500" rows="3" placeholder="Notification message"></textarea></label><div class="notification-filters"><label>Recipients<select name="audience"><option value="all">All active members</option><option value="group">One team</option><option value="members">Selected members</option></select></label><label>Open on tap<select name="destination"><option value="home">Home (My Projects)</option><option value="submissions">Submissions</option><option value="task">Specific task</option><option value="inbox">Notification inbox</option></select></label></div><label data-recipient-group hidden>Team<select name="group"><option value="">Choose team</option>${state.teamGroups.map(group=>`<option value="${group.id}">${escape(group.name)}</option>`).join('')}</select></label><div data-recipient-members hidden class="notification-members">${state.members.filter(member=>member.active).map(member=>`<label><input type="checkbox" name="members" value="${member.id}">${escape(member.name)}</label>`).join('')}</div><div class="notification-filters" data-destination-fields hidden><label>Project<select name="project"><option value="">Select project</option>${projectOptions}</select></label><label data-destination-task hidden>Task<select name="task"><option value="">Select task</option></select></label></div><p class="muted notification-recipient-count" data-recipient-count role="status"></p><div class="notification-toolbar"><button type="submit">Send notification</button><span role="status" data-send-status></span></div></form></section><section class="panel notification-panel"><div class="notification-toolbar"><h2>Notification access</h2><button type="button" class="secondary" data-status-refresh>Refresh</button></div><label>Search members<input type="search" data-member-search placeholder="Search by name"></label><div data-devices></div></section><section class="panel notification-panel"><h2>Recent announcements</h2><div data-announcements></div></section>`;
  const form=root.querySelector('[data-announcement]'),status=root.querySelector('[data-send-status]');
- let batch=crypto.randomUUID(),data;
- form.oninput=()=>{batch=crypto.randomUUID()};
- form.elements.audience.onchange=()=>{
-  const audience=form.elements.audience.value;
-  root.querySelector('[data-recipient-group]').hidden=audience!=='group';
-  root.querySelector('[data-recipient-members]').hidden=audience!=='members';
- };
- const project=root.querySelector('[data-receipt-project]'),task=root.querySelector('[data-receipt-task]');
- project.value=selectedProject;
- function fillTasks(){
-  const entries=taskOptions(state,project.value);
-  task.innerHTML='<option value="">Select task</option>'+entries.map(row=>`<option value="${row.value}">${escape(row.label)}</option>`).join('');
-  task.value=entries.some(row=>row.value===selectedTask)?selectedTask:'';
+ const {audience,destination,project,task,group}=form.elements;
+ const active=state.members.filter(member=>member.active).map(member=>member.id);
+ let batch=crypto.randomUUID(),data,choices=[];
+ function targets(){
+  const ids=audience.value==='all'?active:audience.value==='group'?(state.teamGroups.find(row=>String(row.id)===group.value)?.members||[]).filter(id=>active.includes(id)):Array.from(form.querySelectorAll('[name=members]:checked'),box=>Number(box.value));
+  if(destination.value==='task'){
+   const selected=choices.find(row=>row.value===task.value);
+   return {requested:ids.length,eligible:selected?ids.filter(id=>selected.members.has(id)).length:0};
+  }
+  if(destination.value==='submissions'&&project.value){
+   const assigned=projects.find(row=>String(row.id)===project.value)?.roster||[];
+   return {requested:ids.length,eligible:ids.filter(id=>assigned.includes(id)).length};
+  }
+  return {requested:ids.length,eligible:ids.length};
  }
- fillTasks();
- const devices=root.querySelector('[data-devices]'),receipts=root.querySelector('[data-receipts]'),announcements=root.querySelector('[data-announcements]');
+ function updateCount(){
+  const {requested,eligible}=targets();
+  root.querySelector('[data-recipient-count]').textContent=eligible+' recipient'+(eligible===1?'':'s')+(requested>eligible?' · '+(requested-eligible)+' without access to this destination will be skipped.':'');
+ }
+ function fillTasks(){
+  choices=taskOptions(state,project.value);
+  task.innerHTML='<option value="">Select task</option>'+choices.map(row=>`<option value="${row.value}">${escape(row.label)}</option>`).join('');
+ }
+ function updateFields(){
+  root.querySelector('[data-recipient-group]').hidden=audience.value!=='group';
+  root.querySelector('[data-recipient-members]').hidden=audience.value!=='members';
+  const needProject=['task','submissions'].includes(destination.value);
+  root.querySelector('[data-destination-fields]').hidden=!needProject;
+  root.querySelector('[data-destination-task]').hidden=destination.value!=='task';
+  project.required=destination.value==='task';
+  project.disabled=!needProject;
+  project.options[0].textContent=destination.value==='submissions'?'Let member choose project':'Select project';
+  task.required=destination.value==='task';task.disabled=destination.value!=='task';
+  updateCount();
+ }
+ form.oninput=()=>{batch=crypto.randomUUID();updateCount()};
+ form.onchange=event=>{
+  batch=crypto.randomUUID();
+  if(event.target===project||event.target===destination)fillTasks();
+  updateFields();
+ };
+ updateFields();
+ const devices=root.querySelector('[data-devices]'),announcements=root.querySelector('[data-announcements]');
  function drawDevices(){
   const term=root.querySelector('[data-member-search]').value.trim().toLowerCase();
   const members=(data?.members||[]).filter(member=>member.name.toLowerCase().includes(term));
   devices.innerHTML=`<p>${members.filter(m=>m.active&&Number(m.enabled)>0).length} enabled · ${members.filter(m=>m.active).length} active members</p><div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Notifications</th><th>Last checked (IST)</th></tr></thead><tbody>${members.map(member=>`<tr><th>${escape(member.name)}</th><td>${escape(member.active?deviceLabel(member):'Access revoked')}</td><td>${date(member.checked)}</td></tr>`).join('')}</tbody></table></div>`;
  }
  async function refresh(){
-  const [type,id]=task.value.split(':');
-  const snapshot=task.value;
-  const result=await send('notifications'+(id?'?type='+encodeURIComponent(type)+'&task='+encodeURIComponent(id):''));
-  if(!root.isConnected||snapshot!==task.value)return;
+  const result=await send('notifications');
+  if(!root.isConnected)return;
   data=result;drawDevices();
-  const permissions=new Map(data.members.map(member=>[member.id,member]));
-  const people=data.receipts;
-  receipts.innerHTML=snapshot?`<p>${people.filter(row=>row.opened).length} of ${people.length} opened</p><div class="table-scroll"><table class="workspace-table"><thead><tr><th>Member</th><th>Notifications</th><th>Opened (IST)</th></tr></thead><tbody>${people.map(row=>`<tr><th>${escape(row.name)}</th><td>${escape(row.active?deviceLabel(permissions.get(row.member)||{}):'Access revoked')}</td><td>${row.opened?date(row.opened):'<span class="muted">Not recorded</span>'}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">Select a project and task to see opening status.</p>';
-  if(people.some(row=>row.active&&!row.opened)){
-   const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent='Remind unopened members';
-   button.onclick=async()=>{
-    if(!confirm('Send a reminder to active members whose task opening is not recorded?'))return;
-    button.disabled=true;
-    try{await send('notifications',{action:'remind',type,task:Number(id),batch:crypto.randomUUID()});status.textContent='Reminders queued for eligible members.';}
-    catch(error){status.textContent=error.message;}
-    finally{button.disabled=false;}
-   };
-   receipts.append(button);
-  }
-  announcements.innerHTML=data.announcements.length?data.announcements.map(item=>`<article class="notification-entry"><div><strong>${escape(item.title)}</strong><p>${escape(item.message)}</p><small>${date(item.created)} · ${item.opened}/${item.recipients} read</small></div></article>`).join(''):'<p class="muted">No general notifications sent.</p>';
+  announcements.innerHTML=data.announcements.length?data.announcements.map(item=>`<article class="notification-entry"><div><strong>${escape(item.title)}</strong><p>${escape(item.message)}</p><small>${date(item.created)} · ${item.opened}/${item.recipients} read · ${escape(destinationLabels[item.destination]||destinationLabels.inbox)}</small></div></article>`).join(''):'<p class="muted">No general notifications sent.</p>';
  }
  const retry=()=>refresh().catch(error=>{status.textContent=error.message;});
  root.querySelector('[data-status-refresh]').onclick=retry;
  root.querySelector('[data-member-search]').oninput=drawDevices;
- project.onchange=()=>{selectedProject=project.value;selectedTask='';fillTasks();retry()};
- task.onchange=()=>{selectedTask=task.value;retry()};
  form.onsubmit=async event=>{
   event.preventDefault();event.stopPropagation();
-  const fields=new FormData(form),audience=fields.get('audience');
-  if(audience==='group'&&!fields.get('group')||audience==='members'&&!fields.getAll('members').length){status.textContent='Select recipients.';return;}
-  const count=audience==='all'?state.members.filter(m=>m.active).length:audience==='group'?state.teamGroups.find(g=>String(g.id)===fields.get('group'))?.members.filter(id=>state.members.some(m=>m.id===id&&m.active)).length:fields.getAll('members').length;
-  if(!count||!confirm('Send this general notification to '+count+' member'+(count===1?'':'s')+'?'))return;
+  const fields=new FormData(form),target=fields.get('destination');
+  const {eligible}=targets();
+  if(!eligible){status.textContent='Select recipients who have access to this destination.';return;}
+  const [taskType,taskId]=String(fields.get('task')||'').split(':');
+  if(!confirm('Send this general notification to '+eligible+' member'+(eligible===1?'':'s')+'?'))return;
   const button=form.querySelector('button[type=submit]');button.disabled=true;form.inert=true;
   status.textContent='Sending…';
   try{
-   await send('notifications',{action:'general',batch,title:fields.get('title'),message:fields.get('message'),audience,group:fields.get('group'),members:fields.getAll('members')});
-   status.textContent='Notification queued for '+count+' members.';form.reset();form.removeAttribute('data-edited');batch=crypto.randomUUID();form.elements.audience.onchange();await refresh();
+   const result=await send('notifications',{action:'general',batch,title:fields.get('title'),message:fields.get('message'),audience:fields.get('audience'),group:fields.get('group'),members:fields.getAll('members'),destination:target,project:fields.get('project'),taskType,task:taskId});
+   status.textContent='Notification queued for '+(result.recipients??eligible)+' members.'+(result.skipped?' '+result.skipped+' skipped.':'');
+   form.reset();form.removeAttribute('data-edited');batch=crypto.randomUUID();fillTasks();updateFields();await refresh();
   }catch(error){status.textContent=error.message;}
   finally{form.inert=false;button.disabled=false;}
  };

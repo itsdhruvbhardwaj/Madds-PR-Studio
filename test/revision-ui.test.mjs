@@ -4,6 +4,19 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
 const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+test('notification destination navigates to home, project submission, or the member task',async()=>{
+ const start=source.indexOf('async function openNotification(');
+ assert.ok(start>=0);
+ const calls=[];
+ const context={state:{campaigns:[{id:10}],engagementTasks:[{id:5,campaign:10}],tasks:[]},tab:'Notifications',projectId:'',historyPage:1,
+  sendRequest:async()=>context.item,setNotificationUnread:()=>{},render:()=>{},setWorkspaceTime:()=>{},
+  app:{querySelector:selector=>selector==='[data-post-task="5"]'?{scrollIntoView(){}}:null},
+  recordTaskOpen:async(type,id)=>calls.push([type,id]),message:()=>{}};
+ runInNewContext(source.slice(start,source.indexOf('\n}',start)+2),context);
+ context.item={destination:'home',unread:0};await context.openNotification('one');assert.equal(context.tab,'My Projects');
+ context.item={destination:'submissions',project:10,unread:0};await context.openNotification('two');assert.equal(context.tab,'Submissions');assert.equal(context.projectId,'10');
+ context.item={destination:'task',post_task:5,unread:0};await context.openNotification('three');assert.deepEqual(calls,[['post',5]]);
+});
 function view(names,context){
  const functions=names.map(name=>{
   const start=source.indexOf('function '+name+'(');

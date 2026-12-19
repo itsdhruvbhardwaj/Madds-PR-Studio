@@ -53,6 +53,17 @@ async function openNotification(id,fromPush=false){
  setNotificationUnread(item.unread);
  const type=item.post_task?'post':item.link_task?'link':null;
  if(!type){
+  if(item.destination==='home'){
+   projectId='';tab='My Projects';render();return true;
+  }
+  if(item.destination==='submissions'){
+   if(item.project&&!state.campaigns.some(project=>project.id===item.project)){
+    state=await sendRequest('state');setWorkspaceTime(state);
+   }
+   projectId=state.campaigns.some(project=>project.id===item.project)?String(item.project):'';
+   tab='Submissions';historyPage=0;render();return true;
+  }
+  if(item.destination==='task'){tab='Notifications';render();message('This task is no longer available.');return true;}
   if(fromPush){tab='Notifications';render();}
   return fromPush;
  }
