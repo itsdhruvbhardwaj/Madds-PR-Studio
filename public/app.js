@@ -915,7 +915,12 @@ function taskGroupCounts(summary){
  return [summary.pending?summary.pending+' pending':'',summary.corrections?summary.corrections+' corrections':''].filter(Boolean).join(' · ');
 }
 function projectPostTasks(project){
- const groups=taskGroups(project.id).filter(group=>group.tasks.length).map(group=>({...group,summary:taskGroupStatus(group)}));
+ // Projects prioritize actionable work. Assignments prioritizes outstanding reviews.
+ const groups=taskGroups(project.id).filter(group=>group.tasks.length).map(group=>{
+  const summary=taskGroupStatus(group);
+  if(summary.available)summary.category='active';
+  return {...group,summary};
+ });
  if(!groups.length)return '';
  const row=group=>{
   const task=group.task;
@@ -930,7 +935,8 @@ function projectPostTasks(project){
    <button type="submit" class="secondary" value="Stopped" aria-label="Stop ${escape(task.title)}">Stop</button>
   </form>`;
   const dates=(task.urgent_deadline?'Urgent · ':'')+(task.expires_at||task.urgent_deadline?'Expires '+taskExpiry(task):displayDate(task.start_date)+' to '+displayDate(task.end_date));
-  const review='<button type="button" class="secondary" data-task-review="'+escape(group.key)+'" data-task-project="'+project.id+'" data-task-status="'+summary.category+'">'+(summary.category==='review'?'Review':'View details')+'</button>';
+  const needsReview=summary.pending>0||summary.corrections>0;
+  const review='<button type="button" class="secondary" data-task-review="'+escape(group.key)+'" data-task-project="'+project.id+'" data-task-status="'+(needsReview?'review':summary.category)+'">'+(needsReview?'Review':'View details')+'</button>';
   const menu=summary.available?'<button type="button" class="secondary" data-edit-task="'+task.id+'">Edit task</button><button type="button" class="secondary" data-delete-task="'+task.id+'">Delete task</button>':summary.category==='completed'&&!project.stopped&&(!project.end_date||project.end_date>=state.today)?'<button type="button" class="secondary" data-duplicate-task="'+task.id+'">Duplicate task</button>':'';
   return '<li class="platform-'+platformKey(task.portal)+'"><span class="task-platform-mark">'+socialLogo(task.portal)+'</span>'+
    '<div><strong>'+escape(task.title)+' <span class="task-lifecycle">'+summary.label+'</span></strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+'</small><small>'+escape(taskGroupCounts(summary))+'</small></div>'+

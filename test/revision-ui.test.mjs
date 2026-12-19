@@ -120,6 +120,22 @@ test('project controls reflect active, paused and stopped states',()=>{
  state.engagementSubmissions[0].status='Rejected';
  assert.match(render(),/Active tasks \(1\)/);
  assert.match(render(),/>Pause</);
+ // An open post shared by multiple members belongs under Active even while
+ // some members' proofs are pending. The Review button still opens that queue.
+ state.engagementTasks.push({...task,id:2,member:2});
+ state.engagementSubmissions[0].status='Submitted';
+ const openHtml=render();
+ assert.match(openHtml,/Active tasks \(1\)/);
+ assert.match(openHtml,/Needs review \(0\)/);
+ assert.match(openHtml,/1 pending/);
+ assert.match(openHtml,/data-task-status="review">Review</);
+ state.engagementSubmissions.push({task:2,campaign:10,task_key:'demo',status:'Submitted',created:'2019-12-31'});
+ assert.match(render(),/Needs review \(1\)/);
+ // With a correction requested the task can accept work again.
+ state.engagementSubmissions[1].status='Changes requested';
+ assert.match(render(),/Active tasks \(1\)/);
+ for(const assignment of state.engagementTasks)assignment.expires_at='2020-01-01T00:00:00Z';
+ assert.match(render(),/Needs review \(1\)/);
 });
 
 test('selector retains deleted proofs and separates equally named post tasks',()=>{
