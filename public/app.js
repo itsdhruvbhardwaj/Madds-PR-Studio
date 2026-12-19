@@ -499,15 +499,41 @@ function taskWindowOpen(task,project){
 // Keep other in-progress proof files and drafts intact.
 function scheduleExpiry(){
  clearTimeout(expiryTimer);
- if(state?.user.role!=='team'||!['My Projects','Submissions','Urgent tasks'].includes(tab))return;
+ const admin=state?.user.role==='admin';
+ if(admin?!['Projects','Assignments'].includes(tab):state?.user.role!=='team'||!['My Projects','Submissions','Urgent tasks'].includes(tab))return;
  const now=Date.now()+clockOffset;
  let next=Infinity;
  for(const task of [...state.engagementTasks,...state.tasks]){
   const end=taskEnd(task);
   if(end>now&&end<next)next=end;
  }
+ if(admin)for(const project of state.campaigns){
+  const end=project.end_date?Date.parse(project.end_date+'T00:00:00+05:30')+86400000:Infinity;
+  if(end>now&&end<next)next=end;
+ }
  if(!Number.isFinite(next))return;
- expiryTimer=setTimeout(expireCards,Math.min(next-now+25,2147483647));
+ expiryTimer=setTimeout(admin?refreshTaskCategories:expireCards,Math.min(next-now+25,2147483647));
+}
+function refreshTaskCategories(){
+ if(state?.user.role!=='admin'||!['Projects','Assignments'].includes(tab))return;
+ if(pending||app.querySelector('dialog[open]')||(tab==='Assignments'&&editingWorkspace())){
+  expiryTimer=setTimeout(refreshTaskCategories,5000);
+  return;
+ }
+ if(tab==='Assignments')render();
+ else for(const section of app.querySelectorAll('.project-post-tasks')){
+  const project=state.campaigns.find(row=>String(row.id)===section.closest('[data-project-id]')?.dataset.projectId);
+  if(!project)continue;
+  const completedOpen=section.querySelector('[data-task-category="completed"]')?.open;
+  const template=document.createElement('template');
+  template.innerHTML=projectPostTasks(project);
+  const replacement=template.content.firstElementChild;
+  if(replacement){
+   replacement.querySelector('[data-task-category="completed"]').open=Boolean(completedOpen);
+   section.replaceWith(replacement);
+  }
+ }
+ scheduleExpiry();
 }
 function expireCards(){
  if(state?.user.role!=='team')return;
@@ -825,33 +851,97 @@ function postTaskFields(project,assignments=[]){
 function engagementTaskForm(project){
  return '<details class="engagement-create"><summary>Create post task</summary>'+form('engagementTask',postTaskFields(project),'Assign task')+'</details>';
 }
-function projectPostTasks(project){
+function assignmentTaskKey(row){
+ return JSON.stringify(row.task_key!=null?['post',row.campaign,row.task_key]:['link',row.campaign,row.title]);
+}
+function taskGroups(projectId='',includeLinks=false){
  const groups=new Map();
- for(const task of state.engagementTasks){
-  if(task.campaign!==project.id)continue;
-  if(!groups.has(task.task_key))groups.set(task.task_key,[]);
-  groups.get(task.task_key).push(task);
+ const projects=new Map(state.campaigns.map(project=>[project.id,project]));
+ function groupFor(row){
+  const key=assignmentTaskKey(row);
+  if(!groups.has(key))groups.set(key,{key,task:row,tasks:[],proofs:[],project:projects.get(row.campaign)||{}});
+  return groups.get(key);
  }
- if(!groups.size)return '';
- const rows=[...groups.values()].map(group=>{
-  const task=group[0];
+ const inProject=row=>!projectId||String(row.campaign)===String(projectId);
+ for(const task of state.engagementTasks.filter(inProject))groupFor(task).tasks.push(task);
+ for(const proof of state.engagementSubmissions.filter(inProject))groupFor(proof).proofs.push(proof);
+ if(includeLinks){
+  const links=new Map();
+  for(const task of state.tasks.filter(inProject)){
+   const group=groupFor(task);
+   group.tasks.push(task);
+   links.set(task.id,group);
+  }
+  for(const proof of state.submissions)links.get(proof.task)?.proofs.push(proof);
+ }
+ return [...groups.values()];
+}
+function taskGroupStatus(group,now=Date.now()+clockOffset){
+ const {tasks,proofs,project}=group;
+ const today=new Date(now+330*60000).toISOString().slice(0,10);
+ const post=group.task.task_key!=null;
+ const byTask=new Map();
+ for(const proof of proofs){
+  if(!byTask.has(proof.task))byTask.set(proof.task,[]);
+  byTask.get(proof.task).push(proof);
+ }
+ const deadline=task=>Math.min(taskEnd(task),project.end_date?Date.parse(project.end_date+'T00:00:00+05:30')+86400000:Infinity);
+ const pending=proofs.filter(proof=>proof.status==='Submitted').length;
+ const corrections=proofs.filter(proof=>proof.status==='Changes requested').length;
+ const approved=proofs.filter(proof=>proof.status==='Approved').length;
+ const target=tasks.reduce((sum,task)=>sum+(post?Number(task.submission_limit||1):1),0);
+ const open=tasks.filter(task=>!project.stopped&&task.task_state!=='Stopped'&&now<deadline(task));
+ const available=open.filter(task=>{
+  const reviews=byTask.get(task.id)||[];
+  return reviews.some(proof=>proof.status==='Changes requested')||reviews.filter(proof=>proof.status!=='Rejected').length<(post?Number(task.submission_limit||1):1);
+ });
+ const category=pending||corrections?'review':available.length?'active':'completed';
+ const ends=tasks.map(deadline).filter(Number.isFinite);
+ const end=ends.length?Math.max(...ends):Infinity;
+ const firstPending=proofs.filter(proof=>proof.status==='Submitted'||proof.status==='Changes requested').map(proof=>proof.created||'').sort()[0]||'';
+ const lastProof=Math.max(0,...proofs.map(proof=>Date.parse((proof.created||'').replace(' ','T')+'Z')).filter(Number.isFinite));
+ const completedAt=target&&approved>=target?lastProof:now>=end?end:lastProof;
+ const closedLabel=!tasks.length?'Deleted':tasks.every(task=>task.task_state==='Stopped')?'Stopped':project.stopped?'Campaign stopped':target&&approved>=target?'Fulfilled':now>=end?(proofs.length?(approved?'Expired · partially fulfilled':'Expired'):'Expired · no submissions'):'Closed';
+ const label=available.length?(available.every(task=>task.task_state==='Paused')?'Paused':available.every(task=>(task.start_date||project.start_date||'')>today)?'Scheduled':'Active'):closedLabel;
+ return {category,pending,corrections,approved,target,available:available.length>0,end,completedAt,firstPending,label};
+}
+function sortedTaskGroups(groups,category){
+ return groups.filter(group=>group.summary.category===category).sort((a,b)=>{
+  if(category==='review')return a.summary.firstPending.localeCompare(b.summary.firstPending)||a.summary.end-b.summary.end;
+  return (category==='active'?a.summary.end-b.summary.end:b.summary.completedAt-a.summary.completedAt)||a.task.title.localeCompare(b.task.title,undefined,{numeric:true});
+ });
+}
+function taskGroupCounts(summary){
+ return [summary.pending?summary.pending+' pending':'',summary.corrections?summary.corrections+' corrections':''].filter(Boolean).join(' · ');
+}
+function projectPostTasks(project){
+ const groups=taskGroups(project.id).filter(group=>group.tasks.length).map(group=>({...group,summary:taskGroupStatus(group)}));
+ if(!groups.length)return '';
+ const row=group=>{
+  const task=group.task;
+  const summary=group.summary;
   const current=task.task_state||'Active';
   const paused=current==='Paused';
-  const controls=current==='Stopped'?'':`<form data-action="changeTaskState" class="task-state-controls">
+  const controls=!summary.available?'':`<form data-action="changeTaskState" class="task-state-controls">
    <input type="hidden" name="campaign" value="${project.id}">
    <input type="hidden" name="taskKey" value="${escape(task.task_key)}">
    <input type="hidden" name="from" value="${current}">
    <button type="submit" class="secondary" value="${paused?'Active':'Paused'}" aria-label="${paused?'Resume':'Pause'} ${escape(task.title)}">${paused?'Resume':'Pause'}</button>
    <button type="submit" class="secondary" value="Stopped" aria-label="Stop ${escape(task.title)}">Stop</button>
   </form>`;
-  const dates=(task.urgent_deadline?'Urgent \u00b7 ':'')+(task.expires_at||task.urgent_deadline?'Expires '+taskExpiry(task):displayDate(task.start_date)+' to '+displayDate(task.end_date));
+  const dates=(task.urgent_deadline?'Urgent · ':'')+(task.expires_at||task.urgent_deadline?'Expires '+taskExpiry(task):displayDate(task.start_date)+' to '+displayDate(task.end_date));
+  const review='<button type="button" class="secondary" data-task-review="'+escape(group.key)+'" data-task-project="'+project.id+'" data-task-status="'+summary.category+'">'+(summary.category==='review'?'Review':'View details')+'</button>';
+  const menu=summary.available?'<button type="button" class="secondary" data-edit-task="'+task.id+'">Edit task</button><button type="button" class="secondary" data-delete-task="'+task.id+'">Delete task</button>':summary.category==='completed'&&!project.stopped&&(!project.end_date||project.end_date>=state.today)?'<button type="button" class="secondary" data-duplicate-task="'+task.id+'">Duplicate task</button>':'';
   return '<li class="platform-'+platformKey(task.portal)+'"><span class="task-platform-mark">'+socialLogo(task.portal)+'</span>'+
-   '<div><strong>'+reviewedTaskTitle(task)+'</strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+' &middot; '+(task.portal==='Instagram'?task.comments_per_id+' per username':task.submission_limit+' per member')+'</small></div>'+
-   '<span class="task-assignment-info">'+group.length+' member'+(group.length===1?'':'s')+' &middot; '+salaryMoney(task.effective_pay_paise/100)+' per approval</span>'+
-   '<div class="post-task-actions">'+controls+(current==='Stopped'?'':'<button type="button" class="secondary" data-edit-task="'+task.id+'" aria-label="Edit task '+escape(task.title)+'" aria-haspopup="dialog">Edit task</button>')+
-   '<button type="button" class="secondary" data-delete-task="'+task.id+'" aria-label="Delete task '+escape(task.title)+'" aria-haspopup="dialog">Delete task</button></div></li>';
+   '<div><strong>'+escape(task.title)+' <span class="task-lifecycle">'+summary.label+'</span></strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+'</small><small>'+escape(taskGroupCounts(summary))+'</small></div>'+
+   '<span class="task-assignment-info">'+summary.approved+' / '+summary.target+' approved &middot; '+group.tasks.length+' members &middot; '+salaryMoney(task.effective_pay_paise/100)+' per approval</span>'+
+   '<div class="post-task-actions">'+controls+review+(menu?'<details class="task-action-menu"><summary aria-label="More actions for '+escape(task.title)+'">⋯</summary><div>'+menu+'</div></details>':'')+'</div></li>';
+ };
+ const sections=[['active','Active tasks'],['review','Needs review'],['completed','Completed tasks']].map(([category,label])=>{
+  const items=sortedTaskGroups(groups,category);
+  return '<details class="task-category" data-task-category="'+category+'" '+(category==='completed'?'':'open')+'><summary>'+label+' ('+items.length+')</summary>'+(items.length?'<ul>'+items.map(row).join('')+'</ul>':empty('No '+label.toLowerCase()+'.'))+'</details>';
  }).join('');
- return '<section class="project-post-tasks"><h3>Post tasks ('+groups.size+')</h3><ul>'+rows+'</ul></section>';
+ return '<section class="project-post-tasks"><h3>Post tasks ('+groups.length+')</h3>'+sections+'</section>';
 }
 function confirmTaskDeletion(id){
  const task=state.engagementTasks.find(t=>t.id===id);
@@ -890,6 +980,31 @@ function openTaskEditor(id){
  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
  app.append(dialog);
  dialog.showModal();
+}
+function duplicatePostTask(id,button){
+ const task=state.engagementTasks.find(row=>row.id===id);
+ const project=state.campaigns.find(row=>row.id===task?.campaign);
+ const editor=button.closest('.project-record')?.querySelector('.engagement-create');
+ if(!task||!project||project.stopped||!editor)return;
+ const taskForm=editor.querySelector('form');
+ if(taskForm.dataset.edited&&!window.confirm('Replace the current unsaved task draft with a copy?'))return;
+ taskForm.reset();
+ const fields=taskForm.elements;
+ changeExpiryMode(fields.expiryMode);
+ fields.title.value=task.title;
+ fields.instructions.value=task.instructions||'';
+ fields.portal.value=task.portal;
+ fields.submissionMode.value=engagementMode(task);
+ fields.targetUrl.value=task.target_url||'';
+ fields.taskPay.value=task.pay_paise==null?'':(task.pay_paise/100).toFixed(2);
+ fields.submissionLimit.value=task.submission_limit||1;
+ fields.commentsPerId.value=task.comments_per_id||1;
+ syncProofSelector(fields);
+ syncMemberSelection(taskForm);
+ taskForm.dataset.edited='true';
+ editor.open=true;
+ fields.title.focus();
+ editor.scrollIntoView({block:'nearest'});
 }
 function projectApproved(project,member,portal){
  const links=state.submissions.filter(s=>s.status==='Approved'&&s.campaign===project.id&&(!portal||s.portal===portal)&&(member==null||s.member===member)).length;
@@ -974,11 +1089,34 @@ let assignmentProject='';
 let assignmentMember='';
 let assignmentStatus='Approved';
 let assignmentGroup='',assignmentTitle='',assignmentSearch='';
+let assignmentCategory='',assignmentCategoryKeys=new Set();
 function matchesAssignment(row,includeSearch=true){
  const term=assignmentSearch.trim().toLowerCase();
  if(includeSearch&&term&&![row.title,row.name].some(name=>name?.toLowerCase().includes(term)))return false;
  const group=assignmentGroup&&state.teamGroups.find(g=>String(g.id)===assignmentGroup);
- return (!assignmentGroup||group?.members.includes(row.member))&&(!assignmentTitle||row.title===assignmentTitle);
+ const key=assignmentTaskKey(row);
+ return (!assignmentGroup||group?.members.includes(row.member))&&(!assignmentTitle||key===assignmentTitle)&&(!assignmentCategory||assignmentCategoryKeys.has(key));
+}
+function matchesAssignmentStatus(row){
+ return assignmentStatus==='All statuses'||row.status===assignmentStatus||assignmentStatus==='Needs review'&&['Submitted','Changes requested'].includes(row.status);
+}
+function assignmentTaskSelector(groups){
+ const selected=groups.find(group=>group.key===assignmentTitle);
+ const title=selected?selected.task.title:'All tasks';
+ const choices=[['review','Needs review'],['active','Active'],['completed','Completed']];
+ const quick=choices.map(([key,label])=>'<button type="button" class="secondary" data-assignment-category="'+key+'" aria-pressed="'+(assignmentCategory===key)+'">'+label+' ('+groups.filter(g=>g.summary.category===key).length+')</button>').join('');
+ const categories=choices.map(([key,label])=>{
+  const rows=sortedTaskGroups(groups,key);
+  const buttons=rows.map(group=>{
+   const task=group.task;
+   const date=task.expires_at||task.urgent_deadline||task.end_date||task.due;
+   const info=[task.campaignTitle||group.project.title,task.portal,date&&taskExpiry(task),group.summary.label,taskGroupCounts(group.summary)].filter(Boolean).join(' · ');
+   return '<button type="button" class="task-picker-option" data-assignment-task="'+escape(group.key)+'" data-task-status="'+group.summary.category+'" data-task-search="'+escape((task.title+' '+info).toLowerCase())+'" aria-pressed="'+(group.key===assignmentTitle)+'"><strong>'+escape(task.title)+'</strong><small>'+escape(info)+'</small></button>';
+  }).join('');
+  return '<details class="task-picker-group" '+(key==='completed'?'':'open')+'><summary>'+label+' ('+rows.length+')</summary><div>'+buttons+'</div></details>';
+ }).join('');
+ return '<div class="assignment-task-selector"><span>Task name</span><details class="task-picker"><summary aria-label="Choose task">'+escape(title)+'</summary><div class="task-picker-options"><input type="search" data-task-picker-search aria-label="Search tasks" placeholder="Search tasks or projects"><button type="button" class="task-picker-option" data-assignment-task="" aria-pressed="'+(!assignmentTitle)+'">All tasks</button>'+categories+'<p data-task-picker-empty hidden>No matching tasks.</p></div></details></div>'+
+  '<div class="assignment-category-filters"><button type="button" class="secondary" data-assignment-category="" aria-pressed="'+(!assignmentCategory)+'">All tasks ('+groups.length+')</button>'+quick+'</div>';
 }
 function reviewDecision(action,id,status,deleted=false,proof=null){
  const choices=['Approved','Changes requested','Rejected'].filter(value=>value!==status&&!(deleted&&value==='Changes requested'));
@@ -1058,19 +1196,22 @@ function assignmentResults(){
  const projects=state.campaigns;
  const project=projects.find(item=>String(item.id)===assignmentProject);
  const projectSelect='<label>Project<select data-assignment-filter="project"><option value="">All projects</option>'+projects.map(item=>'<option value="'+item.id+'" '+(String(item.id)===assignmentProject?'selected':'')+'>'+escape(item.title)+'</option>').join('')+'</select></label>';
- const available=[...reviewablePosts(assignmentProject),...state.tasks.filter(t=>!assignmentProject||String(t.campaign)===assignmentProject)];
- const titles=[...new Set(available.map(t=>t.title).filter(Boolean))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
- if(!titles.includes(assignmentTitle))assignmentTitle='';
  if(!state.teamGroups.some(g=>String(g.id)===assignmentGroup))assignmentGroup='';
+ const team=state.teamGroups.find(g=>String(g.id)===assignmentGroup);
+ const inTeam=row=>!team||team.members.includes(row.member);
+ const groups=taskGroups(assignmentProject,true).map(group=>({...group,tasks:group.tasks.filter(inTeam),proofs:group.proofs.filter(inTeam)})).filter(group=>group.tasks.length||group.proofs.length).map(group=>({...group,summary:taskGroupStatus(group)}));
+ assignmentCategoryKeys=new Set(groups.filter(group=>group.summary.category===assignmentCategory).map(group=>group.key));
+ if(assignmentTitle&&!groups.some(group=>group.key===assignmentTitle))assignmentTitle='';
+ const available=groups.flatMap(group=>[...group.tasks,...group.proofs]);
  const groupSelect='<label>Team / group<select data-assignment-filter="group"><option value="">All teams</option>'+state.teamGroups.map(g=>'<option value="'+g.id+'" '+(String(g.id)===assignmentGroup?'selected':'')+'>'+escape(g.name)+'</option>').join('')+'</select></label>';
- const titleSelect='<label>Task name<select data-assignment-filter="title"><option value="">All tasks</option>'+titles.map(name=>'<option value="'+escape(name)+'" '+(name===assignmentTitle?'selected':'')+'>'+escape(name)+'</option>').join('')+'</select></label>';
+ const titleSelect=assignmentTaskSelector(groups);
  const members=[...new Map(available.filter(row=>matchesAssignment(row,false)).map(task=>[task.member,task.name])).entries()];
  if(!members.some(([id])=>String(id)===assignmentMember))assignmentMember='';
  const memberSelect='<label>Member<select data-assignment-filter="member"><option value="">All members</option>'+members.map(([id,name])=>'<option value="'+id+'" '+(String(id)===assignmentMember?'selected':'')+'>'+escape(name)+'</option>').join('')+'</select></label>';
- const statusSelect='<label>Status<select data-assignment-filter="status">'+['Approved','Submitted','Changes requested','Rejected','All statuses'].map(value=>'<option '+(value===assignmentStatus?'selected':'')+'>'+value+'</option>').join('')+'</select></label>';
+ const statusSelect='<label>Status<select data-assignment-filter="status">'+['Approved','Needs review','Submitted','Changes requested','Rejected','All statuses'].map(value=>'<option '+(value===assignmentStatus?'selected':'')+'>'+value+'</option>').join('')+'</select></label>';
  const proofs=state.engagementSubmissions.filter(proof=>matchesAssignment(proof)&&(!assignmentProject||String(proof.campaign)===assignmentProject)&&(!assignmentMember||String(proof.member)===assignmentMember));
  const approved=proofs.filter(proof=>proof.status==='Approved').length;
- const posts=listPage(proofs.filter(proof=>assignmentStatus==='All statuses'||proof.status===assignmentStatus).sort((a,b)=>b.created.localeCompare(a.created)||b.id-a.id),'posts');
+ const posts=listPage(proofs.filter(matchesAssignmentStatus).sort((a,b)=>b.created.localeCompare(a.created)||b.id-a.id),'posts');
  const rows=posts.items.map(proof=>{
   const mode=engagementMode(proof);
   const link=(mode==='link'||mode==='both')&&proof.evidence?'<a href="'+escape(proof.evidence)+'" target="_blank" rel="noopener noreferrer">Open link</a>':'';
@@ -1082,7 +1223,7 @@ function assignmentResults(){
  const summary='<section class="panel"><div class="assignment-filters">'+projectSelect+groupSelect+titleSelect+memberSelect+statusSelect+'</div><div class="assignment-summary"><p><strong>'+approved+' approved</strong> &middot; '+proofs.length+' task submissions</p><button type="button" class="secondary" data-member-report '+(assignmentMember?'':'disabled title="Select a member first"')+'>Download member breakdown (.xlsx)</button></div>'+posts.nav+table+'</section>';
  const linkTasks=state.tasks.filter(row=>matchesAssignment(row)).filter(task=>!assignmentProject||String(task.campaign)===assignmentProject).filter(task=>!assignmentMember||String(task.member)===assignmentMember);
  const linkIds=new Set(linkTasks.map(task=>task.id));
- const links=listPage(state.submissions.filter(item=>linkIds.has(item.task)&&(!assignmentStatus||assignmentStatus==='All statuses'||item.status===assignmentStatus)).sort((a,b)=>b.created.localeCompare(a.created)||b.id-a.id),'links');
+ const links=listPage(state.submissions.filter(item=>linkIds.has(item.task)&&matchesAssignmentStatus(item)).sort((a,b)=>b.created.localeCompare(a.created)||b.id-a.id),'links');
  const linkRows=links.items.map(item=>{
   const task=linkTasks.find(row=>row.id===item.task);
   return '<tr><td>'+escape(task.campaignTitle)+'</td><td>'+escape(task.name)+'</td><td>'+platformChip(task.portal)+'</td><td><a href="'+escape(item.link)+'" target="_blank" rel="noopener noreferrer">Open link</a></td><td>'+badge(item.status)+'</td><td>'+reviewDecision('review',item.id,item.status)+'</td></tr>';
@@ -1621,7 +1762,7 @@ function applySavedProof({proof,accountUsage,commentAccounts}){
 }
 function editingWorkspace(){
  return pending||!!app.querySelector("dialog[open]")||app.contains(document.activeElement)&&document.activeElement.matches('input,select,textarea')||
-  [...app.querySelectorAll('form[data-edited]')].some(form=>form.getClientRects().length>0)||!!app.querySelector('details[open]:not(.proof-card)');
+  [...app.querySelectorAll('form[data-edited]')].some(form=>form.getClientRects().length>0)||[...app.querySelectorAll('details[open]:not(.proof-card):not(.task-category):not(.task-picker-group)')].some(details=>details.getClientRects().length>0);
 }
 async function refreshWorkspace(){
  if(!state||refreshing||document.hidden)return;
@@ -1668,6 +1809,16 @@ app.addEventListener('input',event=>{
   reviewPage=0;
   Object.assign(engagementReviewFilters,{task:'',member:''});
   app.querySelector('#assignment-results').innerHTML=assignmentResults();
+ }
+ if(event.target.hasAttribute('data-task-picker-search')){
+  const picker=event.target.closest('.task-picker');
+  const term=event.target.value.trim().toLowerCase();
+  for(const group of picker.querySelectorAll('.task-picker-group')){
+   for(const option of group.querySelectorAll('[data-task-search]'))option.hidden=!option.dataset.taskSearch.includes(term);
+   group.hidden=Boolean(term)&&!group.querySelector('[data-task-search]:not([hidden])');
+   if(term&&!group.hidden)group.open=true;
+  }
+  picker.querySelector('[data-task-picker-empty]').hidden=!term||Boolean(picker.querySelector('[data-task-search]:not([hidden])'));
  }
  if(event.target.id==='post-task-search'){
   const term=event.target.value.trim().toLowerCase();
@@ -1738,6 +1889,40 @@ async function load() {
 document.addEventListener('click',async event=>{
  const target=event.target.closest('button');
  if (!target) return;
+ if(target.hasAttribute('data-assignment-task')||target.hasAttribute('data-assignment-category')){
+  listPages.posts=listPages.links=0;
+  assignmentMember='';
+  if(target.hasAttribute('data-assignment-task')){
+   assignmentTitle=target.dataset.assignmentTask;
+   assignmentCategory='';
+   if(target.dataset.taskStatus==='review')assignmentStatus='Needs review';
+   else if(assignmentStatus==='Needs review')assignmentStatus='All statuses';
+  }else{
+   assignmentCategory=target.dataset.assignmentCategory;
+   assignmentTitle='';
+   if(assignmentCategory==='review')assignmentStatus='Needs review';
+   else if(assignmentStatus==='Needs review')assignmentStatus='All statuses';
+  }
+  Object.assign(engagementReviewFilters,{task:'',member:''});
+  reviewPage=0;
+  render();
+  app.querySelector('.task-picker > summary')?.focus();
+  return;
+ }
+ if(target.hasAttribute('data-task-review')){
+  assignmentProject=target.dataset.taskProject;
+  assignmentTitle=target.dataset.taskReview;
+  assignmentSearch=assignmentGroup=assignmentMember=assignmentCategory='';
+  assignmentStatus=target.dataset.taskStatus==='review'?'Needs review':'All statuses';
+  listPages.posts=listPages.links=reviewPage=0;
+  Object.assign(reviewFilters,{project:assignmentProject,platform:'',from:'',until:''});
+  Object.assign(engagementReviewFilters,{task:'',member:''});
+  tab='Assignments';
+  render();
+  app.querySelector('.task-picker > summary')?.focus();
+  return;
+ }
+ if(target.dataset.duplicateTask){duplicatePostTask(Number(target.dataset.duplicateTask),target);return;}
  if(target.dataset.editTask){openTaskEditor(Number(target.dataset.editTask));return;}
  if(target.dataset.deleteTask){confirmTaskDeletion(Number(target.dataset.deleteTask));return;}
  if(target.dataset.memberProfile){openProfile(app,Number(target.dataset.memberProfile));return;}
@@ -1800,13 +1985,13 @@ document.addEventListener('change',async event=>{
   listPages.posts=listPages.links=0;
   if(event.target.dataset.assignmentFilter==='project'){
    assignmentProject=event.target.value;
-   assignmentSearch=assignmentGroup=assignmentTitle='';
+   assignmentSearch=assignmentGroup=assignmentTitle=assignmentCategory='';
    assignmentMember='';
    Object.assign(reviewFilters,{project:assignmentProject,platform:'',from:'',until:''});
    Object.assign(engagementReviewFilters,{task:'',member:''});
    reviewPage=0;
   }else if(['group','title'].includes(event.target.dataset.assignmentFilter)){
-   if(event.target.dataset.assignmentFilter==='group')assignmentGroup=event.target.value;
+   if(event.target.dataset.assignmentFilter==='group'){assignmentGroup=event.target.value;assignmentCategory='';}
    else assignmentTitle=event.target.value;
    assignmentMember='';
    Object.assign(engagementReviewFilters,{task:'',member:''});

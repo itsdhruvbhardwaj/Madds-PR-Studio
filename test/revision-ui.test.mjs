@@ -39,10 +39,10 @@ test('a full task with requested changes stays ongoing without opening a new slo
 
 test('team and task filters intersect and update dashboard counts',()=>{
  const items=[{member:1,title:'Reel 1'},{member:2,title:'Reel 1'},{member:1,title:'Reel 2'}]
-  .map((row,id)=>({...row,id,campaign:1,name:'Member '+row.member,status:'Approved',created:'2026-12-17'}));
- const ui=view(['listPage','assignments','assignmentResults','taskTitleLink','matchesAssignment','reviewablePosts','engagementMode'],{
+  .map((row,id)=>({...row,id,task:id,task_key:row.title,campaign:1,name:'Member '+row.member,status:'Approved',created:'2026-12-17'}));
+ const ui=view(['listPage','assignments','assignmentResults','taskTitleLink','matchesAssignment','matchesAssignmentStatus','reviewablePosts','engagementMode','taskGroups','assignmentTaskKey','taskGroupStatus','sortedTaskGroups','taskGroupCounts','assignmentTaskSelector','taskEnd'],{
   state:{campaigns:[],tasks:[],submissions:[],teamGroups:[{id:3,name:'Editors',members:[1]}],engagementTasks:items,engagementSubmissions:items},
-  listPages:{posts:0,links:0},assignmentSearch:'',assignmentGroup:'3',assignmentTitle:'Reel 1',assignmentMember:'',assignmentProject:'',assignmentStatus:'Approved',
+  clockOffset:0,listPages:{posts:0,links:0},assignmentSearch:'',assignmentGroup:'3',assignmentTitle:JSON.stringify(['post',1,'Reel 1']),assignmentMember:'',assignmentProject:'',assignmentStatus:'Approved',assignmentCategory:'',assignmentCategoryKeys:new Set(),
   reviewFilters:{},escape:String,reviewDecision:()=>'',reviewedTaskTitle:t=>t.title,commentName:()=>'',platformChip:()=>'',badge:()=>'',extractedComment:()=>'',empty:()=>'',reviewQueue:()=>'',linkAssignments:()=>''
  });
  assert.match(ui.assignments(),/1 approved/);
@@ -58,6 +58,10 @@ test('team and task filters intersect and update dashboard counts',()=>{
  assert.match(link,/href="https:\/\/instagram.com\/p\/test\/"/);
  assert.match(link,/target="_blank"/);
  assert.equal(ui.taskTitleLink({title:'Reel',target_url:'javascript:alert()'}),'Reel');
+ ui.assignmentStatus='Needs review';
+ assert.equal(ui.matchesAssignmentStatus({status:'Submitted'}),true);
+ assert.equal(ui.matchesAssignmentStatus({status:'Changes requested'}),true);
+ assert.equal(ui.matchesAssignmentStatus({status:'Approved'}),false);
 });
 
 test('only Instagram displays and submits the username limit',()=>{
@@ -86,16 +90,71 @@ test('X link-only proof needs just a comment URL for submission and correction',
 });
 
 test('project controls reflect active, paused and stopped states',()=>{
- const task={id:1,campaign:10,task_key:'demo',portal:'Instagram',title:'Demo',comments_per_id:1};
- const ui=view(['projectPostTasks','reviewedTaskTitle'],{state:{engagementTasks:[task]},displayDate:String,escape:String,platformKey:String,socialLogo:String,salaryMoney:String});
- const render=()=>ui.projectPostTasks({id:10});
+ const task={id:1,campaign:10,task_key:'demo',portal:'Instagram',title:'Demo',comments_per_id:1,submission_limit:1};
+ const project={id:10};
+ const state={campaigns:[project],engagementTasks:[task],engagementSubmissions:[],today:'2026-12-19'};
+ const ui=view(['projectPostTasks','taskGroups','assignmentTaskKey','taskGroupStatus','sortedTaskGroups','taskGroupCounts','taskEnd'],{state,clockOffset:0,taskExpiry:String,displayDate:String,escape:String,platformKey:String,socialLogo:String,salaryMoney:String,empty:String});
+ const render=()=>ui.projectPostTasks(project);
  assert.match(render(),/>Pause</);
  assert.match(render(),/>Stop</);
+ assert.match(render(),/data-delete-task/);
  task.task_state='Paused';
  assert.match(render(),/>Resume</);
  task.task_state='Stopped';
  assert.doesNotMatch(render(),/changeTaskState|data-edit-task/);
- assert.match(render(),/data-delete-task/);
+ assert.doesNotMatch(render(),/data-delete-task/);
+ assert.match(render(),/data-duplicate-task/);
+ assert.match(render(),/data-task-category="completed"\s*><summary>Completed tasks \(1\)/);
+ task.task_state='Active';
+ task.expires_at='2020-01-01T00:00:00Z';
+ for(const status of ['Submitted','Changes requested','Approved','Rejected']){
+  state.engagementSubmissions=[{task:1,campaign:10,task_key:'demo',status,created:'2019-12-31'}];
+  const html=render();
+  assert.doesNotMatch(html,/changeTaskState|data-edit-task|data-delete-task/);
+  assert.match(html,new RegExp(status==='Submitted'||status==='Changes requested'?'Needs review \\(1\\)':'Completed tasks \\(1\\)'));
+ }
+ task.expires_at='2099-01-01T00:00:00Z';
+ state.engagementSubmissions[0].status='Approved';
+ assert.match(render(),/Completed tasks \(1\)/);
+ assert.match(render(),/Fulfilled/);
+ state.engagementSubmissions[0].status='Rejected';
+ assert.match(render(),/Active tasks \(1\)/);
+ assert.match(render(),/>Pause</);
+});
+
+test('selector retains deleted proofs and separates equally named post tasks',()=>{
+ const base={title:'Same title',campaign:1,portal:'Instagram',submission_limit:1};
+ const tasks=[
+  {...base,id:1,task_key:'one',member:1,expires_at:'2020-01-01T00:00:00Z'},
+  {...base,id:2,task_key:'two',member:2,expires_at:'2099-01-01T00:00:00Z'},
+  {...base,id:3,task_key:'three',member:1,expires_at:'2099-01-01T00:00:00Z'}
+ ];
+ const proofs=[
+  {...base,task:1,task_key:'one',member:1,status:'Submitted',created:'2019-12-30'},
+  {...base,task:3,task_key:'three',member:1,status:'Approved',created:'2020-01-01'},
+  {...base,task:4,task_key:'deleted',member:2,status:'Changes requested',task_deleted:true,created:'2019-12-31'}
+ ];
+ const ui=view(['taskGroups','assignmentTaskKey','taskGroupStatus','sortedTaskGroups','taskGroupCounts','assignmentTaskSelector','taskEnd','matchesAssignment'],{
+  state:{campaigns:[{id:1}],engagementTasks:tasks,engagementSubmissions:proofs,tasks:[],submissions:[],teamGroups:[]},
+  clockOffset:0,escape:String,taskExpiry:task=>task.expires_at,assignmentTitle:'',assignmentCategory:'',assignmentCategoryKeys:new Set(),assignmentGroup:'',assignmentSearch:''
+ });
+ const groups=ui.taskGroups('',true).map(group=>({...group,summary:ui.taskGroupStatus(group)}));
+ assert.equal(groups.length,4);
+ assert.equal(ui.sortedTaskGroups(groups,'review').length,2);
+ assert.equal(ui.sortedTaskGroups(groups,'active').length,1);
+ assert.equal(ui.sortedTaskGroups(groups,'completed').length,1);
+ const html=ui.assignmentTaskSelector(groups);
+ assert.match(html,/Needs review \(2\)/);
+ assert.match(html,/Completed \(1\)/);
+ assert.match(html,/data-task-search=/);
+ ui.assignmentTitle=ui.assignmentTaskKey(tasks[0]);
+ assert.equal(ui.matchesAssignment(proofs[0]),true);
+ assert.equal(ui.matchesAssignment(proofs[1]),false);
+ ui.assignmentTitle='';
+ ui.assignmentCategory='review';
+ ui.assignmentCategoryKeys=new Set(groups.filter(group=>group.summary.category==='review').map(group=>group.key));
+ assert.equal(ui.matchesAssignment(proofs[2]),true);
+ assert.equal(ui.matchesAssignment(proofs[1]),false);
 });
 
 test('assignment picker balances remaining submissions including corrections',()=>{
