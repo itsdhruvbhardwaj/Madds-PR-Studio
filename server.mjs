@@ -20,7 +20,7 @@ const serviceWorker=readPublic('service-worker.js').toString('utf8').replace('__
 export function createPortal(){return createServer((req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff');
  res.setHeader('Cross-Origin-Opener-Policy','same-origin-allow-popups');
- res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com"+(firebase.authDomain && /^[a-z0-9.-]+$/i.test(firebase.authDomain) ? ' https://'+firebase.authDomain : '')+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+ res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; img-src 'self' https://res.cloudinary.com; frame-src https://*.firebaseapp.com https://accounts.google.com"+(firebase.authDomain && /^[a-z0-9.-]+$/i.test(firebase.authDomain) ? ' https://'+firebase.authDomain : '')+"; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
  const path=req.url.split('?')[0];
   if (req.method === 'GET' && Object.hasOwn(files,path)) {
    const [file,type] = files[path];
@@ -44,6 +44,10 @@ export function createPortal(){return createServer((req,res)=>{
   res.setHeader('X-Madds-API',upstream.hostname);
   for(const key of ['set-cookie','content-type','content-disposition','cache-control','retry-after','access-control-allow-origin']){
    if(response.headers[key])res.setHeader(key,response.headers[key]);
+  }
+  if(path==='/api/engagement-evidence'){
+   if(response.headers.location)res.setHeader('Location',response.headers.location);
+   res.setHeader('Cache-Control','private, no-store');
   }
   res.writeHead(response.statusCode);
   response.on('error',()=>res.destroy());

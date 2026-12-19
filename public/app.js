@@ -370,7 +370,7 @@ function engagementReviewQueue(projectId){
  const rows=matches.map(s=>{
   const mode=engagementMode(s);
   const link=(mode==='link'||mode==='both')&&s.evidence?'<a href="'+escape(s.evidence)+'" target="_blank" rel="noopener noreferrer">Open submitted link</a>':'';
-  const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+s.id+'&portal=admin" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
+  const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+s.id+'&amp;portal=admin" data-view-screenshot>View screenshot</a>':'';
   const decision=reviewDecision('reviewEngagement',s.id,s.status,s.task_deleted,s);
   return '<tr><td>'+taskTitleLink(s)+'</td><td>'+escape(s.name)+commentName(s)+'</td><td>'+platformChip(s.portal)+'</td><td><a href="'+escape(s.target_url)+'" target="_blank" rel="noopener noreferrer">Open post</a></td><td>'+link+' '+image+extractedComment(s)+(s.duplicate?' <span class="warning">Duplicate evidence</span>':'')+'</td><td>'+decision+'</td></tr>';
  }).join('');
@@ -634,7 +634,7 @@ function taskProofHistory(task,submissions,project){
  const rows=submissions.map(item=>{
   const mode=engagementMode(item);
   const link=['link','both'].includes(mode)&&item.evidence?'<a target="_blank" rel="noopener noreferrer" href="'+escape(item.evidence)+'">Open link</a>':'';
-  const image=['screenshot','both'].includes(mode)?'<a href="/api/engagement-evidence?id='+item.id+'&amp;portal=team" target="_blank" rel="noopener noreferrer">Screenshot</a>':'';
+  const image=['screenshot','both'].includes(mode)?'<a href="/api/engagement-evidence?id='+item.id+'&amp;portal=team" data-view-screenshot>Screenshot</a>':'';
   const editable=canEdit&&['Submitted','Changes requested'].includes(item.status);
   const editor='proof-editor-'+item.id;
   const edit=editable?'<button type="button" aria-expanded="false" aria-controls="'+editor+'" data-edit-proof>Edit</button>':'';
@@ -697,7 +697,7 @@ function engagementTaskCard(task,project,submissions,remaining,revision,done){
    <h3>${taskTitleLink(task)}${proofIcon('down')}</h3>
    <p class="proof-description">${task.portal==='Instagram'?task.comments_per_id+' comment'+(task.comments_per_id===1?'':'s')+' per username':task.submission_limit+' submission'+(task.submission_limit===1?'':'s')+' per member'}.</p>
    <div class="proof-stats"><span>${proofIcon('wallet')}<b>${salaryMoney((task.effective_pay_paise??250)/100)}</b> per approval</span>
-    <strong>${proofIcon(revision?'clock':'check')}${done?'Completed':revision?'Changes requested':remaining+' submission'+(remaining===1?'':'s')+' left'}</strong></div>
+    <strong class="${done?'task-status-completed':revision?'task-status-revision':'task-status-remaining'}">${proofIcon(done?'check':'clock')}${done?'Completed':revision?'Changes requested':remaining+' submission'+(remaining===1?'':'s')+' left'}</strong></div>
   </summary>
   <section class="task-content">${assignedPost}${instructions}</section>
   ${revision?'<p class="task-finished">Changes requested. Open Submission History to review feedback and edit your proof.</p>':''}
@@ -1276,7 +1276,7 @@ function assignmentResults(){
  const rows=posts.items.map(proof=>{
   const mode=engagementMode(proof);
   const link=(mode==='link'||mode==='both')&&proof.evidence?'<a href="'+escape(proof.evidence)+'" target="_blank" rel="noopener noreferrer">Open link</a>':'';
-  const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+proof.id+'&portal=admin" target="_blank" rel="noopener noreferrer">View screenshot</a>':'';
+  const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+proof.id+'&amp;portal=admin" data-view-screenshot>View screenshot</a>':'';
   const decision=reviewDecision('reviewEngagement',proof.id,proof.status,proof.task_deleted,proof);
   return '<tr><td>'+escape(proof.campaignTitle)+'</td><td>'+taskTitleLink(proof)+'</td><td>'+escape(proof.name)+commentName(proof)+'</td><td>'+platformChip(proof.portal)+'</td><td>'+badge(proof.status)+'</td><td>'+link+' '+image+extractedComment(proof)+'</td><td>'+decision+'</td></tr>';
  }).join('');
@@ -1618,7 +1618,7 @@ function submissionHistory(){
   const timestamp=indiaTimestamp(item.created.replace(' ','T')+'Z');
   const link=item.link||(item.format==='link'?item.evidence:null);
   const proof=link?'<a target="_blank" rel="noopener noreferrer" href="'+escape(link)+'">Open link</a>':'';
-  const screenshot=['screenshot','both'].includes(item.format)?'<a href="/api/engagement-evidence?id='+item.id+'&amp;portal=team" target="_blank" rel="noopener noreferrer">Screenshot</a>':'';
+  const screenshot=['screenshot','both'].includes(item.format)?'<a href="/api/engagement-evidence?id='+item.id+'&amp;portal=team" data-view-screenshot>Screenshot</a>':'';
   const name=item.username?'<small>'+escape(item.username)+'</small>':'';
   const title=kind==='Post task'||item.title!=='Monthly platform submission'?'<small>'+taskTitleLink(item)+'</small>':'';
   const decision=item.status==='Submitted'?'<span class="badge status-badge status-submitted submitted">Pending review</span>':badge(item.status);
@@ -2127,7 +2127,37 @@ document.addEventListener('change',async event=>{
  if(id==='workspace-project'){projectId=event.target.value;historyPage=0;message('');render();document.querySelector('#workspace-project')?.focus();}
  if(event.target.id==='status-filter'){filter=event.target.value;render();document.querySelector('#status-filter').focus();}
 });
+function showScreenshot(link){
+ const dialog=document.createElement('dialog');
+ dialog.className='screenshot-viewer';
+ dialog.setAttribute('aria-labelledby','screenshot-viewer-title');
+ dialog.innerHTML='<div class="screenshot-toolbar"><h2 id="screenshot-viewer-title">Screenshot proof</h2><button type="button" class="secondary" data-screenshot-size hidden>Actual size</button><button type="button" class="secondary" data-screenshot-close autofocus>Close</button></div><div class="screenshot-frame"><p role="status">Loading screenshot…</p><button type="button" class="secondary" data-screenshot-retry hidden>Retry</button><img hidden alt="Submitted screenshot proof" referrerpolicy="no-referrer"></div>';
+ const image=dialog.querySelector('img'),frame=dialog.querySelector('.screenshot-frame');
+ const status=dialog.querySelector('[role=status]'),retry=dialog.querySelector('[data-screenshot-retry]'),size=dialog.querySelector('[data-screenshot-size]');
+ function load(){
+  image.hidden=true;size.hidden=true;retry.hidden=true;status.hidden=false;
+  status.textContent='Loading screenshot…';
+  frame.classList.remove('actual-size');size.textContent='Actual size';size.setAttribute('aria-pressed','false');
+  image.removeAttribute('src');
+  image.src=link.href;
+ }
+ image.onload=()=>{image.hidden=false;status.hidden=true;size.hidden=false;};
+ image.onerror=()=>{image.hidden=true;size.hidden=true;status.textContent='Screenshot could not load. Please try again.';status.hidden=false;retry.hidden=false;};
+ retry.onclick=load;
+ size.onclick=()=>{
+  const actual=frame.classList.toggle('actual-size');
+  size.textContent=actual?'Fit to screen':'Actual size';
+  size.setAttribute('aria-pressed',String(actual));
+  frame.scrollTo(0,0);
+ };
+ dialog.querySelector('[data-screenshot-close]').onclick=()=>dialog.close();
+ dialog.addEventListener('close',()=>{dialog.remove();if(link.isConnected)link.focus();},{once:true});
+ app.append(dialog);
+ dialog.showModal();load();
+}
 app.addEventListener('click',event=>{
+ const screenshot=event.target.closest('[data-view-screenshot]');
+ if(screenshot){event.preventDefault();showScreenshot(screenshot);return;}
  const taskLink=event.target.closest('.proof-card[data-post-task] a');
  if(taskLink)void recordTaskOpen('post',taskLink.closest('[data-post-task]').dataset.postTask);
  const approve=event.target.closest('[data-approve]');
