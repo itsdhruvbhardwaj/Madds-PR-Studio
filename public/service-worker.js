@@ -1,6 +1,6 @@
 const PREFIX = 'madds-socials-shell-';
 const CACHE = PREFIX + '__SHELL_VERSION__';
-const SHELL = ['/', '/app.js', '/team-mail.js', '/member-profile.js', '/finance.js', '/style.css', '/madds-loader.css', '/madds-logo.png', '/Icon5.webp', '/instagram.png', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
+const SHELL = ['/', '/app.js', '/team-mail.js', '/member-profile.js', '/finance.js', '/notifications.js', '/style.css', '/madds-loader.css', '/madds-logo.png', '/Icon5.webp', '/instagram.png', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -23,4 +23,22 @@ self.addEventListener('fetch', event => {
   if (!SHELL.includes(key)) return;
   event.respondWith(caches.match(key, {cacheName: CACHE}).catch(() => undefined)
     .then(cached => cached || fetch(request)));
+});
+
+self.addEventListener('push',event=>{
+  let data;try{data=event.data.json()}catch{return}
+  if(typeof data.id!=='string'||typeof data.title!=='string'||typeof data.body!=='string')return;
+  event.waitUntil(self.registration.showNotification(data.title,{body:data.body,tag:data.id,icon:'/icon-192.png',badge:'/icon-192.png',data:{id:data.id}}));
+});
+
+self.addEventListener('notificationclick',event=>{
+  event.notification.close();
+  const id=event.notification.data?.id;
+  if(!id)return;
+  event.waitUntil((async()=>{
+    const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+    const existing=windows.find(client=>new URL(client.url).pathname==='/team');
+    if(existing){await existing.focus();existing.postMessage({type:'madds-notification',id});return}
+    await self.clients.openWindow('/team?notification='+encodeURIComponent(id));
+  })());
 });

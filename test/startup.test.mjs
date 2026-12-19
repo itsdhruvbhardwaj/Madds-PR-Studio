@@ -44,10 +44,22 @@ test('returning visits use the public Madds Socials shell even if the host would
   assert.match(await visit(path),/<title>Madds Socials<\/title>/);
  }
  assert.equal(await visit('/app.js'),shell.get('/app.js'));
+ assert.equal(await visit('/notifications.js'),shell.get('/notifications.js'));
  assert.equal(await visit('/style.css'),shell.get('/style.css'));
  for(const path of ['/api/state','/api/engagement-evidence?id=8','/api/firebase-config','/health','https://example.com/app.js']){
   assert.equal(visit(path),undefined);
  }
  assert.equal(visit('/api/submitEngagement','POST'),undefined);
  assert.equal(visit('/','POST'),undefined);
+});
+
+test('push notifications carry an inbox reference and open the team portal',async()=>{
+ const worker=await import('node:fs/promises').then(fs=>fs.readFile(new URL('../public/service-worker.js',import.meta.url),'utf8'));
+ const handlers={};let shown,opened;
+ runInNewContext(worker,{URL,self:{location:{origin:'https://socials.maddsofficial.com'},addEventListener:(name,fn)=>handlers[name]=fn,registration:{showNotification:async(title,options)=>{shown={title,options}}},clients:{matchAll:async()=>[],openWindow:async url=>{opened=url}}}});
+ let promise;
+ handlers.push({data:{json:()=>({id:'notice-id',title:'Task assigned',body:'Open your task'})},waitUntil:value=>{promise=value}});
+ await promise;assert.equal(shown.title,'Task assigned');assert.equal(shown.options.tag,'notice-id');
+ handlers.notificationclick({notification:{data:{id:'notice-id'},close(){}},waitUntil:value=>{promise=value}});
+ await promise;assert.equal(opened,'/team?notification=notice-id');
 });

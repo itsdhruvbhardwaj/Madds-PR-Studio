@@ -1,3 +1,4 @@
+import {notificationDevice,syncNotificationDevice,mountMemberNotifications,mountAdminNotifications} from './notifications.js';
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
  navigator.serviceWorker.register('/service-worker.js').catch(() => {});
 }
@@ -31,6 +32,49 @@ let filter = 'All statuses';
 let pending = false;
 let projectId = '';
 let historyPage=0;
+let pendingNotification=new URLSearchParams(location.search).get('notification');
+const openedTasks=new Set();
+function setNotificationUnread(count){
+ if(!state||state.user.role!=='team')return;
+ state.notificationUnread=count;
+ const badge=document.querySelector('[data-notification-count]');
+ if(badge){badge.textContent=count>99?'99+':String(count);badge.hidden=!count;}
+}
+async function recordTaskOpen(type,id){
+ if(!state||state.user.role!=='team')return;
+ const key=state.user.id+'/'+type+'/'+id;
+ if(openedTasks.has(key))return;
+ openedTasks.add(key);
+ try{const result=await sendRequest('notifications',{action:'open',type,task:Number(id)});setNotificationUnread(result.unread);}
+ catch{openedTasks.delete(key);}
+}
+async function openNotification(id,fromPush=false){
+ const item=await sendRequest('notifications',{action:'read',id});
+ setNotificationUnread(item.unread);
+ const type=item.post_task?'post':item.link_task?'link':null;
+ if(!type){
+  if(fromPush){tab='Notifications';render();}
+  return fromPush;
+ }
+ const taskId=item.post_task||item.link_task;
+ const findTask=()=> (type==='post'?state.engagementTasks:state.tasks).find(task=>task.id===taskId);
+ let task=findTask();
+ if(!task){
+  state=await sendRequest('state');setWorkspaceTime(state);task=findTask();
+ }
+ if(!task){tab='Notifications';render();message('This task is no longer available.');return true;}
+ projectId=String(task.campaign);tab=task.urgent_deadline?'Urgent tasks':'Submissions';
+ render();
+ const card=app.querySelector('[data-'+type+'-task="'+taskId+'"]');
+ if(card){card.open=true;card.scrollIntoView({block:'center'});await recordTaskOpen(type,taskId);}
+ else message('This task is no longer open. Check your submission history.');
+ return true;
+}
+if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',event=>{
+ if(event.data?.type!=='madds-notification'||selectedRole!=='team')return;
+ if(!state)pendingNotification=event.data.id;
+ else openNotification(event.data.id,true).catch(error=>message(error.message));
+});
 
 // A modal covers existing dialogs too. Share it across overlapping foreground operations.
 let loadingCount=0,loadingDialog;
@@ -659,7 +703,7 @@ function urgentTasks(){
    const open=['Assigned','Changes requested'].includes(task.status);
    const retry=task.status==='Rejected'&&!project.stopped?state.submissions.filter(row=>row.task===task.id).sort((a,b)=>b.id-a.id)[0]:null;
    const entry=retry?form('editLink','<input type="hidden" name="submission" value="'+retry.id+'">'+input('Published link','link','type="url" maxlength="1800" value="'+escape(retry.link)+'"'),'Resubmit for review'):open?form('submit','<input type="hidden" name="task" value="'+task.id+'">'+input('Published link','link','type="url" maxlength="1800" placeholder="https://"'),'Submit link'):'';
-   return '<article class="task" data-task-end="'+taskEnd(task)+'"><div class="task-top"><strong>Deadline &middot; '+deadline+'</strong>'+badge(task.status)+'</div><h3>'+escape(task.title)+'</h3><p>'+escape(task.portal)+'</p>'+history(task,false)+entry+'</article>';
+   return '<details class="task" data-link-task="'+task.id+'" data-task-end="'+taskEnd(task)+'"><summary><strong>'+escape(task.title)+'</strong> &middot; '+deadline+' '+badge(task.status)+'</summary><p>'+escape(task.portal)+'</p>'+history(task,false)+entry+'</details>';
   }).join('')+engagementTaskCards(posts,project));
  }).join('');
  return projects||empty('No urgent requests for your projects.');
@@ -1484,6 +1528,8 @@ app.addEventListener('input',event=>{
 });
 app.addEventListener('toggle',event=>{
  if(!event.target.open)return;
+ if(event.target.matches('[data-post-task]'))void recordTaskOpen('post',event.target.dataset.postTask);
+ if(event.target.matches('[data-link-task]'))void recordTaskOpen('link',event.target.dataset.linkTask);
  const form=event.target.querySelector(':scope > form');
  if(form)syncMemberSelection(form);
  if(event.target.matches('.urgent-create'))for(const request of event.target.querySelectorAll('form'))syncMemberSelection(request);
@@ -1593,6 +1639,8 @@ function projectSubmissions(){
  const projectCapacity=project.platform_plan?Math.min(20,Object.values(project.remaining).reduce((a,b)=>a+b,0)):Math.min(20,[...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).length);
  const capacity=Math.min(projectCapacity,project.personal?.availableToday??Infinity);
  const entry=capacity||state.drafts[project.id]?.length?linkEditor(project,portals,capacity):empty(project.personal?.availableToday===0?'No further links are scheduled for you today on this project.':'No platforms currently have an open assignment for you in this project.');
+ const assigned=[...tasks.values()].filter(task=>task.assigned_on&&taskWindowOpen(task,project)&&['Assigned','Changes requested','Rejected'].includes(task.status));
+ const assignedList=assigned.length?panel('Assigned link tasks',assigned.map(task=>'<details class="notification-link-task" data-link-task="'+task.id+'"><summary>'+escape(task.title)+' &middot; '+escape(task.portal)+'</summary><p>Due '+escape(displayDate(task.due))+' · '+escape(task.status)+'</p></details>').join('')):'';
  const submissions=state.submissions.filter(item=>tasks.has(item.task));
  const latestByTask=new Map();
  for(const item of submissions)latestByTask.set(item.task,Math.max(latestByTask.get(item.task)??0,item.id));
@@ -1604,7 +1652,7 @@ function projectSubmissions(){
   return '<tr><td>'+escape(tasks.get(item.task).portal)+'</td><td><a target="_blank" rel="noopener noreferrer" href="'+escape(item.link)+'">Open link</a></td><td>'+badge(item.status)+'</td><td>'+ (item.feedback?escape(item.feedback):'&mdash;')+'</td><td>'+edit+'</td></tr>';
  }).join('');
  const pages=submissions.length>10?'<div class="entry-actions"><button class="secondary" data-page="-1" '+(!historyPage?'disabled':'')+'>Previous</button><button class="secondary" data-page="1" '+(offset+10>=submissions.length?'disabled':'')+'>Next</button></div>':'';
- return panel('Submit a link',picker+projectDates(project)+monthlyProgress(project)+submissionLimits(project)+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Reviewer feedback</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
+ return assignedList+panel('Submit a link',picker+projectDates(project)+monthlyProgress(project)+submissionLimits(project)+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Reviewer feedback</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
 }
 const salaryMoney=value=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(value);
 function claimHistory(admin){
@@ -1645,6 +1693,7 @@ const navigationPaths={
  Projects:'M3 6h7l2 3h9v11H3z',
  'Member progress':'M4 20V4 M4 20H21 M8 16v-5 M13 16V6 M18 16V9',
  Assignments:'M8 5H5v16h14V5h-3 M9 3h6v4H9z M8 12h8 M8 16h6',
+ Notifications:'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4',
  'Urgent tasks':'M13 2L4 14h7l-1 8 10-13h-7z',
  'Review queue':'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M8 12l3 3 5-6',
  Team:'M15 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0 M5 20v-2a7 7 0 0 1 14 0v2z',
@@ -1685,17 +1734,23 @@ document.addEventListener('keydown',event=>{
 });
 function render() {
  const admin=state.user.role==='admin';
- const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Member progress':activeMemberProgress,'Urgent tasks':()=>panel('Project requests',[...state.tasks.filter(t=>t.urgent_deadline),...(state.engagementTasks||[]).filter(t=>t.urgent_deadline)].map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(taskExpiry(t))+' &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Team':team,'Social Accounts':socialAccounts,'Email':()=>'<div id="team-mail"></div>','Salary':adminSalary,'Finance':()=>'<div id="project-finance"></div>'} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Submission history':submissionHistory,'Urgent tasks':urgentTasks,'Salary':salary,'Profile':()=>'<div id="profile-page"></div>'};
+ const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Member progress':activeMemberProgress,'Urgent tasks':()=>panel('Project requests',[...state.tasks.filter(t=>t.urgent_deadline),...(state.engagementTasks||[]).filter(t=>t.urgent_deadline)].map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(taskExpiry(t))+' &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Team':team,'Social Accounts':socialAccounts,'Notifications':()=>'<div id="notifications-page"></div>','Email':()=>'<div id="team-mail"></div>','Salary':adminSalary,'Finance':()=>'<div id="project-finance"></div>'} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Submission history':submissionHistory,'Urgent tasks':urgentTasks,'Notifications':()=>'<div id="notifications-page"></div>','Salary':salary,'Profile':()=>'<div id="profile-page"></div>'};
  const items=Object.keys(views);
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';
  account.innerHTML='<span>'+escape(state.user.name)+'</span><a class="portal-link" href="/">Portals</a><button data-logout class="secondary">Sign out</button>';
+ if(!admin){account.insertAdjacentHTML('afterbegin','<button type="button" data-tab="Notifications" class="secondary notification-bell" aria-label="Notifications">'+navigationIcon('Notifications')+'<span data-notification-count '+(state.notificationUnread?'':'hidden')+'>'+escape(state.notificationUnread>99?'99+':state.notificationUnread||0)+'</span></button>');}
  const nav=items.map(item=>'<button data-tab="'+item+'" title="'+item+'" aria-label="'+item+'" '+(item===tab?'aria-current="page"':'')+'>'+navigationIcon(item)+'<span class="nav-label">'+item+'</span></button>').join('');
  const taskPage=!admin&&tab==='Submissions'&&state.campaigns.some(item=>String(item.id)===projectId&&item.taskBased);
  const heading=taskPage?'<h1>My Tasks</h1><p>Manage your assigned work and submissions.</p>':'<h1>'+tab+'</h1>';
  app.innerHTML='<div class="team-workspace"><button type="button" id="workspace-backdrop" aria-label="Close navigation" tabindex="-1"></button><aside id="workspace-sidebar" class="workspace-rail"><div class="rail-title">'+role+' workspace</div><nav aria-label="'+role+' workspace">'+nav+'<a class="mobile-portal-link" href="/">Portals</a></nav></aside><div class="workspace-main"><div class="workspace-heading">'+heading+'</div><div class="workspace-panels">'+views[tab]()+'</div></div></div>';
  setWorkspaceMenu(menuOpen);
  scheduleExpiry();
+ if(tab==='Notifications'){
+  const root=app.querySelector('#notifications-page');
+  const helpers={send:sendRequest,escape,onOpen:openNotification,onUnread:setNotificationUnread};
+  if(admin)void mountAdminNotifications(root,state,helpers);else void mountMemberNotifications(root,helpers);
+ }
  if(!admin&&tab==='Profile')openProfile(app.querySelector('#profile-page'));
  if(admin&&tab==='Finance'){
   const root=app.querySelector('#project-finance');
@@ -1846,7 +1901,7 @@ app.addEventListener('input',event=>{
   document.querySelector('#team-results').innerHTML=directoryRows();
  }
 });
-document.addEventListener('visibilitychange',refreshWorkspace);
+document.addEventListener('visibilitychange',()=>{refreshWorkspace();if(!document.hidden&&state?.user.role==='team')void syncNotificationDevice(sendRequest).catch(()=>{});});
 window.addEventListener('focus',refreshWorkspace);
 setInterval(refreshWorkspace,10000);
 // Retry only the initial read. Never replay a submission, payment, or login.
@@ -1886,6 +1941,10 @@ async function load() {
   if(projectId&&!state.campaigns.some(project=>String(project.id)===projectId))projectId='';
   if(state.user.role!==selectedRole){await login('Choose a Google account with access to this portal.');return;}
   render();
+  if(state.user.role==='team'){
+   void syncNotificationDevice(sendRequest).catch(()=>{});
+   if(pendingNotification){const id=pendingNotification;pendingNotification=null;window.history.replaceState(null,'','/team');void openNotification(id,true).catch(error=>message(error.message));}
+  }
  } catch(error){
   if(error.status===401)await login();
   else if(!state)app.innerHTML='<section class="login panel"><h1>Madds Socials</h1><p role="alert">'+escape(error.message)+'</p><a href="/'+selectedRole+'">Try again</a></section>';
@@ -1968,7 +2027,7 @@ document.addEventListener('click',async event=>{
  if(target.dataset.submissionPage){submissionPage+=Number(target.dataset.submissionPage);render();return;}
  if(target.dataset.tab){tab=target.dataset.tab;filter='All statuses';message('');render();if(narrowWorkspace.matches){setWorkspaceMenu(false);menuButton.focus();}else document.querySelector('[aria-current="page"]').focus();}
  if(target.hasAttribute('data-logout')){
-  try {await flushDraft();await request('logout',{});tab='Overview';filter='All statuses';message('');login();}
+  try {await flushDraft();await request('logout',{device:notificationDevice()});openedTasks.clear();tab='Overview';filter='All statuses';message('');login();}
   catch(error){message(error.message);}
  }
 });
@@ -2058,6 +2117,8 @@ document.addEventListener('change',async event=>{
  if(event.target.id==='status-filter'){filter=event.target.value;render();document.querySelector('#status-filter').focus();}
 });
 app.addEventListener('click',event=>{
+ const taskLink=event.target.closest('.proof-card[data-post-task] a');
+ if(taskLink)void recordTaskOpen('post',taskLink.closest('[data-post-task]').dataset.postTask);
  const approve=event.target.closest('[data-approve]');
  if(approve){
   if(pending)return;
