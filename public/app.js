@@ -902,7 +902,7 @@ function taskGroupStatus(group,now=Date.now()+clockOffset){
  const lastProof=Math.max(0,...proofs.map(proof=>Date.parse((proof.created||'').replace(' ','T')+'Z')).filter(Number.isFinite));
  const completedAt=target&&approved>=target?lastProof:now>=end?end:lastProof;
  const closedLabel=!tasks.length?'Deleted':tasks.every(task=>task.task_state==='Stopped')?'Stopped':project.stopped?'Campaign stopped':target&&approved>=target?'Fulfilled':now>=end?(proofs.length?(approved?'Expired · partially fulfilled':'Expired'):'Expired · no submissions'):'Closed';
- const label=available.length?(available.every(task=>task.task_state==='Paused')?'Paused':available.every(task=>(task.start_date||project.start_date||'')>today)?'Scheduled':'Active'):closedLabel;
+ const label=available.length?(available.every(task=>task.task_state==='Paused')?'Paused':available.every(task=>(task.start_date||project.start_date||'')>today)?'Scheduled':'Active'):open.length&&pending&&!corrections?'Awaiting review':closedLabel;
  return {category,pending,corrections,approved,target,available:available.length>0,end,completedAt,firstPending,label};
 }
 function sortedTaskGroups(groups,category){
@@ -1202,7 +1202,7 @@ function assignmentResults(){
  const groups=taskGroups(assignmentProject,true).map(group=>({...group,tasks:group.tasks.filter(inTeam),proofs:group.proofs.filter(inTeam)})).filter(group=>group.tasks.length||group.proofs.length).map(group=>({...group,summary:taskGroupStatus(group)}));
  assignmentCategoryKeys=new Set(groups.filter(group=>group.summary.category===assignmentCategory).map(group=>group.key));
  if(assignmentTitle&&!groups.some(group=>group.key===assignmentTitle))assignmentTitle='';
- const available=groups.flatMap(group=>[...group.tasks,...group.proofs]);
+ const available=groups.flatMap(group=>[...group.tasks,...group.proofs.filter(proof=>proof.name)]);
  const groupSelect='<label>Team / group<select data-assignment-filter="group"><option value="">All teams</option>'+state.teamGroups.map(g=>'<option value="'+g.id+'" '+(String(g.id)===assignmentGroup?'selected':'')+'>'+escape(g.name)+'</option>').join('')+'</select></label>';
  const titleSelect=assignmentTaskSelector(groups);
  const members=[...new Map(available.filter(row=>matchesAssignment(row,false)).map(task=>[task.member,task.name])).entries()];
