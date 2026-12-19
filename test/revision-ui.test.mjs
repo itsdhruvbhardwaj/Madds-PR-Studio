@@ -147,6 +147,7 @@ test('selector retains deleted proofs and separates equally named post tasks',()
  assert.match(html,/Needs review \(2\)/);
  assert.match(html,/Completed \(1\)/);
  assert.match(html,/data-task-search=/);
+ assert.match(html,/class="secondary task-picker-option"/);
  ui.assignmentTitle=ui.assignmentTaskKey(tasks[0]);
  assert.equal(ui.matchesAssignment(proofs[0]),true);
  assert.equal(ui.matchesAssignment(proofs[1]),false);

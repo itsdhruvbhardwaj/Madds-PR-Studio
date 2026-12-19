@@ -1111,11 +1111,11 @@ function assignmentTaskSelector(groups){
    const task=group.task;
    const date=task.expires_at||task.urgent_deadline||task.end_date||task.due;
    const info=[task.campaignTitle||group.project.title,task.portal,date&&taskExpiry(task),group.summary.label,taskGroupCounts(group.summary)].filter(Boolean).join(' · ');
-   return '<button type="button" class="task-picker-option" data-assignment-task="'+escape(group.key)+'" data-task-status="'+group.summary.category+'" data-task-search="'+escape((task.title+' '+info).toLowerCase())+'" aria-pressed="'+(group.key===assignmentTitle)+'"><strong>'+escape(task.title)+'</strong><small>'+escape(info)+'</small></button>';
+   return '<button type="button" class="secondary task-picker-option" data-assignment-task="'+escape(group.key)+'" data-task-status="'+group.summary.category+'" data-task-search="'+escape((task.title+' '+info).toLowerCase())+'" aria-pressed="'+(group.key===assignmentTitle)+'"><strong>'+escape(task.title)+'</strong><small>'+escape(info)+'</small></button>';
   }).join('');
   return '<details class="task-picker-group" '+(key==='completed'?'':'open')+'><summary>'+label+' ('+rows.length+')</summary><div>'+buttons+'</div></details>';
  }).join('');
- return '<div class="assignment-task-selector"><span>Task name</span><details class="task-picker"><summary aria-label="Choose task">'+escape(title)+'</summary><div class="task-picker-options"><input type="search" data-task-picker-search aria-label="Search tasks" placeholder="Search tasks or projects"><button type="button" class="task-picker-option" data-assignment-task="" aria-pressed="'+(!assignmentTitle)+'">All tasks</button>'+categories+'<p data-task-picker-empty hidden>No matching tasks.</p></div></details></div>'+
+ return '<div class="assignment-task-selector"><span>Task name</span><details class="task-picker"><summary aria-label="Choose task">'+escape(title)+'</summary><div class="task-picker-options"><input type="search" data-task-picker-search aria-label="Search tasks" placeholder="Search tasks or projects"><button type="button" class="secondary task-picker-option" data-assignment-task="" aria-pressed="'+(!assignmentTitle)+'">All tasks</button>'+categories+'<p data-task-picker-empty hidden>No matching tasks.</p></div></details></div>'+
   '<div class="assignment-category-filters"><button type="button" class="secondary" data-assignment-category="" aria-pressed="'+(!assignmentCategory)+'">All tasks ('+groups.length+')</button>'+quick+'</div>';
 }
 function reviewDecision(action,id,status,deleted=false,proof=null){
