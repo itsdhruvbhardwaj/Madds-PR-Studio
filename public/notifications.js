@@ -22,6 +22,7 @@ export function syncNotificationDevice(send){
 function decodeKey(key){return Uint8Array.from(atob(key.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));}
 function deviceLabel(member){return Number(member.enabled)>0?'Enabled · '+member.enabled+' device'+(Number(member.enabled)===1?'':'s'):member.checked?'Not enabled':'Not checked';}
 const destinationLabels={home:'Home',submissions:'Submissions',task:'Specific task',inbox:'Notification inbox'};
+const isApprovalNotice=item=>item.kind==='review'&&item.title?.trim().toLowerCase()==='submission approved';
 function notificationAction(item){
  if(item.post_task||item.link_task||item.destination==='task')return 'Open task';
  if(item.destination==='home')return 'Open home';
@@ -30,13 +31,39 @@ function notificationAction(item){
 }
 
 export async function mountMemberNotifications(root,{send,escape,onOpen,onUnread}){
+ let approvalObserver;
  const refresh=async()=>{
+  approvalObserver?.disconnect();
   const data=await send('notifications');
   if(!root.isConnected)return;
   onUnread(data.unread);
   const enabled=await syncNotificationDevice(send).catch(()=>false);
   if(!root.isConnected)return;
-  root.innerHTML=`<section class="panel notification-panel"><div class="notification-toolbar"><div><h2>Device notifications</h2><p class="muted">${enabled?'Enabled on this device':!supported()?'Web push is unavailable here. On iPhone, install the web app from Safari.':Notification.permission==='denied'?'Blocked by browser settings':'Enable to receive new tasks and announcements.'}</p></div>${supported()?`<button type="button" data-push-toggle ${Notification.permission==='denied'?'disabled':''}>${enabled?'Disable':'Enable'} notifications</button>`:''}</div><p role="status" data-notification-status></p></section><section class="panel notification-panel"><div class="notification-toolbar"><h2>Inbox (${data.unread} unread)</h2><button type="button" class="secondary" data-notification-refresh>Refresh</button></div>${data.items.length?data.items.map(item=>`<article class="notification-entry ${item.read_at?'':'is-unread'}"><div><strong>${escape(item.title)}</strong><p>${escape(item.message)}</p><small>${date(item.created)}${item.read_at?'':' · Unread'}</small></div><button type="button" class="secondary" data-notification-id="${escape(item.id)}">${notificationAction(item)}</button></article>`).join(''):'<p class="muted">No notifications yet.</p>'}</section>`;
+  root.innerHTML=`<section class="panel notification-panel"><div class="notification-toolbar"><div><h2>Device notifications</h2><p class="muted">${enabled?'Enabled on this device':!supported()?'Web push is unavailable here. On iPhone, install the web app from Safari.':Notification.permission==='denied'?'Blocked by browser settings':'Enable to receive new tasks and announcements.'}</p></div>${supported()?`<button type="button" data-push-toggle ${Notification.permission==='denied'?'disabled':''}>${enabled?'Disable':'Enable'} notifications</button>`:''}</div><p role="status" data-notification-status></p></section><section class="panel notification-panel"><div class="notification-toolbar"><h2 data-inbox-title>Inbox (${data.unread} unread)</h2><button type="button" class="secondary" data-notification-refresh>Refresh</button></div>${data.items.length?data.items.map(item=>`<article class="notification-entry ${item.read_at?'':'is-unread'}" ${isApprovalNotice(item)&&!item.read_at?`data-approval-read="${escape(item.id)}"`:''}><div><strong>${escape(item.title)}</strong><p>${escape(item.message)}</p><small>${date(item.created)}${item.read_at?'':'<span data-unread-label> · Unread</span>'}</small></div>${isApprovalNotice(item)?'':`<button type="button" class="secondary" data-notification-id="${escape(item.id)}">${notificationAction(item)}</button>`}</article>`).join(''):'<p class="muted">No notifications yet.</p>'}</section>`;
+  let readQueue=Promise.resolve();
+  const markViewed=entry=>{
+   if(entry.dataset.approvalPending||!root.isConnected)return;
+   entry.dataset.approvalPending='true';
+   readQueue=readQueue.then(async()=>{
+    if(!root.isConnected)return;
+    try{
+     const result=await send('notifications',{action:'read',id:entry.dataset.approvalRead});
+     onUnread(result.unread);
+     const heading=root.querySelector('[data-inbox-title]');
+     if(heading)heading.textContent='Inbox ('+result.unread+' unread)';
+     entry.classList.remove('is-unread');entry.querySelector('[data-unread-label]')?.remove();
+     delete entry.dataset.approvalRead;
+    }catch{delete entry.dataset.approvalPending;}
+   });
+  };
+  const approvals=root.querySelectorAll('[data-approval-read]');
+  if('IntersectionObserver' in window){
+   approvalObserver=new IntersectionObserver(entries=>{
+    if(!root.isConnected){approvalObserver.disconnect();return;}
+    for(const entry of entries)if(entry.isIntersecting){approvalObserver.unobserve(entry.target);markViewed(entry.target);}
+   });
+   for(const entry of approvals)approvalObserver.observe(entry);
+  }else for(const entry of approvals)markViewed(entry);
   const toggle=root.querySelector('[data-push-toggle]');
   if(toggle)toggle.onclick=async()=>{
    toggle.disabled=true;

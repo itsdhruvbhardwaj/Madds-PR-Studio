@@ -492,7 +492,7 @@ function commentName(proof){
  return proof.username?'<span class="proof-username">'+escape(proof.username)+'</span>':'';
 }
 function extractedComment(proof){
- const labels={pending:'AI scan pending',matched:'AI found the selected username',not_found:'AI did not find the selected username',uncertain:'AI could not confirm the comment',unavailable:'AI scan unavailable'};
+ const labels={pending:'AI scan pending',not_found:'AI did not find the selected username',uncertain:'AI could not confirm the comment',unavailable:'AI scan unavailable'};
  const note=state.user.role==='admin'&&labels[proof.ai_scan]&&proof.status==='Submitted'
   ?'<div class="scan-note">'+labels[proof.ai_scan]+'. Check the screenshot before approving.</div>':'';
  return note+(proof.comment_text?'<div class="proof-text"><strong>'+(proof.ai_scan?'AI transcription':'Comment from screenshot')+'</strong><span>'+escape(proof.comment_text)+'</span></div>':'');
@@ -540,6 +540,7 @@ function setWorkspaceTime(snapshot){
 function taskEnd(task){
  if(task.expires_at)return Date.parse(task.expires_at);
  if(task.urgent_deadline)return Date.parse(task.urgent_deadline+':00+05:30');
+ if(!task.end_date&&task.due)return Date.parse(task.due+'T00:00:00+05:30')+86400000;
  return task.end_date?Date.parse(task.end_date+'T00:00:00+05:30')+86400000:Infinity;
 }
 function taskWindowOpen(task,project){
@@ -547,6 +548,17 @@ function taskWindowOpen(task,project){
  const now=Date.now()+clockOffset;
  const today=new Date(now+330*60000).toISOString().slice(0,10);
  return (!project.start_date||today>=project.start_date)&&(!project.end_date||today<=project.end_date)&&(!task.start_date||today>=task.start_date)&&now<taskEnd(task);
+}
+function correctionOpen(proof){
+ return proof?.status==='Changes requested'&&Number(proof.correction_until)>Date.now()+clockOffset;
+}
+function taskVisible(task,project){
+ return !project.stopped&&(!task.task_state||task.task_state==='Active')&&
+  (taskWindowOpen(task,project)||Number(task.correction_until)>Date.now()+clockOffset);
+}
+function taskCardEnd(task,project){
+ const projectEnd=project.end_date?Date.parse(project.end_date+'T00:00:00+05:30')+86400000:Infinity;
+ return Math.max(Math.min(taskEnd(task),projectEnd),Number(task.correction_until)||0);
 }
 // Remove expired cards even when the user has a form open and polling is paused.
 // Keep other in-progress proof files and drafts intact.
@@ -559,8 +571,10 @@ function scheduleExpiry(){
  for(const task of [...state.engagementTasks,...state.tasks]){
   const end=taskEnd(task);
   if(end>now&&end<next)next=end;
+  const correctionEnd=Number(task.correction_until);
+  if(correctionEnd>now&&correctionEnd<next)next=correctionEnd;
  }
- if(admin)for(const project of state.campaigns){
+ for(const project of state.campaigns){
   const end=project.end_date?Date.parse(project.end_date+'T00:00:00+05:30')+86400000:Infinity;
   if(end>now&&end<next)next=end;
  }
@@ -633,7 +647,7 @@ function taskProofHistory(task,submissions,project){
   const mode=engagementMode(item);
   const link=['link','both'].includes(mode)&&item.evidence?'<a target="_blank" rel="noopener noreferrer" href="'+escape(item.evidence)+'">Open link</a>':'';
   const image=['screenshot','both'].includes(mode)?'<a href="/api/engagement-evidence?id='+item.id+'&amp;portal=team" data-view-screenshot>Screenshot</a>':'';
-  const editable=canEdit&&['Submitted','Changes requested'].includes(item.status);
+  const editable=!project.stopped&&(canEdit||correctionOpen(item))&&['Submitted','Changes requested'].includes(item.status);
   const editor='proof-editor-'+item.id;
   const edit=editable?'<button type="button" aria-expanded="false" aria-controls="'+editor+'" data-edit-proof>Edit</button>':'';
   const comment=item.comment_text?'<small>'+(item.ai_scan?'AI transcription':'Transcription')+'</small>'+escape(item.comment_text):'&mdash;';
@@ -642,13 +656,14 @@ function taskProofHistory(task,submissions,project){
    item.username?'<strong>'+escape(item.username)+'</strong>':'&mdash;',
    comment,
    image+link+(item.duplicate?'<small class="warning">Possible duplicate</small>':''),
-   badge(item.status)+(item.feedback?'<small>'+escape(item.feedback)+'</small>':''),
+   badge(item.status)+(item.feedback?'<small>'+escape(item.feedback)+'</small>':'')+
+    (correctionOpen(item)?'<small>Correct by '+escape(proofDate(Number(item.correction_until),true))+' IST</small>':''),
    edit||item.status!=='Approved'?'<div class="proof-actions">'+edit+deleteProofForm(item,'Delete')+'</div>':'&mdash;'
   ];
   const row='<tr>'+cells.map((value,i)=>'<td data-label="'+headings[i]+'"><div>'+value+'</div></td>').join('')+'</tr>';
   return row+(editable?'<tr hidden class="proof-editor" id="'+editor+'"><td colspan="6">'+engagementEntry(task,item)+'</td></tr>':'');
  }).join('');
- return '<details class="submission-history"><summary>'+proofIcon('history')+'<strong>Submission History</strong><span class="history-count">'+submissions.length+'</span>'+(approved?'<span class="history-hint">'+approved+' approved</span>':'')+proofIcon('down')+'</summary>'+
+ return '<details class="submission-history" '+(submissions.some(correctionOpen)?'open':'')+'><summary>'+proofIcon('history')+'<strong>Submission History</strong><span class="history-count">'+submissions.length+'</span>'+(approved?'<span class="history-hint">'+approved+' approved</span>':'')+proofIcon('down')+'</summary>'+
   (rows?'<div class="proof-ledger"><table aria-label="Submission history for '+escape(task.title)+'"><thead><tr>'+headings.map(label=>'<th scope="col">'+label+'</th>').join('')+'</tr></thead><tbody>'+rows+'</tbody></table></div>':'<p class="no-proof">No submissions yet.</p>')+'</details>';
 }
 function proofProgress(task,submissions){
@@ -680,7 +695,7 @@ function engagementTaskCard(task,project,submissions,remaining,revision,done){
  const logo=socialLogo(task.portal);
  const assignedPost=`<a class="proof-post" ${postLink}>${logo}Open ${portal} Post${proofIcon('open')}</a>`;
  const submit=done?'<p class="task-finished">'+proofIcon('check')+'You have completed this task.</p>':
-  revision&&!remaining?'':
+  revision&&(!remaining||!open)?'':
   `<section class="proof-submit">
   <div class="proof-intro"><span class="cloud-mark">${proofIcon('upload')}</span>
    <div><h4>Submit Your Proof</h4>${canSubmit?(engagementMode(task)==='link_only'?'<p>Paste the link to your '+portal+' comment.</p>':'<p>After completing the '+portal+' task, upload your screenshot here.</p>'):''}</div>
@@ -689,10 +704,10 @@ function engagementTaskCard(task,project,submissions,remaining,revision,done){
   ${canSubmit?'<details class="proof-entry"><summary><span>'+proofIcon('send')+'Submit Proof'+proofIcon('arrow')+'</span><span>Close form</span></summary>'+
    submissionForm+'</details><small>'+proofIcon('info')+' Your submission will be reviewed for approval.</small>':submissionForm}
  </section>`;
- return `<details name="post-tasks" data-task-end="${taskEnd(task)}" data-post-task="${task.id}" class="proof-card${revision?' needs-changes':''}">
+ return `<details name="post-tasks" data-task-end="${taskCardEnd(task,project)}" data-post-task="${task.id}" class="proof-card${revision?' needs-changes':''}">
   <summary class="task-overview">
    <div class="proof-top"><span>${logo}${portal} task</span>${expires?'<time title="India Standard Time">'+proofIcon('clock')+' Expires '+expires+'</time>':''}</div>
-   <h3>${taskTitleLink(task)}${proofIcon('down')}</h3>
+   <h3><span class="task-name">${escape(task.title)}</span>${proofIcon('down')}</h3>
    <p class="proof-description">${task.portal==='Instagram'?task.comments_per_id+' comment'+(task.comments_per_id===1?'':'s')+' per username':task.submission_limit+' submission'+(task.submission_limit===1?'':'s')+' per member'}.</p>
    <div class="proof-stats"><span>${proofIcon('wallet')}<b>${salaryMoney((task.effective_pay_paise??250)/100)}</b> per approval</span>
     <strong class="${done?'task-status-completed':revision?'task-status-revision':'task-status-remaining'}">${proofIcon(done?'check':'clock')}${done?'Completed':revision?'Changes requested':remaining+' submission'+(remaining===1?'':'s')+' left'}</strong></div>
@@ -704,15 +719,15 @@ function engagementTaskCard(task,project,submissions,remaining,revision,done){
 function urgentTasks(){
  const urgent=state.tasks.filter(task=>task.urgent_deadline).sort((a,b)=>a.urgent_deadline.localeCompare(b.urgent_deadline));
  const projects=state.campaigns.map(project=>{
-  const tasks=urgent.filter(task=>task.campaign===project.id&&taskWindowOpen(task,project));
-  const posts=(state.engagementTasks||[]).filter(task=>task.campaign===project.id&&task.urgent_deadline&&taskWindowOpen(task,project));
+  const tasks=urgent.filter(task=>task.campaign===project.id&&taskVisible(task,project));
+  const posts=(state.engagementTasks||[]).filter(task=>task.campaign===project.id&&task.urgent_deadline&&taskVisible(task,project));
   if(!tasks.length&&!posts.length)return '';
   return panel(escape(project.title),tasks.map(task=>{
    const deadline=escape(taskExpiry(task));
    const open=['Assigned','Changes requested'].includes(task.status);
    const retry=task.status==='Rejected'&&!project.stopped?state.submissions.filter(row=>row.task===task.id).sort((a,b)=>b.id-a.id)[0]:null;
    const entry=retry?form('editLink','<input type="hidden" name="submission" value="'+retry.id+'">'+input('Published link','link','type="url" maxlength="1800" value="'+escape(retry.link)+'"'),'Resubmit for review'):open?form('submit','<input type="hidden" name="task" value="'+task.id+'">'+input('Published link','link','type="url" maxlength="1800" placeholder="https://"'),'Submit link'):'';
-   return '<details class="task" data-link-task="'+task.id+'" data-task-end="'+taskEnd(task)+'"><summary><strong>'+escape(task.title)+'</strong> &middot; '+deadline+' '+badge(task.status)+'</summary><p>'+escape(task.portal)+'</p>'+history(task,false)+entry+'</details>';
+   return '<details class="task" data-link-task="'+task.id+'" data-task-end="'+taskCardEnd(task,project)+'"><summary><strong>'+escape(task.title)+'</strong> &middot; '+deadline+' '+badge(task.status)+'</summary><p>'+escape(task.portal)+'</p>'+history(task,false)+entry+'</details>';
   }).join('')+engagementTaskCards(posts,project));
  }).join('');
  return projects||empty('No urgent requests for your projects.');
@@ -1342,22 +1357,31 @@ function teamMonthlyProgress(){
  const total=panel('Total approved across all projects','<strong class="salary-amount">'+(approvedLinks+approvedProofs)+'</strong><p>'+approvedLinks+' approved links &middot; '+approvedProofs+' approved task submissions</p>');
  return total+state.campaigns.map(project=>panel(escape(project.title),projectDates(project)+'<p>'+projectApproved(project,state.user.id)+'</p>')).join('');
 }
+function teamHomeMetrics(projectId=null){
+ const projects=state.campaigns.filter(p=>projectId==null||p.id===projectId);
+ const {assigned,completed,changes,rejected}=projects.reduce((total,p)=>{
+  for(const key of Object.keys(total))total[key]+=Number(p.teamMetrics?.[key])||0;
+  return total;
+ },{assigned:0,completed:0,changes:0,rejected:0});
+ return {projects:projects.length,assigned,completed,rate:assigned?Math.round(100*completed/assigned):0,changes,rejected};
+}
+function homeMetric(label,value){
+ return '<div class="home-metric"><span>'+label+'</span><strong>'+value+'</strong></div>';
+}
 function myProjects(){
- if(!state.campaigns.length)return panel('Assigned projects',empty('Projects appear here after an admin assigns you work.'));
- return '<div class="member-projects">'+state.campaigns.map(project=>{
-  let progress=projectApproved(project,state.user.id);
-  if(project.taskBased){
-   const tasks=(state.engagementTasks||[]).filter(task=>task.campaign===project.id && !task.urgent_deadline);
-   const projectProofs=postProofs(project,state.user.id).filter(proof=>!proof.urgent_deadline);
-   const approved=projectProofs.filter(proof=>proof.status==='Approved').length;
-   const activeTasks=tasks.filter(task=>taskWindowOpen(task,project));
-   const pending=activeTasks.map(task=>proofProgress(task,projectProofs.filter(p=>p.task===task.id))).filter(p=>!p.done);
-   const remaining=pending.reduce((total,p)=>total+p.remaining+p.revisions,0);
-   progress='<strong>'+pending.length+' ongoing task'+(pending.length===1?'':'s')+'</strong> &middot; '+remaining+' remaining submission'+(remaining===1?'':'s')+' &middot; '+approved+' approved proofs';
-   if(project.stopped)progress=approved+' approved proofs &middot; Campaign stopped';
-  }
-  return '<article class="panel member-project"><h2>'+escape(project.title)+'</h2>'+projectDates(project)+'<p class="member-project-status">'+progress+'</p>'+'<button data-project="'+project.id+'">'+(project.taskBased?'Open project tasks':state.drafts[project.id]?.length?'Resume draft':'Submit a link')+'</button></article>';
- }).join('')+'</div>';
+ const total=teamHomeMetrics();
+ const summary='<section class="member-home-summary" aria-label="Overall analysis"><h2>Analysis</h2><div class="member-home-grid">'+
+  homeMetric('Assigned projects',total.projects)+homeMetric('Tasks assigned',total.assigned)+
+  homeMetric('Tasks completed',total.completed)+homeMetric('Completion rate',total.rate+'%')+
+  homeMetric('Changes requested',total.changes)+homeMetric('Rejected',total.rejected)+'</div></section>';
+ const projects=state.campaigns.map(project=>{
+  const metrics=teamHomeMetrics(project.id);
+  return '<article class="panel member-project"><h3>'+escape(project.title)+'</h3>'+
+   '<div class="member-project-metrics">'+homeMetric('Assigned',metrics.assigned)+homeMetric('Approved',metrics.completed)+
+   homeMetric('Rejected',metrics.rejected)+homeMetric('Rate',metrics.rate+'%')+'</div>'+
+   '<button data-project="'+project.id+'">'+(project.taskBased?'Open project tasks':state.drafts[project.id]?.length?'Resume draft':'Submit a link')+'</button></article>';
+ }).join('');
+ return summary+'<section class="member-home-projects"><h2>My projects</h2>'+(projects?'<div class="member-projects">'+projects+'</div>':empty('Projects appear here after an admin assigns you work.'))+'</section>';
 }
 let teamSearch='',directoryGroup='';
 let teamPage=0;
@@ -1536,6 +1560,9 @@ app.addEventListener('input',event=>{
  const form=event.target.closest('form[data-action="submitBatch"]');
  if(form&&!pending)captureDraft(form);
 });
+app.addEventListener('click',event=>{
+ if(event.target.closest('.task-overview .task-name'))event.preventDefault();
+},true);
 app.addEventListener('toggle',event=>{
  if(!event.target.open)return;
  if(event.target.matches('[data-post-task]'))void recordTaskOpen('post',event.target.dataset.postTask);
@@ -1619,7 +1646,7 @@ function submissionHistory(){
   const proof=link?'<a target="_blank" rel="noopener noreferrer" href="'+escape(link)+'">Open link</a>':'';
   const screenshot=['screenshot','both'].includes(item.format)?'<a href="/api/engagement-evidence?id='+item.id+'&amp;portal=team" data-view-screenshot>Screenshot</a>':'';
   const name=item.username?'<small>'+escape(item.username)+'</small>':'';
-  const title=kind==='Post task'||item.title!=='Monthly platform submission'?'<small>'+taskTitleLink(item)+'</small>':'';
+  const title=kind==='Post task'||item.title!=='Monthly platform submission'?'<small>'+escape(item.title)+'</small>':'';
   const decision=item.status==='Submitted'?'<span class="badge status-badge status-submitted submitted">Pending review</span>':badge(item.status);
   return '<tr><td data-label="Submitted">'+escape(timestamp)+'</td><td data-label="Work"><strong>'+kind+'</strong>'+title+'</td>'+
    '<td data-label="Platform">'+escape(item.portal)+name+'</td><td data-label="Proof"><div class="history-proof">'+proof+screenshot+'</div></td>'+
@@ -1639,7 +1666,7 @@ function projectSubmissions(){
  if(!project)return '<section class="submission-desk">'+panel('Select project',picker+empty(state.campaigns.length?'Choose a project to start.':'You have no assigned projects.'))+'</section>';
  if(project.taskBased){
   const tasks=(state.engagementTasks||[]).filter(task=>task.campaign===project.id&&!task.urgent_deadline);
-  const active=tasks.filter(task=>taskWindowOpen(task,project));
+  const active=tasks.filter(task=>taskVisible(task,project));
   const taskList=active.length?'<label class="assignment-search">Search by task name<input id="post-task-search" type="search" placeholder="Enter a task name"></label><p hidden id="no-task-match">No matching tasks.</p><div class="engagement-task-grid">'+engagementTaskCards(active,project)+'</div>':empty('No active tasks for this project. Find past work in Submission history.');
   const dates=project.start_date&&project.end_date?'<p>'+proofIcon('calendar')+proofDate(project.start_date)+' &ndash; '+proofDate(project.end_date)+' &middot; '+inclusiveDays(project.start_date,project.end_date)+' days</p>':projectDates(project);
   return '<section class="submission-desk proof-desk"><div class="proof-project">'+picker.replace('<label>Project','<label>Select project')+dates+'</div>'+taskList+'<footer class="tasks-footer">MADDs Socials &middot; Your work, your progress.</footer></section>';
@@ -1649,17 +1676,18 @@ function projectSubmissions(){
  const projectCapacity=project.platform_plan?Math.min(20,Object.values(project.remaining).reduce((a,b)=>a+b,0)):Math.min(20,[...tasks.values()].filter(task=>['Assigned','Changes requested'].includes(task.status)).length);
  const capacity=Math.min(projectCapacity,project.personal?.availableToday??Infinity);
  const entry=capacity||state.drafts[project.id]?.length?linkEditor(project,portals,capacity):empty(project.personal?.availableToday===0?'No further links are scheduled for you today on this project.':'No platforms currently have an open assignment for you in this project.');
- const assigned=[...tasks.values()].filter(task=>task.assigned_on&&taskWindowOpen(task,project)&&['Assigned','Changes requested','Rejected'].includes(task.status));
+ const assigned=[...tasks.values()].filter(task=>task.assigned_on&&taskVisible(task,project)&&['Assigned','Changes requested','Rejected'].includes(task.status));
  const assignedList=assigned.length?panel('Assigned link tasks',assigned.map(task=>'<details class="notification-link-task" data-link-task="'+task.id+'"><summary>'+escape(task.title)+' &middot; '+escape(task.portal)+'</summary><p>Due '+escape(displayDate(task.due))+' · '+escape(task.status)+'</p></details>').join('')):'';
  const submissions=state.submissions.filter(item=>tasks.has(item.task));
  const latestByTask=new Map();
  for(const item of submissions)latestByTask.set(item.task,Math.max(latestByTask.get(item.task)??0,item.id));
  const offset=historyPage*10;
  const rows=submissions.slice(offset,offset+10).map(item=>{
-  const revision=item.status==='Changes requested'||(item.status==='Rejected'&&!project.stopped&&taskWindowOpen(tasks.get(item.task),project));
+  const revision=(item.status==='Changes requested'&&(taskWindowOpen(tasks.get(item.task),project)||correctionOpen(item)))||(item.status==='Rejected'&&!project.stopped&&taskWindowOpen(tasks.get(item.task),project));
   const editable=(revision||item.status==='Submitted')&&latestByTask.get(item.task)===item.id&&tasks.get(item.task).status===item.status;
   const edit=editable?'<details><summary>'+(revision?'Edit and resubmit':'Edit link')+'</summary>'+form('editLink','<input type="hidden" name="submission" value="'+item.id+'">'+input('Published link','link','type="url" maxlength="1800" value="'+escape(item.link)+'"'),revision?'Resubmit for review':'Save link')+'</details>':'';
-  return '<tr><td>'+escape(tasks.get(item.task).portal)+'</td><td><a target="_blank" rel="noopener noreferrer" href="'+escape(item.link)+'">Open link</a></td><td>'+badge(item.status)+'</td><td>'+ (item.feedback?escape(item.feedback):'&mdash;')+'</td><td>'+edit+'</td></tr>';
+  const deadline=correctionOpen(item)?'<small>Correct by '+escape(proofDate(Number(item.correction_until),true))+' IST</small>':'';
+  return '<tr><td>'+escape(tasks.get(item.task).portal)+'</td><td><a target="_blank" rel="noopener noreferrer" href="'+escape(item.link)+'">Open link</a></td><td>'+badge(item.status)+deadline+'</td><td>'+ (item.feedback?escape(item.feedback):'&mdash;')+'</td><td>'+edit+'</td></tr>';
  }).join('');
  const pages=submissions.length>10?'<div class="entry-actions"><button class="secondary" data-page="-1" '+(!historyPage?'disabled':'')+'>Previous</button><button class="secondary" data-page="1" '+(offset+10>=submissions.length?'disabled':'')+'>Next</button></div>':'';
  return assignedList+panel('Submit a link',picker+projectDates(project)+monthlyProgress(project)+submissionLimits(project)+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Reviewer feedback</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
@@ -1700,6 +1728,7 @@ const navigationPaths={
  Email:'M3 5h18v14H3z M3 6l9 7 9-7',
  Salary:'M3 7h18v13H3z M3 7V5l14-2v4 M16 12h5v4h-5z',
  Overview:'M3 10l9-7 9 7 M5 9v12h5v-7h4v7h5V9',
+ 'My Projects':'M3 10l9-7 9 7 M5 9v12h5v-7h4v7h5V9',
  Projects:'M3 6h7l2 3h9v11H3z',
  'Member progress':'M4 20V4 M4 20H21 M8 16v-5 M13 16V6 M18 16V9',
  Assignments:'M8 5H5v16h14V5h-3 M9 3h6v4H9z M8 12h8 M8 16h6',
@@ -1750,9 +1779,12 @@ function render() {
  const role=admin?'Admin':'Team';
  account.innerHTML='<span>'+escape(state.user.name)+'</span><a class="portal-link" href="/">Portals</a><button data-logout class="secondary">Sign out</button>';
  if(!admin){account.insertAdjacentHTML('afterbegin','<button type="button" data-tab="Notifications" class="secondary notification-bell" aria-label="Notifications">'+navigationIcon('Notifications')+'<span data-notification-count '+(state.notificationUnread?'':'hidden')+'>'+escape(state.notificationUnread>99?'99+':state.notificationUnread||0)+'</span></button>');}
- const nav=items.map(item=>'<button data-tab="'+item+'" title="'+item+'" aria-label="'+item+'" '+(item===tab?'aria-current="page"':'')+'>'+navigationIcon(item)+'<span class="nav-label">'+item+'</span></button>').join('');
+ const nav=items.map(item=>{
+  const label=!admin&&item==='My Projects'?'Home':item;
+  return '<button data-tab="'+item+'" title="'+label+'" aria-label="'+label+'" '+(item===tab?'aria-current="page"':'')+'>'+navigationIcon(item)+'<span class="nav-label">'+label+'</span></button>';
+ }).join('');
  const taskPage=!admin&&tab==='Submissions'&&state.campaigns.some(item=>String(item.id)===projectId&&item.taskBased);
- const heading=taskPage?'<h1>My Tasks</h1><p>Manage your assigned work and submissions.</p>':'<h1>'+tab+'</h1>';
+ const heading=taskPage?'<h1>My Tasks</h1><p>Manage your assigned work and submissions.</p>':'<h1>'+(!admin&&tab==='My Projects'?'Home':tab)+'</h1>';
  app.innerHTML='<div class="team-workspace"><button type="button" id="workspace-backdrop" aria-label="Close navigation" tabindex="-1"></button><aside id="workspace-sidebar" class="workspace-rail"><div class="rail-title">'+role+' workspace</div><nav aria-label="'+role+' workspace">'+nav+'<a class="mobile-portal-link" href="/">Portals</a></nav></aside><div class="workspace-main"><div class="workspace-heading">'+heading+'</div><div class="workspace-panels">'+views[tab]()+'</div></div></div>';
  setWorkspaceMenu(menuOpen);
  scheduleExpiry();
@@ -1787,7 +1819,7 @@ function applyReview(action,review){
  const rows=post?state.engagementSubmissions:state.submissions;
  const tasks=post?state.engagementTasks:state.tasks;
  const item=rows.find(row=>row.id===review.id);
- if(item)Object.assign(item,{status:review.status,feedback:review.feedback});
+ if(item)Object.assign(item,{status:review.status,feedback:review.feedback,correction_until:review.correction_until});
  const task=tasks.find(row=>row.id===review.task);
  if(task)task.status=review.taskStatus;
  if(post)for(const row of rows)if(row.task===review.task)row.task_status=review.taskStatus;

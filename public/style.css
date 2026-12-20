@@ -1662,3 +1662,25 @@ body.team-theme .remaining-count,html[data-theme=dark] body.team-theme .remainin
  background:var(--theme-remaining-bg);color:var(--theme-remaining-text);
 }
 body.team-theme .proof-card .proof-stats .task-status-remaining svg {background:var(--theme-remaining-icon);color:white}
+
+.member-home-summary,.member-home-projects {min-width:0}
+.member-home-summary h2,.member-home-projects h2 {margin:0 0 .65rem;font-size:1.15rem}
+.member-home-grid,.member-project-metrics {display:grid;gap:.5rem}
+.member-home-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
+.member-project-metrics {grid-template-columns:repeat(4,minmax(0,1fr));margin:.7rem 0}
+body.team-theme .home-metric {
+ min-width:0;display:grid;gap:.15rem;padding:.55rem .7rem;
+ border:1px solid var(--theme-border);border-radius:.65rem;
+ background:var(--theme-panel);color:var(--theme-text);
+}
+.home-metric span {font-size:.78rem;line-height:1.25;color:var(--theme-muted,var(--theme-text))}
+.home-metric strong {font-size:1.25rem;line-height:1.2}
+.member-project h3 {margin:0;font-size:1.05rem}
+.member-project-metrics .home-metric {padding:.4rem .5rem}
+.member-project-metrics .home-metric strong {font-size:1rem}
+.task-overview .task-name {cursor:default;text-decoration:none;color:inherit}
+@media(max-width:760px) {
+ .member-home-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .member-project-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .member-projects {gap:.65rem}
+}

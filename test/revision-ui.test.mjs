@@ -27,6 +27,16 @@ function view(names,context){
  return context;
 }
 
+test('submitted proofs omit successful AI scan notices and retain useful review information',()=>{
+ const ui=view(['extractedComment'],{state:{user:{role:'admin'}},escape:String});
+ const proof={status:'Submitted',ai_scan:'matched',comment_text:'Keep going'};
+ const html=ui.extractedComment(proof);
+ assert.doesNotMatch(html,/scan-note|AI found the selected username/);
+ assert.match(html,/AI transcription/);
+ assert.match(html,/Keep going/);
+ assert.match(ui.extractedComment({...proof,ai_scan:'uncertain'}),/AI could not confirm the comment/);
+});
+
 test('assignments initially select and match submitted work',()=>{
  const initial=source.match(/let assignmentStatus='([^']+)'/)[1];
  const ui=view(['assignmentResults','matchesAssignmentStatus'],{
@@ -86,21 +96,47 @@ test('a full task with requested changes stays ongoing without opening a new slo
  const proof={task:1,campaign:10,member:2,status:'Changes requested',username:'first'};
  const state={user:{id:2},campaigns:[project],engagementTasks:[task],engagementSubmissions:[proof],
   commentAccounts:['first','second'].map(username=>({platform:'Instagram',username,usage:{}}))};
- const ui=view(['myProjects','postProofs','proofProgress','engagementTaskCards','engagementTaskCard','engagementEntry','engagementMode','form','select'],{
-  state,escape:String,taskTitleLink:t=>t.title,taskWindowOpen:()=>true,projectDates:()=>'',projectApproved:()=>0,taskEnd:()=>1,
+ const ui=view(['postProofs','proofProgress','engagementTaskCards','engagementTaskCard','engagementEntry','engagementMode','form','select'],{
+  state,escape:String,taskWindowOpen:()=>true,taskCardEnd:()=>1,taskEnd:()=>1,
   socialLogo:()=>'',proofIcon:()=>'',taskProofHistory:()=>'',salaryMoney:String
  });
- assert.match(ui.myProjects(),/1 ongoing task<.*1 remaining submission /);
  const html=ui.engagementTaskCards([task],project);
  assert.match(html,/needs-changes/);
+ assert.match(html,/<span class="task-name">/);
+ assert.doesNotMatch(html,/<h3><a/);
  assert.doesNotMatch(html,/Submit Your Proof/);
  assert.match(ui.engagementEntry(task,proof),/value="second"/);
  task.submission_limit=2;
  assert.match(ui.engagementTaskCards([task],project),/Submit Your Proof/);
  proof.status='Submitted';
  task.submission_limit=1;
- assert.match(ui.myProjects(),/0 ongoing tasks/);
  assert.doesNotMatch(ui.engagementEntry(task,proof),/data-original-account/);
+});
+
+test('home and project summaries use lifetime assignment counts',()=>{
+ const ui=view(['teamHomeMetrics','homeMetric','myProjects'],{
+  state:{campaigns:[
+   {id:1,title:'First',taskBased:true,teamMetrics:{assigned:8,completed:4,changes:1,rejected:2}},
+   {id:2,title:'Second',taskBased:true,teamMetrics:{assigned:2,completed:2,changes:0,rejected:0}}
+  ],drafts:{}},escape:String,empty:()=>''
+ });
+ assert.equal(ui.teamHomeMetrics().rate,60);
+ assert.equal(ui.teamHomeMetrics(1).rate,50);
+ const html=ui.myProjects();
+ for(const label of ['Assigned projects','Tasks assigned','Tasks completed','Completion rate','Changes requested','Rejected','My projects'])assert.ok(html.includes(label));
+ assert.equal((html.match(/class="home-metric"/g)||[]).length,14);
+});
+
+test('a correction stays visible after expiry only until its deadline',()=>{
+ const ui=view(['taskWindowOpen','taskEnd','taskVisible','taskCardEnd','correctionOpen'],{clockOffset:0});
+ const now=Date.now(),task={expires_at:new Date(now-1000).toISOString(),correction_until:now+60000};
+ const project={};
+ assert.equal(ui.taskWindowOpen(task,project),false);
+ assert.equal(ui.taskVisible(task,project),true);
+ assert.equal(ui.correctionOpen({status:'Changes requested',correction_until:now+60000}),true);
+ task.correction_until=now-1;
+ assert.equal(ui.taskVisible(task,project),false);
+ assert.equal(ui.taskVisible({...task,correction_until:now+60000},{stopped:true}),false);
 });
 
 test('team and task filters intersect and update dashboard counts',()=>{
