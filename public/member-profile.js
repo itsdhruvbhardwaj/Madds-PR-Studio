@@ -43,7 +43,7 @@ export async function showProfile(root, memberId, request, escape, socialLogo, f
     `<a href="${escape(account.url)}" target="_blank" rel="noopener noreferrer">${escape(account.url)}<span aria-hidden="true">&#8599;</span></a>`:''}</div>
   </li>`).join('');
   root.innerHTML = `${identity}
-   <dl><dt>Mobile number</dt><dd>${mobile}</dd><dt>Access</dt><dd>${profile.active?'Active':'Revoked'}</dd></dl>
+   <dl><dt>Mobile number</dt><dd>${mobile}</dd><dt>Access</dt><dd>${profile.archived_at?'Archived':profile.active?'Active':'Revoked'}</dd></dl>
    ${profile.taskStats?`<section class="profile-activity">
     <h3>Last 30 days</h3>
     <dl><div><dt>Tasks assigned</dt><dd>${profile.taskStats.assigned}</dd></div>

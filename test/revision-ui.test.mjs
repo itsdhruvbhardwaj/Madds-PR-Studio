@@ -39,8 +39,8 @@ test('submitted proofs omit successful AI scan notices and retain useful review 
 
 test('assignments initially select and match submitted work',()=>{
  const initial=source.match(/let assignmentStatus='([^']+)'/)[1];
- const ui=view(['assignmentResults','matchesAssignmentStatus'],{
-  assignmentStatus:initial,assignmentProject:'',assignmentMember:'',assignmentGroup:'',assignmentTitle:'',
+ const ui=view(['assignmentResults','matchesAssignmentStatus','sortAssignmentSubmissions','assignmentSubmissionTimestamp'],{
+  assignmentStatus:initial,assignmentSort:'newest',assignmentProject:'',assignmentMember:'',assignmentGroup:'',assignmentTitle:'',
   assignmentCategory:'',assignmentCategoryKeys:new Set(),reviewFilters:{},
   state:{campaigns:[],teamGroups:[],engagementSubmissions:[],tasks:[],submissions:[]},
   taskGroups:()=>[],assignmentTaskSelector:()=>'',listPage:()=>({items:[],nav:'',bottomNav:''}),
@@ -48,8 +48,45 @@ test('assignments initially select and match submitted work',()=>{
  });
  assert.equal(initial,'Submitted');
  assert.match(ui.assignmentResults(),/<option selected>Submitted<\/option>/);
+ assert.match(ui.assignmentResults(),/<option value="newest" selected>Submission time · newest first<\/option>/);
  assert.equal(ui.matchesAssignmentStatus({status:'Submitted'}),true);
  assert.equal(ui.matchesAssignmentStatus({status:'Approved'}),false);
+});
+
+test('assignment sorting orders all results by timestamp or natural task name before pagination',()=>{
+ const ui=view(['sortAssignmentSubmissions','assignmentSubmissionTimestamp','listPage'],{listPages:{posts:0}});
+ const rows=[
+  {id:1,title:'Reel 10',created:'2026-12-20 10:00:00'},
+  {id:2,title:'Reel 2',created:'2026-12-20T09:00:00Z'},
+  {id:3,title:'Reel 2',created:'2026-12-20 11:00:00'}
+ ];
+ assert.deepEqual(Array.from(ui.sortAssignmentSubmissions(rows,'newest'),r=>r.id),[3,1,2]);
+ assert.deepEqual(Array.from(ui.sortAssignmentSubmissions(rows,'oldest'),r=>r.id),[2,1,3]);
+ assert.deepEqual(Array.from(ui.sortAssignmentSubmissions(rows,'task-asc'),r=>r.id),[3,2,1]);
+ assert.deepEqual(Array.from(ui.sortAssignmentSubmissions(rows,'task-desc'),r=>r.id),[1,3,2]);
+ const many=Array.from({length:20},(_,i)=>({id:i+1,title:'Reel '+(20-i),created:'2026-12-20 10:00:00'}));
+ const page=ui.listPage(ui.sortAssignmentSubmissions(many,'task-asc'),'posts');
+ assert.equal(page.items[0].title,'Reel 1');
+ assert.equal(page.items[14].title,'Reel 15');
+ assert.deepEqual(rows.map(r=>r.id),[1,2,3]);
+});
+
+test('archived members appear only in the archive directory and have no access controls',()=>{
+ const ui=view(['membershipIndex','directoryRows'],{
+  state:{members:[{id:1,name:'Active Member',email:'active@example.com',active:1},
+   {id:2,name:'Archived Member',email:'archived@example.com',active:0,archived_at:'2026-12-20T10:00:00Z'}],
+   teamGroups:[{id:1,name:'Editors',members:[1,2]}]},
+  teamSearch:'',directoryGroup:'',directoryView:'current',teamPage:0,escape:String,empty:String
+ });
+ const current=ui.directoryRows();
+ assert.match(current,/Active Member/);
+ assert.match(current,/data-action="archiveMember"/);
+ assert.doesNotMatch(current,/Archived Member|deleteMember/);
+ ui.directoryView='archived';
+ const archived=ui.directoryRows();
+ assert.match(archived,/Archived Member/);
+ assert.match(archived,/View profile/);
+ assert.doesNotMatch(archived,/Active Member|data-action="memberAccess"|data-action="archiveMember"/);
 });
 
 test('pagination supplies matching top and bottom controls only for multiple pages',()=>{
@@ -70,7 +107,7 @@ test('pagination supplies matching top and bottom controls only for multiple pag
 test('the review queue includes submitted work from all projects when no project is selected',()=>{
  const tasks=[{id:1,campaign:10,campaignTitle:'Project A',name:'Member A',portal:'Medium'},
   {id:2,campaign:20,campaignTitle:'Project B',name:'Member B',portal:'Medium'}];
- const ui=view(['reviewQueue','engagementReviewQueue'],{
+ const ui=view(['reviewQueue','engagementReviewQueue','sortAssignmentSubmissions','assignmentSubmissionTimestamp','assignmentSubmissionTime'],{
   state:{tasks,engagementSubmissions:[
    {id:3,campaign:10,campaignTitle:'Project A',title:'Post A',name:'Member A',status:'Submitted',created:'2026-12-20 10:00:00'},
    {id:4,campaign:20,campaignTitle:'Project B',title:'Post B',name:'Member B',status:'Submitted',created:'2026-12-20 10:00:00'},
@@ -78,7 +115,7 @@ test('the review queue includes submitted work from all projects when no project
    submissions:[{task:1,status:'Submitted',created:'2026-12-20 10:00:00',link:'https://example.com/a'},
     {task:2,status:'Submitted',created:'2026-12-20 10:00:00',link:'https://example.com/b'}]},
   reviewFilters:{project:'',platform:'',from:'',until:''},engagementReviewFilters:{task:'',member:''},
-  reviewPage:0,reviewPageSize:25,matchesAssignment:()=>true,reviewablePosts:()=>[],reviewSelect:()=>'',dateField:()=>'',
+  reviewPage:0,reviewPageSize:25,assignmentSort:'newest',indiaTimestamp:String,matchesAssignment:()=>true,reviewablePosts:()=>[],reviewSelect:()=>'',dateField:()=>'',
   escape:String,empty:()=>'',reviewDecision:()=>'',engagementMode:()=>'',taskTitleLink:s=>s.title,
   commentName:()=>'',platformChip:()=>'',extractedComment:()=>''
  });
@@ -113,18 +150,21 @@ test('a full task with requested changes stays ongoing without opening a new slo
  assert.doesNotMatch(ui.engagementEntry(task,proof),/data-original-account/);
 });
 
-test('home and project summaries use lifetime assignment counts',()=>{
+test('home and project summaries show submission counts and distinguish approvals from completed submissions',()=>{
  const ui=view(['teamHomeMetrics','homeMetric','myProjects'],{
   state:{campaigns:[
-   {id:1,title:'First',taskBased:true,teamMetrics:{assigned:8,completed:4,changes:1,rejected:2}},
-   {id:2,title:'Second',taskBased:true,teamMetrics:{assigned:2,completed:2,changes:0,rejected:0}}
-  ],drafts:{}},escape:String,empty:()=>''
+   {id:1,title:'First',taskBased:true,teamMetrics:{assigned:8,completed:4,approved:3,changes:1,rejected:2}},
+   {id:2,title:'Second',taskBased:true,teamMetrics:{assigned:2,completed:2,approved:2,changes:0,rejected:0}}
+  ],drafts:{}},escape:String,empty:()=>'',proofIcon:()=>'<svg></svg>'
  });
  assert.equal(ui.teamHomeMetrics().rate,60);
  assert.equal(ui.teamHomeMetrics(1).rate,50);
  const html=ui.myProjects();
- for(const label of ['Assigned projects','Tasks assigned','Tasks completed','Completion rate','Changes requested','Rejected','My projects'])assert.ok(html.includes(label));
- assert.equal((html.match(/class="home-metric"/g)||[]).length,14);
+ assert.equal(ui.teamHomeMetrics().approved,5);
+ for(const label of ['Assigned projects','Submissions assigned','Submissions completed','Completion rate','Changes requested','Rejected','My projects','Approved','Completed'])assert.ok(html.includes(label));
+ assert.equal((html.match(/class="home-metric"/g)||[]).length,18);
+ assert.equal((html.match(/class="member-project-open"/g)||[]).length,2);
+ assert.match(html,/<progress aria-label="Completion rate" value="60" max="100">/);
 });
 
 test('a correction stays visible after expiry only until its deadline',()=>{
@@ -142,9 +182,9 @@ test('a correction stays visible after expiry only until its deadline',()=>{
 test('team and task filters intersect and update dashboard counts',()=>{
  const items=[{member:1,title:'Reel 1'},{member:2,title:'Reel 1'},{member:1,title:'Reel 2'}]
   .map((row,id)=>({...row,id,task:id,task_key:row.title,campaign:1,name:'Member '+row.member,status:'Approved',created:'2026-12-17'}));
- const ui=view(['listPage','assignments','assignmentResults','taskTitleLink','matchesAssignment','matchesAssignmentStatus','reviewablePosts','engagementMode','taskGroups','assignmentTaskKey','taskGroupStatus','sortedTaskGroups','taskGroupCounts','assignmentTaskSelector','taskEnd'],{
+ const ui=view(['listPage','assignments','assignmentResults','taskTitleLink','matchesAssignment','matchesAssignmentStatus','reviewablePosts','engagementMode','taskGroups','assignmentTaskKey','taskGroupStatus','sortedTaskGroups','taskGroupCounts','assignmentTaskSelector','taskEnd','sortAssignmentSubmissions','assignmentSubmissionTimestamp','assignmentSubmissionTime'],{
   state:{campaigns:[],tasks:[],submissions:[],teamGroups:[{id:3,name:'Editors',members:[1]}],engagementTasks:items,engagementSubmissions:items},
-  clockOffset:0,listPages:{posts:0,links:0},assignmentSearch:'',assignmentGroup:'3',assignmentTitle:JSON.stringify(['post',1,'Reel 1']),assignmentMember:'',assignmentProject:'',assignmentStatus:'Approved',assignmentCategory:'',assignmentCategoryKeys:new Set(),
+  clockOffset:0,listPages:{posts:0,links:0},assignmentSearch:'',assignmentGroup:'3',assignmentTitle:JSON.stringify(['post',1,'Reel 1']),assignmentMember:'',assignmentProject:'',assignmentStatus:'Approved',assignmentSort:'newest',indiaTimestamp:String,assignmentCategory:'',assignmentCategoryKeys:new Set(),
   reviewFilters:{},escape:String,reviewDecision:()=>'',reviewedTaskTitle:t=>t.title,commentName:()=>'',platformChip:()=>'',badge:()=>'',extractedComment:()=>'',empty:()=>'',reviewQueue:()=>'',linkAssignments:()=>''
  });
  assert.match(ui.assignments(),/1 approved/);
