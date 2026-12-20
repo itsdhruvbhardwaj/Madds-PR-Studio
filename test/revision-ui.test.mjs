@@ -33,13 +33,51 @@ test('assignments initially select and match submitted work',()=>{
   assignmentStatus:initial,assignmentProject:'',assignmentMember:'',assignmentGroup:'',assignmentTitle:'',
   assignmentCategory:'',assignmentCategoryKeys:new Set(),reviewFilters:{},
   state:{campaigns:[],teamGroups:[],engagementSubmissions:[],tasks:[],submissions:[]},
-  taskGroups:()=>[],assignmentTaskSelector:()=>'',listPage:()=>({items:[],nav:''}),
+  taskGroups:()=>[],assignmentTaskSelector:()=>'',listPage:()=>({items:[],nav:'',bottomNav:''}),
   empty:()=>'',reviewQueue:()=>'',linkAssignments:()=>''
  });
  assert.equal(initial,'Submitted');
  assert.match(ui.assignmentResults(),/<option selected>Submitted<\/option>/);
  assert.equal(ui.matchesAssignmentStatus({status:'Submitted'}),true);
  assert.equal(ui.matchesAssignmentStatus({status:'Approved'}),false);
+});
+
+test('pagination supplies matching top and bottom controls only for multiple pages',()=>{
+ const ui=view(['listPage'],{listPages:{posts:0,links:0,progress:0}});
+ const items=Array.from({length:16},(_,i)=>i);
+ const first=ui.listPage(items,'posts');
+ assert.match(first.nav,/data-list-position="top"/);
+ assert.match(first.bottomNav,/data-list-position="bottom"/);
+ assert.match(first.bottomNav,/data-index="-1" disabled/);
+ assert.match(first.bottomNav,/data-index="1"/);
+ ui.listPages.posts=1;
+ const last=ui.listPage(items,'posts');
+ assert.match(last.bottomNav,/16–16 of 16/);
+ assert.match(last.bottomNav,/data-index="2" disabled/);
+ assert.equal(ui.listPage([1],'links').bottomNav,'');
+});
+
+test('the review queue includes submitted work from all projects when no project is selected',()=>{
+ const tasks=[{id:1,campaign:10,campaignTitle:'Project A',name:'Member A',portal:'Medium'},
+  {id:2,campaign:20,campaignTitle:'Project B',name:'Member B',portal:'Medium'}];
+ const ui=view(['reviewQueue','engagementReviewQueue'],{
+  state:{tasks,engagementSubmissions:[
+   {id:3,campaign:10,campaignTitle:'Project A',title:'Post A',name:'Member A',status:'Submitted',created:'2026-12-20 10:00:00'},
+   {id:4,campaign:20,campaignTitle:'Project B',title:'Post B',name:'Member B',status:'Submitted',created:'2026-12-20 10:00:00'},
+   {id:5,campaign:20,campaignTitle:'Project B',title:'Approved post',status:'Approved',created:'2026-12-20 10:00:00'}],
+   submissions:[{task:1,status:'Submitted',created:'2026-12-20 10:00:00',link:'https://example.com/a'},
+    {task:2,status:'Submitted',created:'2026-12-20 10:00:00',link:'https://example.com/b'}]},
+  reviewFilters:{project:'',platform:'',from:'',until:''},engagementReviewFilters:{task:'',member:''},
+  reviewPage:0,reviewPageSize:25,matchesAssignment:()=>true,reviewablePosts:()=>[],reviewSelect:()=>'',dateField:()=>'',
+  escape:String,empty:()=>'',reviewDecision:()=>'',engagementMode:()=>'',taskTitleLink:s=>s.title,
+  commentName:()=>'',platformChip:()=>'',extractedComment:()=>''
+ });
+ const all=ui.reviewQueue();
+ for(const text of ['Project A','Project B','Post A','Post B'])assert.ok(all.includes(text));
+ assert.doesNotMatch(all,/Approved post/);
+ ui.reviewFilters.project='10';
+ const selected=ui.reviewQueue();
+ assert.match(selected,/Project A/);assert.doesNotMatch(selected,/Project B|Post B/);
 });
 
 test('a full task with requested changes stays ongoing without opening a new slot',()=>{

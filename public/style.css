@@ -1594,6 +1594,10 @@ body.team-theme .proof-card.needs-changes .status-changes-requested {background:
 .assignment-search {display:grid;gap:.35rem;margin:0 0 1rem;max-width:32rem}
 .assignment-search input {width:100%;min-width:0}
 #assignment-results {display:grid;gap:1rem;min-width:0}
+/* Raise the whole panel above neighboring frosted panels while its picker is open. */
+#assignment-results > .panel:has(.task-picker[open]) {position:relative;z-index:20}
+#assignment-results .review-pages {scroll-margin-top:1rem}
+@media(max-width:760px){#assignment-results .review-pages {scroll-margin-top:4.5rem}}
 .proof-card[hidden] {display:none!important}
 
 /* Notification inbox and administration */
