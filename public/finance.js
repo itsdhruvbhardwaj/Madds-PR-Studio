@@ -7,10 +7,10 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
   root.innerHTML='<section class="panel"><h2>Project finances</h2><p>Create a project to record payments and track costs.</p></section>';
   return;
  }
- if(!projects.some(project=>String(project.id)===projectId))projectId=String(projects[0].id);
+ if(projectId!=='all'&&!projects.some(project=>String(project.id)===projectId))projectId='all';
  root.innerHTML=`<section class="panel finance-controls">
   <div class="finance-toolbar">
-   <label>Project<select id="finance-project">${projects.map(project=>`<option value="${project.id}">${escape(project.title)}</option>`).join('')}</select></label>
+   <label>Project<select id="finance-project"><option value="all">All projects</option>${projects.map(project=>`<option value="${project.id}">${escape(project.title)}</option>`).join('')}</select></label>
    <label>Expense view<select id="finance-view"><option value="overall">Overall expenses</option><option value="daily">Day-wise expenses</option></select></label>
    <label id="finance-date-label">Date (IST)<input type="date" id="finance-date" max="${state.today}" required></label>
    <div class="finance-actions">
@@ -18,6 +18,7 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
     <button type="button" class="secondary" data-entry="expense">+ Expense</button>
    </div>
   </div>
+  <p id="finance-all-hint" hidden>Select a project to record or void payments and expenses.</p>
   <div class="finance-editor"></div>
   <p class="finance-notice" role="status"></p>
  </section>
@@ -50,8 +51,9 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
  let busy=false;
  function lock(value){
   busy=value;
+  root.querySelector('#finance-all-hint').hidden=picker.value!=='all';
   picker.disabled=value||!!editor.firstElementChild;
-  for(const button of root.querySelectorAll('[data-entry], [data-void]'))button.disabled=picker.disabled;
+  for(const button of root.querySelectorAll('[data-entry], [data-void]'))button.disabled=picker.disabled||picker.value==='all';
   date.disabled=view.disabled=picker.disabled;
   editor.inert=value;
  }
@@ -68,11 +70,11 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
    const receipt=entry.kind==='receipt';
    return `<li class="finance-item${entry.voided_on?' voided':''}">
     <div><strong>${receipt?'Client payment':'Expense'}</strong>${entry.note?`<span>${escape(entry.note)}</span>`:''}
-     <small>${displayDate(entry.posted_on)} &middot; ${escape(entry.author)}</small>
+     <small>${picker.value==='all'?escape(entry.project_name)+' &middot; ':''}${displayDate(entry.posted_on)} &middot; ${escape(entry.author)}</small>
      ${entry.voided_on?`<small>Voided on ${displayDate(entry.voided_on)} by ${escape(entry.voided_by)}</small>`:''}
     </div>
     <strong class="${receipt?'finance-credit':''}">${receipt?'+':'&minus;'}${money(entry.paise)}</strong>
-    ${entry.voided_on?'<span>Voided</span>':`<button type="button" class="secondary" data-void="${escape(entry.entry_id)}">Void</button>`}
+    ${entry.voided_on?'<span>Voided</span>':picker.value==='all'?'':`<button type="button" class="secondary" data-void="${escape(entry.entry_id)}">Void</button>`}
    </li>`;
   }).join('');
   body.innerHTML=`<section class="panel finance-metrics" aria-label="Project balances">
@@ -83,7 +85,7 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
    </section>
    <section class="panel finance-team">
     <div class="finance-heading"><h2>Team costs</h2><strong>${money(earned)}</strong></div>
-    <p>${selectedDay?'Approved work submitted on '+displayDate(selectedDay)+' (IST).':'Approved work across all submission dates.'}</p>
+    <p>${picker.value==='all'?'Approved work across all projects'+(selectedDay?' on '+displayDate(selectedDay)+' (IST).': ' and submission dates.'):selectedDay?'Approved work submitted on '+displayDate(selectedDay)+' (IST).':'Approved work across all submission dates.'}</p>
     ${costRows?`<div class="table-scroll"><table class="workspace-table">
      <thead><tr><th>Member</th><th>Links</th><th>Task proofs</th><th>Earned</th></tr></thead>
      <tbody>${costRows}</tbody></table></div>`:'<p>No approved work for this period.</p>'}

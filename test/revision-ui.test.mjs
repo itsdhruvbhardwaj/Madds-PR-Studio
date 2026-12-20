@@ -27,6 +27,21 @@ function view(names,context){
  return context;
 }
 
+test('assignments initially select and match submitted work',()=>{
+ const initial=source.match(/let assignmentStatus='([^']+)'/)[1];
+ const ui=view(['assignmentResults','matchesAssignmentStatus'],{
+  assignmentStatus:initial,assignmentProject:'',assignmentMember:'',assignmentGroup:'',assignmentTitle:'',
+  assignmentCategory:'',assignmentCategoryKeys:new Set(),reviewFilters:{},
+  state:{campaigns:[],teamGroups:[],engagementSubmissions:[],tasks:[],submissions:[]},
+  taskGroups:()=>[],assignmentTaskSelector:()=>'',listPage:()=>({items:[],nav:''}),
+  empty:()=>'',reviewQueue:()=>'',linkAssignments:()=>''
+ });
+ assert.equal(initial,'Submitted');
+ assert.match(ui.assignmentResults(),/<option selected>Submitted<\/option>/);
+ assert.equal(ui.matchesAssignmentStatus({status:'Submitted'}),true);
+ assert.equal(ui.matchesAssignmentStatus({status:'Approved'}),false);
+});
+
 test('a full task with requested changes stays ongoing without opening a new slot',()=>{
  const task={id:1,campaign:10,submission_limit:1,portal:'Instagram',comments_per_id:1,task_key:'demo'};
  const project={id:10,title:'Demo',taskBased:true};

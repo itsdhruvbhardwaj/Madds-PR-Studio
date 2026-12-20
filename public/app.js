@@ -1148,7 +1148,7 @@ function linkAssignments(){
 
 let assignmentProject='';
 let assignmentMember='';
-let assignmentStatus='Approved';
+let assignmentStatus='Submitted';
 let assignmentGroup='',assignmentTitle='',assignmentSearch='';
 let assignmentCategory='',assignmentCategoryKeys=new Set();
 function matchesAssignment(row,includeSearch=true){
@@ -1269,9 +1269,9 @@ function assignmentResults(){
  const members=[...new Map(available.filter(row=>matchesAssignment(row,false)).map(task=>[task.member,task.name])).entries()];
  if(!members.some(([id])=>String(id)===assignmentMember))assignmentMember='';
  const memberSelect='<label>Member<select data-assignment-filter="member"><option value="">All members</option>'+members.map(([id,name])=>'<option value="'+id+'" '+(String(id)===assignmentMember?'selected':'')+'>'+escape(name)+'</option>').join('')+'</select></label>';
- const statusSelect='<label>Status<select data-assignment-filter="status">'+['Approved','Needs review','Submitted','Changes requested','Rejected','All statuses'].map(value=>'<option '+(value===assignmentStatus?'selected':'')+'>'+value+'</option>').join('')+'</select></label>';
+ const statusSelect='<label>Status<select data-assignment-filter="status">'+['Submitted','Needs review','Changes requested','Approved','Rejected','All statuses'].map(value=>'<option '+(value===assignmentStatus?'selected':'')+'>'+value+'</option>').join('')+'</select></label>';
  const proofs=state.engagementSubmissions.filter(proof=>matchesAssignment(proof)&&(!assignmentProject||String(proof.campaign)===assignmentProject)&&(!assignmentMember||String(proof.member)===assignmentMember));
- const approved=proofs.filter(proof=>proof.status==='Approved').length;
+ const statusCount=proofs.filter(matchesAssignmentStatus).length;
  const posts=listPage(proofs.filter(matchesAssignmentStatus).sort((a,b)=>b.created.localeCompare(a.created)||b.id-a.id),'posts');
  const rows=posts.items.map(proof=>{
   const mode=engagementMode(proof);
@@ -1281,7 +1281,7 @@ function assignmentResults(){
   return '<tr><td>'+escape(proof.campaignTitle)+'</td><td>'+taskTitleLink(proof)+'</td><td>'+escape(proof.name)+commentName(proof)+'</td><td>'+platformChip(proof.portal)+'</td><td>'+badge(proof.status)+'</td><td>'+link+' '+image+extractedComment(proof)+'</td><td>'+decision+'</td></tr>';
  }).join('');
  const table=rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Project</th><th>Task</th><th>Member</th><th>Platform</th><th>Status</th><th>Proof</th><th>Change status</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No task submissions match these filters.');
- const summary='<section class="panel"><div class="assignment-filters">'+projectSelect+groupSelect+titleSelect+memberSelect+statusSelect+'</div><div class="assignment-summary"><p><strong>'+approved+' approved</strong> &middot; '+proofs.length+' task submissions</p><button type="button" class="secondary" data-member-report '+(assignmentMember?'':'disabled title="Select a member first"')+'>Download member breakdown (.xlsx)</button></div>'+posts.nav+table+'</section>';
+ const summary='<section class="panel"><div class="assignment-filters">'+projectSelect+groupSelect+titleSelect+memberSelect+statusSelect+'</div><div class="assignment-summary"><p><strong>'+statusCount+' '+(assignmentStatus==='All statuses'?'matching':assignmentStatus.toLowerCase())+'</strong> &middot; '+proofs.length+' task submissions</p><button type="button" class="secondary" data-member-report '+(assignmentMember?'':'disabled title="Select a member first"')+'>Download member breakdown (.xlsx)</button></div>'+posts.nav+table+'</section>';
  const linkTasks=state.tasks.filter(row=>matchesAssignment(row)).filter(task=>!assignmentProject||String(task.campaign)===assignmentProject).filter(task=>!assignmentMember||String(task.member)===assignmentMember);
  const linkIds=new Set(linkTasks.map(task=>task.id));
  const links=listPage(state.submissions.filter(item=>linkIds.has(item.task)&&matchesAssignmentStatus(item)).sort((a,b)=>b.created.localeCompare(a.created)||b.id-a.id),'links');
@@ -2131,7 +2131,7 @@ function showScreenshot(link){
  const dialog=document.createElement('dialog');
  dialog.className='screenshot-viewer';
  dialog.setAttribute('aria-labelledby','screenshot-viewer-title');
- dialog.innerHTML='<div class="screenshot-toolbar"><h2 id="screenshot-viewer-title">Screenshot proof</h2><button type="button" class="secondary" data-screenshot-size hidden>Actual size</button><button type="button" class="secondary" data-screenshot-close autofocus>Close</button></div><div class="screenshot-frame"><p role="status">Loading screenshot…</p><button type="button" class="secondary" data-screenshot-retry hidden>Retry</button><img hidden alt="Submitted screenshot proof" referrerpolicy="no-referrer"></div>';
+ dialog.innerHTML='<div class="screenshot-toolbar"><h2 id="screenshot-viewer-title">Screenshot proof</h2><button type="button" class="secondary" data-screenshot-size hidden>Actual size</button><button type="button" class="secondary screenshot-close" data-screenshot-close aria-label="Close screenshot viewer" autofocus><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div><div class="screenshot-frame"><p role="status">Loading screenshot…</p><button type="button" class="secondary" data-screenshot-retry hidden>Retry</button><img hidden alt="Submitted screenshot proof" referrerpolicy="no-referrer"></div>';
  const image=dialog.querySelector('img'),frame=dialog.querySelector('.screenshot-frame');
  const status=dialog.querySelector('[role=status]'),retry=dialog.querySelector('[data-screenshot-retry]'),size=dialog.querySelector('[data-screenshot-size]');
  function load(){
@@ -2151,6 +2151,11 @@ function showScreenshot(link){
   frame.scrollTo(0,0);
  };
  dialog.querySelector('[data-screenshot-close]').onclick=()=>dialog.close();
+ dialog.addEventListener('click',event=>{
+  if(event.target!==dialog)return;
+  const bounds=dialog.getBoundingClientRect();
+  if(event.clientX<bounds.left||event.clientX>bounds.right||event.clientY<bounds.top||event.clientY>bounds.bottom)dialog.close();
+ });
  dialog.addEventListener('close',()=>{dialog.remove();if(link.isConnected)link.focus();},{once:true});
  app.append(dialog);
  dialog.showModal();load();
