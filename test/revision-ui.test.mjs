@@ -86,6 +86,8 @@ test('archived members appear only in the archive directory and have no access c
  const archived=ui.directoryRows();
  assert.match(archived,/Archived Member/);
  assert.match(archived,/View profile/);
+ assert.match(archived,/data-action="restoreMember".*Restore member/);
+ assert.doesNotMatch(current,/data-action="restoreMember"/);
  assert.doesNotMatch(archived,/Active Member|data-action="memberAccess"|data-action="archiveMember"/);
 });
 

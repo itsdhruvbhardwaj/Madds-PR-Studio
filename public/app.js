@@ -527,8 +527,8 @@ function engagementEntry(task,prior=null){
  if(mode!=='screenshot')fields+=input('Comment link','link','type="url" maxlength="1800" placeholder="https://" value="'+escape(prior?.link||prior?.evidence||'')+'"');
  const keepImage=prior&&['both','screenshot'].includes(prior.format);
  if(mode!=='link_only')fields+='<label class="comment-image">Screenshot proof<span class="proof-upload">'+proofIcon('upload')+
-  '<span><strong>Upload screenshot</strong><small>PNG, JPG or WebP &middot; Max 2 MB</small></span>'+
-  '<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp" '+(keepImage?'':'required')+'></span></label>'+
+  '<span><strong>Upload screenshot</strong><small>PNG, JPG, WebP or supported HEIC &middot; Max 15 MB</small></span>'+
+  '<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" '+(keepImage?'':'required')+'></span></label>'+
   '<small class="proof-note">'+proofIcon('info')+(keepImage?'Leave blank to keep the current proof with the same account.':'Show your username and full comment. '+(task.portal==='Instagram'&&state.scanEnabled?'OpenRouter AI scans the screenshot to assist admin review.':'An admin will check the screenshot.'))+'</small>';
  const id=prior?'name="submission" value="'+prior.id+'"':'name="task" value="'+task.id+'"';
  return form(prior?'editEngagement':'submitEngagement','<input type="hidden" '+id+'>'+fields,prior?'Save and resubmit':'Submit proof');
@@ -1452,9 +1452,9 @@ function directoryRows(){
  const rows=matches.slice(start,start+size).map(m=>{
   const id='<input type="hidden" name="member" value="'+m.id+'">';
   const access=!m.archived_at&&(m.active||m.email)?'<form data-action="memberAccess">'+id+'<input type="hidden" name="active" value="'+(!m.active)+'"><button type="submit" class="secondary '+(m.active?'revoke-access':'restore-access')+'">'+(m.active?'Revoke access':'Restore access')+'</button></form>':'';
-  const archive=!m.archived_at?'<form data-action="archiveMember">'+id+
+  const archive='<form data-action="'+(m.archived_at?'restoreMember':'archiveMember')+'">'+id+
    '<input type="hidden" name="email" value="'+escape(m.email)+'"><input type="hidden" name="confirmation" value="'+escape(m.name)+'">'+
-   '<button type="submit" class="secondary archive-member">Archive</button></form>':'';
+   (m.archived_at?'<input type="hidden" name="archived_at" value="'+escape(m.archived_at)+'"><button type="submit" class="secondary restore-access">Restore member</button>':'<button type="submit" class="secondary archive-member">Archive</button>')+'</form>';
   const profile='<button type="button" class="secondary" data-member-profile="'+m.id+'" aria-label="View profile for '+escape(m.name)+'">View profile</button>';
   const names=groups.get(m.id).map(g=>g.name).join(', ');
   const status=m.archived_at?'Archived':m.active?'Active':'Revoked';
@@ -2309,6 +2309,10 @@ app.addEventListener('submit',async event=>{
   }
  }
  if(action==='editProject'||action==='campaigns'){data.portalLimits=Object.fromEntries(Array.from(form.querySelectorAll('[data-plan-limit]:enabled'),el=>[el.dataset.planLimit,el.value]));data.taskBased=Boolean(form.elements.taskBased?.checked);if(data.taskBased)data.portalLimits={};}
+ if(action==='restoreMember'){
+  const detail=data.email?'Access to existing teams and projects will resume after sign-in.':'Link an email before granting access.';
+  if(!confirm('Restore '+data.confirmation+(data.email?' ('+data.email+')':'')+'?\n\n'+detail+' All previous records will remain.'))return;
+ }
  if(action==='archiveMember'){
   const identity=data.confirmation+(data.email?' ('+data.email+')':'');
   if(!confirm('Archive '+identity+'?\n\nTheir access will be disabled. Submitted work, screenshots, earnings and payment history will be preserved.'))return;
@@ -2341,9 +2345,26 @@ app.addEventListener('submit',async event=>{
   if(isProof){
    const file=form.elements.screenshotFile?.files[0];
    if(file){
-    if(file.size>2*1024*1024)throw new Error('Screenshot must be 2 MB or smaller.');
-    button.textContent='Uploading screenshot…';
+    if(file.size>15*1024*1024)throw new Error('Screenshot must be 15 MB or smaller.');
+    button.textContent='Verifying screenshot…';
     form.inert=true;
+    if(/image\/hei[cf]/i.test(file.type)||/\.hei[cf]$/i.test(file.name)){
+     const url=URL.createObjectURL(file);
+     try{
+      const image=new Image();
+      image.src=url;
+      await image.decode();
+      if(image.naturalWidth*image.naturalHeight>16000000)throw new Error();
+      const canvas=document.createElement('canvas');
+      canvas.width=image.naturalWidth;
+      canvas.height=image.naturalHeight;
+      canvas.getContext('2d').drawImage(image,0,0);
+      const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+      if(!png||png.size>15*1024*1024)throw new Error();
+      fields.set('screenshotFile',png,'proof.png');
+     }catch{throw new Error('Cannot convert this HEIC image. Choose a PNG or JPG under 15 MB.');}
+     finally{URL.revokeObjectURL(url);}
+    }
     payload=fields;
    }
    delete data.screenshotFile;
@@ -2365,6 +2386,7 @@ app.addEventListener('submit',async event=>{
     (project.querySelector(focusTarget)||project.querySelector('summary')).focus();
    }
   }
+  if(action==='restoreMember'){message(data.email?'Member restored. They can sign in again.':'Member restored. Link an email to enable access.');return;}
   if(action==='archiveMember'){message('Member archived. Work and payment records are preserved.');return;}
   if(action==='memberAccess'){message(data.active?'Team access restored.':'Team access revoked.');return;}
   if(action==='changeTaskState'){message(data.to==='Active'?'Task resumed.':data.to==='Paused'?'Task paused. The deadline is unchanged.':'Task stopped.');return;}
