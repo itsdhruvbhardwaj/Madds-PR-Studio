@@ -101,32 +101,10 @@ test('pagination supplies matching top and bottom controls only for multiple pag
  assert.match(first.bottomNav,/data-index="1"/);
  ui.listPages.posts=1;
  const last=ui.listPage(items,'posts');
+ assert.equal(last.start,15);
  assert.match(last.bottomNav,/16–16 of 16/);
  assert.match(last.bottomNav,/data-index="2" disabled/);
  assert.equal(ui.listPage([1],'links').bottomNav,'');
-});
-
-test('the review queue includes submitted work from all projects when no project is selected',()=>{
- const tasks=[{id:1,campaign:10,campaignTitle:'Project A',name:'Member A',portal:'Medium'},
-  {id:2,campaign:20,campaignTitle:'Project B',name:'Member B',portal:'Medium'}];
- const ui=view(['reviewQueue','engagementReviewQueue','sortAssignmentSubmissions','assignmentSubmissionTimestamp','assignmentSubmissionTime'],{
-  state:{tasks,engagementSubmissions:[
-   {id:3,campaign:10,campaignTitle:'Project A',title:'Post A',name:'Member A',status:'Submitted',created:'2026-12-20 10:00:00'},
-   {id:4,campaign:20,campaignTitle:'Project B',title:'Post B',name:'Member B',status:'Submitted',created:'2026-12-20 10:00:00'},
-   {id:5,campaign:20,campaignTitle:'Project B',title:'Approved post',status:'Approved',created:'2026-12-20 10:00:00'}],
-   submissions:[{task:1,status:'Submitted',created:'2026-12-20 10:00:00',link:'https://example.com/a'},
-    {task:2,status:'Submitted',created:'2026-12-20 10:00:00',link:'https://example.com/b'}]},
-  reviewFilters:{project:'',platform:'',from:'',until:''},engagementReviewFilters:{task:'',member:''},
-  reviewPage:0,reviewPageSize:25,assignmentSort:'newest',indiaTimestamp:String,matchesAssignment:()=>true,reviewablePosts:()=>[],reviewSelect:()=>'',dateField:()=>'',
-  escape:String,empty:()=>'',reviewDecision:()=>'',engagementMode:()=>'',taskTitleLink:s=>s.title,
-  commentName:()=>'',platformChip:()=>'',extractedComment:()=>''
- });
- const all=ui.reviewQueue();
- for(const text of ['Project A','Project B','Post A','Post B'])assert.ok(all.includes(text));
- assert.doesNotMatch(all,/Approved post/);
- ui.reviewFilters.project='10';
- const selected=ui.reviewQueue();
- assert.match(selected,/Project A/);assert.doesNotMatch(selected,/Project B|Post B/);
 });
 
 test('a full task with requested changes stays ongoing without opening a new slot',()=>{
@@ -190,6 +168,8 @@ test('team and task filters intersect and update dashboard counts',()=>{
   reviewFilters:{},escape:String,reviewDecision:()=>'',reviewedTaskTitle:t=>t.title,commentName:()=>'',platformChip:()=>'',badge:()=>'',extractedComment:()=>'',empty:()=>'',reviewQueue:()=>'',linkAssignments:()=>''
  });
  assert.match(ui.assignments(),/1 approved/);
+ assert.doesNotMatch(ui.assignments(),/Review pending submissions|assignment-review/);
+ assert.match(ui.assignments(),/row-number">1</);
  ui.assignmentTitle='';
  assert.match(ui.assignments(),/2 approved/);
  ui.assignmentGroup='';
@@ -331,4 +311,16 @@ test('assignment picker balances remaining submissions including corrections',()
  state.engagementTasks.length=1;
  state.engagementTasks[0].submission_limit=2;
  assert.match(render(),/>1 pending submission</);
+});
+
+test('member progress measures individual proof slots on active tasks',()=>{
+ const state={campaigns:[{id:1,taskBased:true,roster:[2]}],teamGroups:[],members:[{id:2,active:1,name:'Member'}],
+  engagementTasks:[{id:7,campaign:1,member:2,submission_limit:4},{id:8,campaign:1,member:2,submission_limit:5}],
+  engagementSubmissions:['Submitted','Approved','Changes requested','Rejected'].map(status=>({task:7,status}))};
+ const ui=view(['activeMemberRows','progressTable'],{state,progressFilters:{search:''},taskWindowOpen:t=>t.id===7,
+  listPage:items=>({items,start:15,nav:''}),memberIdentity:m=>m.name});
+ const [r]=ui.activeMemberRows();
+ assert.deepEqual([r.active,r.submitted,r.approved,r.rejected,r.revisions,r.complete],[4,1,1,1,1,2]);
+ assert.match(ui.progressTable(),/50%/);
+ assert.match(ui.progressTable(),/row-number">16</);
 });

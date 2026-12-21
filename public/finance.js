@@ -1,4 +1,4 @@
-let projectId='',selectedDay='';
+let selectedMonth='',projectId='',selectedDay='';
 
 export async function mountFinance(root,state,{request,escape,dateField,displayDate,salaryMoney,login,flash}){
  const money=paise=>escape(salaryMoney(paise/100));
@@ -10,6 +10,7 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
  if(projectId!=='all'&&!projects.some(project=>String(project.id)===projectId))projectId='all';
  root.innerHTML=`<section class="panel finance-controls">
   <div class="finance-toolbar">
+   <label>Month<select id="finance-month"><option value="">All months</option></select></label>
    <label>Project<select id="finance-project"><option value="all">All projects</option>${projects.map(project=>`<option value="${project.id}">${escape(project.title)}</option>`).join('')}</select></label>
    <label>Expense view<select id="finance-view"><option value="overall">Overall expenses</option><option value="daily">Day-wise expenses</option></select></label>
    <label id="finance-date-label">Date (IST)<input type="date" id="finance-date" max="${state.today}" required></label>
@@ -23,6 +24,8 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
   <p class="finance-notice" role="status"></p>
  </section>
  <div class="finance-body"></div>`;
+ const month=root.querySelector('#finance-month');
+ const monthLabel=value=>new Date(value+'-01T00:00:00Z').toLocaleDateString('en-IN',{month:'long',year:'numeric',timeZone:'UTC'});
  const picker=root.querySelector('#finance-project');
  const editor=root.querySelector('.finance-editor');
  const notice=root.querySelector('.finance-notice');
@@ -36,7 +39,16 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
   root.querySelector('#finance-date-label').hidden=view.value!=='daily';
  }
  showDate();
+ month.onchange=()=>{
+  selectedMonth=month.value;
+  selectedDay='';
+  view.value='overall';
+  showDate();
+  notice.textContent='';
+  load();
+ };
  view.onchange=()=>{
+  selectedMonth=month.value='';
   selectedDay=view.value==='daily'?date.value:'';
   showDate();
   notice.textContent='';
@@ -54,18 +66,21 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
   root.querySelector('#finance-all-hint').hidden=picker.value!=='all';
   picker.disabled=value||!!editor.firstElementChild;
   for(const button of root.querySelectorAll('[data-entry], [data-void]'))button.disabled=picker.disabled||picker.value==='all';
-  date.disabled=view.disabled=picker.disabled;
+  month.disabled=date.disabled=view.disabled=picker.disabled;
   editor.inert=value;
  }
  function closeEditor(){
   editor.replaceChildren();
   lock(false);
  }
- function render({entries,costs,received,expenses,earned,paid,owed,spent,cash,remaining}){
+ function render({months=[],entries,costs,received,expenses,earned,paid,owed,spent,cash,remaining}){
+  const periods=[...new Set([...months,state.today.slice(0,7),selectedMonth])].filter(Boolean).sort().reverse();
+  month.innerHTML='<option value="">All months</option>'+periods.map(value=>`<option value="${escape(value)}">${monthLabel(value)}</option>`).join('');
+  month.value=selectedMonth;
   const metric=(label,value,detail,accent='')=>`<div class="finance-metric ${accent}"><span>${label}</span>
    <strong>${money(value)}</strong><small>${detail}</small></div>`;
-  const costRows=costs.map(row=>`<tr><th scope="row">${escape(row.name)}</th>
-   <td>${row.links}</td><td>${row.proofs}</td><td>${money(row.earned)}</td></tr>`).join('');
+  const costRows=costs.map((row,index)=>`<tr><td class="row-number">${index+1}</td><th scope="row" data-number="${index+1}">${escape(row.name)}</th>
+   <td>${row.links}</td><td>${row.proofs}</td><td>${money(row.earned)}</td><td>${money(row.paid)}</td><td><strong>${money(row.earned-row.paid)}</strong></td></tr>`).join('');
   const history=entries.map(entry=>{
    const receipt=entry.kind==='receipt';
    return `<li class="finance-item${entry.voided_on?' voided':''}">
@@ -81,13 +96,13 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
     ${metric('Received',received,'Client payments')}
     ${selectedDay?metric('Expenses',expenses,'Outside team pay'):metric('Spent',spent,money(paid)+' team pay + '+money(expenses)+' expenses')}
     ${selectedDay?metric('Team costs',earned,'Approved work submitted this day'):metric('Team pay due',owed,'Approved work still unpaid')}
-    ${metric('After all costs',remaining,selectedDay?'Net for '+displayDate(selectedDay):'Cash balance '+money(cash),remaining<0?'finance-negative':'finance-balance')}
+    ${metric('After all costs',remaining,selectedDay?'Net for '+displayDate(selectedDay):(selectedMonth?'Period balance ':'Cash balance ')+money(cash),remaining<0?'finance-negative':'finance-balance')}
    </section>
    <section class="panel finance-team">
     <div class="finance-heading"><h2>Team costs</h2><strong>${money(earned)}</strong></div>
-    <p>${picker.value==='all'?'Approved work across all projects'+(selectedDay?' on '+displayDate(selectedDay)+' (IST).': ' and submission dates.'):selectedDay?'Approved work submitted on '+displayDate(selectedDay)+' (IST).':'Approved work across all submission dates.'}</p>
+    <p>${selectedMonth?'Approved in '+monthLabel(selectedMonth)+' (IST). Payments and expenses use their entry dates.':picker.value==='all'?'Approved work across all projects'+(selectedDay?' on '+displayDate(selectedDay)+' (IST).': ' and submission dates.'):selectedDay?'Approved work submitted on '+displayDate(selectedDay)+' (IST).':'Approved work across all submission dates.'}</p>
     ${costRows?`<div class="table-scroll"><table class="workspace-table">
-     <thead><tr><th>Member</th><th>Links</th><th>Task proofs</th><th>Earned</th></tr></thead>
+     <thead><tr><th class="row-number" scope="col">#</th><th>Member</th><th>Links</th><th>Task proofs</th><th>Earned</th><th>Paid</th><th>Due</th></tr></thead>
      <tbody>${costRows}</tbody></table></div>`:'<p>No approved work for this period.</p>'}
    </section>
    <section class="panel finance-ledger"><h2>Payments and expenses</h2>
@@ -108,7 +123,7 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
   lock(true);
   body.textContent='Loading balances...';
   try{
-   const data=await request('finance?project='+picker.value+(selectedDay?'&day='+selectedDay:''));
+   const data=await request('finance?project='+picker.value+(selectedMonth?'&month='+selectedMonth:selectedDay?'&day='+selectedDay:''));
    if(root.isConnected)render(data);
   }catch(error){
    if(error.status===401)return login();
