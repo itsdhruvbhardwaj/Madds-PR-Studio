@@ -4,6 +4,24 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 
 const source=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');
+test('team overview renders rosters once and editors only offer current or free members',()=>{
+ const group={id:1,name:'A',members:[1,4]};
+ const state={teamGroups:[group,{id:2,name:'B',members:[2]}],
+  members:['Alice','Bob','Cara','Archived'].map((name,i)=>({id:i+1,name,active:i!==3}))};
+ const ui=view(['teamGroupsPanel','teamGroupEditor','membershipIndex','groupRoster'],{
+  state,memberIdentity:m=>m.name,escape:String,panel:(_,body)=>body,form:()=>'',empty:String,input:()=>''
+ });
+ const html=ui.teamGroupsPanel();
+ assert.doesNotMatch(html,/checkbox|Archived/);
+ for(const name of ['Alice','Bob','Cara'])assert.equal(html.split(name).length,2);
+ const edit=ui.teamGroupEditor(group,ui.membershipIndex());
+ assert.match(edit,/value="1" checked/);
+ assert.match(edit,/Cara/);
+ assert.doesNotMatch(edit,/Bob|Archived/);
+ const create=ui.teamGroupEditor(null,ui.membershipIndex());
+ assert.match(create,/Cara/);
+ assert.doesNotMatch(create,/Alice|Bob|Archived/);
+});
 test('notification destination navigates to home, project submission, or the member task',async()=>{
  const start=source.indexOf('async function openNotification(');
  assert.ok(start>=0);
@@ -251,7 +269,8 @@ test('project controls reflect active, paused and stopped states',()=>{
  const openHtml=render();
  assert.match(openHtml,/Active tasks \(1\)/);
  assert.match(openHtml,/Needs review \(0\)/);
- assert.match(openHtml,/1 pending/);
+ assert.match(openHtml,/1 submitted/);
+ assert.match(openHtml,/progress aria-label="Approved submissions"/);
  assert.match(openHtml,/data-task-status="review">Review</);
  state.engagementSubmissions.push({task:2,campaign:10,task_key:'demo',status:'Submitted',created:'2019-12-31'});
  assert.match(render(),/Needs review \(1\)/);
@@ -311,6 +330,52 @@ test('assignment picker balances remaining submissions including corrections',()
  state.engagementTasks.length=1;
  state.engagementTasks[0].submission_limit=2;
  assert.match(render(),/>1 pending submission</);
+});
+
+test('all-project workload includes only live slots and actionable corrections',()=>{
+ const project={id:1,roster:[2]};
+ const state={campaigns:[project,{id:2},{id:3,stopped:true}],members:[{id:2,active:true}],teamGroups:[],
+  tasks:[{member:2,campaign:1,status:'Assigned'}],
+  engagementTasks:[1,2,3,4,5].map(id=>({id,member:2,campaign:id===3?3:2,task_key:String(id),submission_limit:2,
+   task_state:id===4?'Paused':'Active',due:id===5?'2000-01-01':undefined})),
+  engagementSubmissions:[{task:1,status:'Submitted'},{task:2,status:'Approved'},
+   {task:5,status:'Changes requested',correction_until:Date.now()+60000}]};
+ const ui=view(['taskRecipients','proofProgress','taskWindowOpen','taskEnd','correctionOpen'],{state,clockOffset:0,memberIdentity:()=>'',memberSearch:'',memberSelection:''});
+ assert.match(ui.taskRecipients(project),/data-open="4"/);
+ state.engagementSubmissions[2].correction_until=0;
+ assert.match(ui.taskRecipients(project),/data-open="3"/);
+});
+
+test('live preview uses selected members, default or custom pay and Instagram capacity',()=>{
+ const panel={dataset:{price:200},append(note){this.note=note.textContent}};
+ const input=value=>({value,validity:{valid:true}});
+ const form={querySelector:()=>panel,elements:{submissionLimit:input(2),taskPay:input(''),portal:input('Instagram'),commentsPerId:input(1)}};
+ const members=Array.from({length:5},(_,id)=>({id,instagram:['user'+id]}));
+ const badges=members.map(()=>({dataset:{}}));
+ const boxes=members.map(({id})=>({value:String(id),checked:true,dataset:{open:'3'},closest:()=>({querySelector:()=>badges[id]})}));
+ const ui=view(['assignmentPreview'],{state:{members},salaryMoney:String,document:{createElement:()=>({})}});
+ ui.assignmentPreview(form,boxes);
+ assert.match(panel.textContent,/5 members × 2 each = 10 submissions · 20 est/);
+ assert.match(panel.note,/5 of 10/);
+ assert.equal(badges[0].textContent,'3 → 5');
+ boxes[0].checked=false;
+ form.elements.taskPay.value='2.50';
+ ui.assignmentPreview(form,boxes);
+ assert.match(panel.textContent,/8 submissions · 20 est/);
+ assert.equal(badges[0].textContent,'3');
+});
+
+test('least busy first preserves choices, ties and original order on reset',()=>{
+ const boxes=[4,1,1].map((open,order)=>({dataset:{open,order},checked:order!==1,closest:s=>s==='label'?order:null}));
+ const order=[];
+ const toggle={parentElement:{querySelector:()=>({})}};
+ const form={dataset:{},querySelectorAll:s=>s.includes('input')?boxes:[],querySelector:s=>({
+  '[data-select-members]':toggle,'[data-load-sort]':true,'.engagement-members':{append:i=>order.push(i)}
+ })[s]};
+ const ui=view(['syncMemberSelection'],{});
+ for(const value of ['least','name'])ui.syncMemberSelection(form,{value,matches:s=>s==='[data-load-sort]'});
+ assert.deepEqual(order,[1,2,0,0,1,2]);
+ assert.deepEqual(boxes.map(b=>b.checked),[true,false,true]);
 });
 
 test('member progress measures individual proof slots on active tasks',()=>{
