@@ -156,7 +156,7 @@ function showSubmissionResult({proof,count=1,error}={}){
  dialog.innerHTML='<svg aria-hidden="true" width="56" height="56" viewBox="0 0 56 56"><circle cx="28" cy="28" r="28" fill="currentColor" opacity=".14"/><path d="'+icon+'" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>'+
   '<h2 id="submission-result-title">'+title+'</h2>'+
   '<div id="submission-result-description">'+(details?'<strong>'+escape(details)+'</strong>':'')+
-  '<p>'+(error?escape(error):'Pending admin review. You can track the status in Submission history.')+'</p></div>'+
+  '<p>'+(error?escape(error):proof?.ai_scan&&proof.ai_scan!=='matched'?'Username unverified. An admin will check your screenshot.':'Pending admin review. You can track the status in Submission history.')+'</p></div>'+
   '<button type="button" autofocus>'+(error?'Got it':'Done')+'</button>';
  dialog.querySelector('button').onclick=()=>dialog.close();
  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
@@ -472,11 +472,11 @@ function engagementEntry(task,prior=null){
  }
  const mode=engagementMode(task);
  if(mode!=='screenshot')fields+=input('Comment link','link','type="url" maxlength="1800" placeholder="https://" value="'+escape(prior?.link||prior?.evidence||'')+'"');
- const keepImage=prior&&['both','screenshot'].includes(prior.format)&&(task.portal!=='Instagram'||prior.ai_scan==='matched');
+ const keepImage=prior&&['both','screenshot'].includes(prior.format)&&prior.status!=='Rejected';
  if(mode!=='link_only')fields+='<label class="comment-image">Screenshot proof<span class="proof-upload">'+proofIcon('upload')+
   '<span><strong>Upload screenshot</strong><small>PNG, JPG, WebP or supported HEIC &middot; Max 15 MB</small></span>'+
   '<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" '+(keepImage?'':'required data-new-proof')+'></span></label>'+
-  '<small class="proof-note">'+proofIcon('info')+(keepImage?'Leave blank to keep the current proof with the same account.':'Show your username and full comment. '+(task.portal==='Instagram'?'OpenRouter must verify the selected username before submission.':'An admin will check the screenshot.'))+'</small>';
+  '<small class="proof-note">'+proofIcon('info')+(keepImage?'Leave blank to keep the current proof with the same account.':'Show your username and full comment. '+(task.portal==='Instagram'?'An admin will review the screenshot if the username cannot be verified.':'An admin will check the screenshot.'))+'</small>';
  const id=prior?'name="submission" value="'+prior.id+'"':'name="task" value="'+task.id+'"';
  return form(prior?'editEngagement':'submitEngagement','<input type="hidden" '+id+'>'+fields,prior?'Save and resubmit':'Submit proof');
 }
