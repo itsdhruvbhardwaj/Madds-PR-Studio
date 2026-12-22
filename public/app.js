@@ -754,14 +754,6 @@ function assignmentPreview(form,boxes){
  const owners=new Set();
  let shared=false;
  for(const box of boxes){
-  const pending=Number(box.dataset.open);
-  const badge=box.closest('label').querySelector('[data-load]');
-  const after=pending+(box.checked?limit:0);
-  if(badge){
-   badge.textContent=box.checked&&limit?pending+' → '+after:String(pending);
-   badge.dataset.level=after<=2?'low':after<=5?'medium':'high';
-   badge.title=pending+' pending now, '+after+' after assignment';
-  }
   if(!box.checked)continue;
   selected++;
   if(instagram){
@@ -880,12 +872,12 @@ function taskRecipients(project,assignments=[],counts=new Map()){
   const checked=!assignments.length||assigned.has(m.id);
   const pendingSubmissions=workload.get(m.id)||0;
   return '<label><input type="checkbox" name="members" value="'+m.id+'" data-order="'+index+'" '+(checked?'checked ':'')+(eligible.has(m.id)?'data-open="'+pendingSubmissions+'" ':'')+(counts.has(m.id)?'disabled':'')+'>'+
-   '<span class="roster-person">'+memberIdentity(m)+'</span><small data-load>'+(eligible.has(m.id)?pendingSubmissions+' pending submission'+(pendingSubmissions===1?'':'s'):'Former member')+'</small></label>';
+   '<span class="roster-person">'+memberIdentity(m)+'</span><small data-load data-level="'+(pendingSubmissions<=2?'low':pendingSubmissions<=5?'medium':'high')+'">'+(eligible.has(m.id)?pendingSubmissions+' pending submission'+(pendingSubmissions===1?'':'s'):'Former member')+'</small></label>';
  }).join('');
  const teams=groups?'<div class="task-teams"><strong>Saved teams</strong><div class="team-choices">'+groups+'</div>'+
   '<small>Choosing teams replaces the selection with their active project members. You can adjust individual names below.</small></div>':'';
  return '<fieldset class="task-recipients"><legend>Assign to project members</legend>'+
-  (members?teams+'<div class="load-tools">'+memberSearch+'<label>Sort<select data-load-sort><option value="name">Name</option><option value="least">Least busy first</option></select></label></div><small>All projects · Pending '+(assignments.length?'excluding this task':'now → after assignment')+' · Includes corrections</small><button type="button" class="secondary" data-balance>Keep least busy among selected</button><small>Includes ties. Members with proof stay assigned.</small>'+memberSelection+
+  (members?teams+'<div class="load-tools">'+memberSearch+'<label>Sort<select data-load-sort><option value="name">Name</option><option value="least">Least busy first</option></select></label></div><small>Pending submissions across all projects'+(assignments.length?' (excluding this task)':'')+' · Includes corrections</small><button type="button" class="secondary" data-balance>Keep least busy among selected</button><small>Includes ties. Members with proof stay assigned.</small>'+memberSelection+
    '<div class="engagement-members">'+members+'</div>':empty('Add active members to this project first.'))+'</fieldset>';
 }
 const memberSearch='<label class="member-search">Find member<input type="search" data-member-search placeholder="Name or email"></label>';

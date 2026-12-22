@@ -323,7 +323,8 @@ test('assignment picker balances remaining submissions including corrections',()
   engagementTasks:[1,2,3,4].map(id=>({...task,id,task_key:String(id)})),engagementSubmissions:[]};
  const ui=view(['taskRecipients','proofProgress'],{state,memberIdentity:()=>'',memberSearch:'',memberSelection:'',taskWindowOpen:()=>true});
  const render=()=>ui.taskRecipients({id:10,roster:[2]});
- assert.match(render(),/12 pending submissions/);
+ assert.match(render(),/data-level="high">12 pending submissions/);
+ assert.doesNotMatch(render(),/→|after assignment/);
  state.engagementSubmissions=['Approved','Submitted','Changes requested','Rejected'].map((status,i)=>({task:i+1,status}));
  assert.match(render(),/data-open="10"/);
  assert.match(render(),/10 pending submissions/);
@@ -351,18 +352,15 @@ test('live preview uses selected members, default or custom pay and Instagram ca
  const input=value=>({value,validity:{valid:true}});
  const form={querySelector:()=>panel,elements:{submissionLimit:input(2),taskPay:input(''),portal:input('Instagram'),commentsPerId:input(1)}};
  const members=Array.from({length:5},(_,id)=>({id,instagram:['user'+id]}));
- const badges=members.map(()=>({dataset:{}}));
- const boxes=members.map(({id})=>({value:String(id),checked:true,dataset:{open:'3'},closest:()=>({querySelector:()=>badges[id]})}));
+ const boxes=members.map(({id})=>({value:String(id),checked:true,dataset:{open:'3'}}));
  const ui=view(['assignmentPreview'],{state:{members},salaryMoney:String,document:{createElement:()=>({})}});
  ui.assignmentPreview(form,boxes);
  assert.match(panel.textContent,/5 members × 2 each = 10 submissions · 20 est/);
  assert.match(panel.note,/5 of 10/);
- assert.equal(badges[0].textContent,'3 → 5');
  boxes[0].checked=false;
  form.elements.taskPay.value='2.50';
  ui.assignmentPreview(form,boxes);
  assert.match(panel.textContent,/8 submissions · 20 est/);
- assert.equal(badges[0].textContent,'3');
 });
 
 test('least busy first preserves choices, ties and original order on reset',()=>{
