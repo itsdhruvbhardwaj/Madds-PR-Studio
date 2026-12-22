@@ -885,7 +885,7 @@ function postTaskFields(project,assignments=[]){
  const task=assignments[0];
  const counts=new Map();
  if(task)for(const proof of state.engagementSubmissions){
-  if(proof.status!=='Rejected'&&proof.campaign===project.id&&proof.task_key===task.task_key)counts.set(proof.member,(counts.get(proof.member)||0)+1);
+  if(proof.campaign===project.id&&proof.task_key===task.task_key)counts.set(proof.member,(counts.get(proof.member)||0)+Number(proof.status!=='Rejected'));
  }
  const minLimit=Math.max(1,...counts.values());
  const firstDay=project.start_date>state.today?project.start_date:state.today;
@@ -900,8 +900,8 @@ function postTaskFields(project,assignments=[]){
   taskInstructionsField(task)+
   '<div class="task-field-pair">'+select('Platform','portal',options(state.portals,p=>p,p=>p))+
   proofSelector()+'</div>'+
-  input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" value="'+escape(task?.target_url||'')+'" '+(counts.size?'readonly':''))+
-  (counts.size?'<small>Proofs are on file. The platform, post, proof type and members who submitted are locked. Approved pay stays the same.</small>':'')+
+  input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" value="'+escape(task?.target_url||'')+'" '+(counts.size?'data-has-proofs':''))+
+  (counts.size?'<small>Changing the link updates it for everyone. Existing proofs and approved pay stay on this task.</small>':'')+
   expiryFields('<div class="task-field-pair">'+dates+'</div>',task)+
   '<div class="task-field-pair"><label>Pay per approval (₹)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" value="'+price+'" placeholder="Default '+salaryMoney((project.pay_paise??250)/100)+'"></label>'+
   input('Submissions per member','submissionLimit','type="number" min="'+minLimit+'" max="1000000" value="'+(task?.submission_limit??1)+'"')+'</div>'+
@@ -1042,7 +1042,7 @@ function openTaskEditor(id){
  const fields=taskForm.elements;
  fields.portal.value=task.portal;
  fields.submissionMode.value=engagementMode(task);
- fields.portal.disabled=fields.targetUrl.readOnly;
+ fields.portal.disabled=fields.targetUrl.hasAttribute('data-has-proofs');
  syncProofSelector(fields);
  dialog.querySelector('[data-cancel-task-edit]').addEventListener('click',()=>dialog.close());
  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
