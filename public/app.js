@@ -53,6 +53,7 @@ async function openNotification(id,fromPush=false){
  setNotificationUnread(item.unread);
  const type=item.post_task?'post':item.link_task?'link':null;
  if(!type){
+  if(item.destination==='salary'){salaryMonth='';tab='Salary';render();return true;}
   if(item.destination==='home'){
    projectId='';tab='My Projects';render();return true;
   }
@@ -1680,33 +1681,102 @@ function projectSubmissions(){
  return assignedList+panel('Submit a link',picker+projectDates(project)+monthlyProgress(project)+submissionLimits(project)+entry)+panel('Your links',rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th>Portal</th><th>Link</th><th>Status</th><th>Reviewer feedback</th><th>Actions</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+pages:empty('No links submitted for this project.'));
 }
 const salaryMoney=value=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(value);
-function claimHistory(admin){
- const rows=state.claims.map(c=>{
-  const paid=c.status==='Paid';
-  const action=admin&&!paid?form('markSalaryPaid','<input type="hidden" name="id" value="'+escape(c.id)+'">','Mark paid'):'';
-  return '<tr>'+(admin?'<th>'+escape(c.name)+'</th>':'')+'<td>'+escape(c.months.map(displayDate).join(', '))+'</td><td>'+escape(displayDate(c.date))+'</td><td>'+c.approved+'</td><td>'+salaryMoney(c.amount)+'</td><td><span class="badge '+(paid?'approved':'submitted')+'">'+escape(c.status)+'</span></td>'+(admin?'<td>'+action+'</td>':'')+'</tr>';
- }).join('');
- return rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr>'+(admin?'<th>Member</th>':'')+'<th>Months</th><th>Claim date</th><th>Approved submissions</th><th>Amount</th><th>Status</th>'+(admin?'<th>Payment</th>':'')+'</tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No salary claims yet.');
+let salaryMonth='',salaryFilter='',salaryQuery='';
+function payrollTotals(rows){
+ const totals={earned:0,claimed:0,unclaimed:0,paid:0,pending:0,outstanding:0};
+ for(const row of rows){
+  const amount=Number(row.paise);
+  totals.earned+=amount;
+  if(row.claim_id)totals.claimed+=amount;
+  else totals.unclaimed+=amount;
+  if(row.status==='Paid')totals.paid+=amount;
+  else if(row.claim_id)totals.pending+=amount;
+ }
+ totals.outstanding=totals.earned-totals.paid;
+ return totals;
+}
+function payrollPeriod(rows){
+ const current=state.today.slice(0,7);
+ const months=[...new Set([current,state.closedThrough,...rows.map(r=>r.month),...state.claims.flatMap(c=>c.months)])].sort().reverse();
+ const outstanding=rows.find(r=>r.month<=state.closedThrough&&r.status!=='Paid'&&
+  (r.claim_id||(!state.claims.some(c=>c.months.includes(r.month)&&(!r.member||c.member===r.member))&&Number(r.paise??r.amount)>0)));
+ const month=months.includes(salaryMonth)?salaryMonth:outstanding?.month||current;
+ const picker=`<label>Salary month<select data-salary-month>${months.map(m=>`<option value="${escape(m)}" ${m===month?'selected':''}>${new Date(m+'-01T00:00:00Z').toLocaleDateString('en-IN',{month:'long',year:'numeric',timeZone:'UTC'})}</option>`).join('')}</select></label>`;
+ return {month,picker,closed:month<=state.closedThrough};
+}
+function claimFields(month,paise){
+ return '<input type="hidden" name="expectedPaise" value="'+paise+'"><input type="hidden" name="month" value="'+escape(month)+'"><div class="pay-grid">'+select('Bank','bank',options(state.salaryBanks,x=>x,x=>x))+'<label hidden>Other bank name<input disabled name="otherBank" maxlength="100"></label>'+input('Account holder','holder','maxlength="120"')+input('Account number','accountNumber','inputmode="numeric" pattern="[0-9]{6,24}" maxlength="24"')+input('IFSC','ifsc','pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" maxlength="11"')+input('Branch','branch','maxlength="120"')+'</div>';
+}
+function paymentDetail(c){
+ if(!c)return '';
+ return `<details><summary>Details</summary>Claimed ${displayDate(c.date)}${c.paidOn?`<br>Paid ${displayDate(c.paidOn)}<br>${escape(c.method)} &middot; ${escape(c.reference)}`:c.status==='Paid'?'<br>Historical payment, reference unavailable.':''}</details>`;
 }
 function adminSalary(){
- return panel('Salary claims','<button type="button" data-salary-sheet>Download salary sheet (.xlsx)</button>'+claimHistory(true));
+ const {month,picker,closed}=payrollPeriod(state.payroll);
+ const rows=state.payroll.filter(r=>r.month===month);
+ const totals=payrollTotals(rows);
+ const labels={earned:'Earnings',claimed:'Claimed',unclaimed:'Unclaimed',paid:'Paid',pending:'Pending payment',outstanding:'Outstanding'};
+ const cards=Object.entries(labels).map(([key,label])=>`<div><small>${label}</small><strong>${salaryMoney(totals[key]/100)}</strong></div>`).join('');
+ const claims=new Map(state.claims.map(c=>[c.id,c]));
+ const filters=`<div class="pay-tools">${picker}<label>Status<select id="pay-status"><option value="">All statuses</option>${['Unclaimed','Claimed','Paid'].map(x=>`<option ${salaryFilter===x?'selected':''}>${x}</option>`).join('')}</select></label><label>Search<input type="search" id="pay-search" placeholder="Member or email" value="${escape(salaryQuery)}"></label></div>`;
+ const body=rows.map((r,i)=>{
+  const claim=claims.get(r.claim_id);
+  const status=r.status==='Paid'?'Paid':r.claim_id?'Claimed':'Unclaimed';
+  const id=escape(r.claim_id);
+  const hidden=`<input type="hidden" name="member" value="${r.member}"><input type="hidden" name="month" value="${month}">`;
+  let action=paymentDetail(claim);
+  if(!claim&&closed){
+   if(r.archived_at)action=`<details><summary>Claim for member</summary>${form('archivedClaim',hidden+claimFields(month,r.paise),'Record claim')}</details>`;
+   else if(r.active)action=form('salaryReminder',hidden,'Remind');
+   else action='Access revoked';
+  }
+  const selectable=status==='Claimed'&&claim;
+  const pay=selectable?`<label><input type="checkbox" data-pay-id="${id}" data-paise="${Math.round(claim.amount*100)}" aria-label="Record payment for ${escape(r.name)}"> Paid externally</label>
+   <input hidden disabled maxlength="80" placeholder="UTR / receipt no." aria-label="Reference for ${escape(r.name)}" data-pay-reference>
+   ${claim.months.length>1?`<strong>Entire claim ${salaryMoney(claim.amount)} (${claim.months.map(displayDate).join(', ')})</strong>`:''}`:'';
+  return `<tr data-person="${escape(r.name+' '+(r.email||''))}" data-pay-status="${status}"><td>${i+1}</td><th scope="row">${escape(r.name)}${r.archived_at?' (archived)':''}<small>${escape(r.email||'')}</small></th><td>${r.approved}</td><td>${salaryMoney(r.paise/100)}</td><td>${badge(status)}</td><td>${pay}${action}</td></tr>`;
+ }).join('');
+ const settle=totals.pending?form('markSalaryPaid',`<div class="pay-tools"><label>Payment date<input type="date" name="date" required max="${state.today}" value="${state.today}"></label>${select('Method','method',options(['Bank transfer','UPI','Cash','Other'],x=>x,x=>x))}</div><small>Only select completed transfers. Each needs a unique reference. No money is sent.</small>`,'Mark selected paid'):'';
+ return panel('Monthly payroll',filters+'<div class="pay-cards">'+cards+'</div><small>Totals cover the whole month. Claims open on the 4th IST. Target payout dates are the 5th through 7th.</small>')+
+ panel('Members',`<div class="pay-tools"><button class="secondary" data-salary-sheet="${month}" ${totals.pending?'':'disabled'}>Pending payments (.xlsx)</button><button class="secondary" data-salary-sheet="">All claims (.xlsx)</button></div>
+ <div class="table-scroll"><table class="workspace-table pay-table"><thead><tr><th>#</th><th>Member</th><th>Approved</th><th>Earned</th><th>Status</th><th>Action</th></tr></thead><tbody>${body}</tbody></table></div><p id="pay-empty" hidden>No matching earnings.</p>${settle}`);
 }
-let salaryMonth='';
+function filterPayroll(){
+ let n=0;
+ for(const row of app.querySelectorAll('[data-pay-status]')){
+  row.hidden=!!((salaryFilter&&row.dataset.payStatus!==salaryFilter)||!row.dataset.person.toLowerCase().includes(salaryQuery.trim().toLowerCase()));
+  if(!row.hidden)row.cells[0].textContent=++n;
+  else{
+   const box=row.querySelector('[data-pay-id]');
+   if(box?.checked){box.checked=false;togglePayment(box);}
+  }
+ }
+ app.querySelector('#pay-empty').hidden=!!n;
+}
+function togglePayment(box){
+ const ref=box.closest('td').querySelector('[data-pay-reference]');
+ ref.hidden=ref.disabled=!box.checked;
+ if(box.checked)ref.focus();
+}
 function salary(){
- const current=state.today.slice(0,7);
- const month=salaryMonth||current;
- const picker=dateField('Salary month',{type:'month',value:month,max:current});
- const record=state.salary.find(row=>row.month===month);
- const count=record?.approved||0,amount=record?.amount||0;
+ const {month,picker,closed}=payrollPeriod(state.salary);
+ const record=state.salary.find(r=>r.month===month);
+ const amount=record?.amount||0;
  const prior=state.claims.find(c=>c.months.includes(month));
- const closed=month<current;
- const status=prior?prior.status:!closed?'Month in progress':amount>0?'Ready to claim':'No approved submissions';
- const total=state.salary.reduce((sum,r)=>sum+r.amount,0);
- const threshold=picker+'<p class="salary-status">'+escape(status)+'</p><strong class="salary-amount">'+salaryMoney(amount)+'</strong><p>'+count+' approved submissions</p>';
- const fields='<p>'+escape(displayDate(month))+' &middot; '+count+' approved submissions &middot; '+salaryMoney(amount)+'</p><input type="hidden" name="month" value="'+escape(month)+'">'+select('Bank','bank',options(state.salaryBanks,x=>x,x=>x))+'<label hidden>Other bank name<input disabled name="otherBank" maxlength="100"></label>'+input('Account holder name','holder','maxlength="120"')+input('Account number','accountNumber','inputmode="numeric" pattern="[0-9]{6,24}" maxlength="24"')+input('IFSC code','ifsc','pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" maxlength="11"')+input('Branch','branch','maxlength="120"');
- const claim=closed&&!prior&&amount>0?'<details><summary>Claim salary</summary>'+form('claimSalary',fields,'Submit claim for '+salaryMoney(amount))+'</details>' : (!closed?'<p>Claims open on the first day of the following month (IST).</p>':'');
- const rows=state.salary.map(r=>'<tr><th>'+escape(displayDate(r.month))+'</th><td>'+r.approved+'</td><td>'+salaryMoney(r.amount)+'</td></tr>').join('');
- return panel('Withdraw salary',threshold+claim)+panel('Total earnings', '<strong class="salary-amount">'+salaryMoney(total)+'</strong>'+(rows?'<div class="table-scroll salary-table"><table class="workspace-table"><thead><tr><th>Month</th><th>Approved submissions</th><th>Earnings</th></tr></thead><tbody>'+rows+'</tbody></table></div>':''))+panel('Claim history',claimHistory(false));
+ const status=prior?.status||(!closed?'Open for approvals':amount?'Ready to claim':'No earnings');
+ const bank=state.reuseBank;
+ const reuse=bank?form('claimSalary',`<input type="hidden" name="month" value="${month}"><input type="hidden" name="expectedPaise" value="${Math.round(amount*100)}"><input type="hidden" name="reuse" value="${escape(bank.id)}"><small>${escape(bank.bank)} ending ${escape(bank.ending)}</small>`,'Claim using saved bank'):'';
+ const claim=closed&&!prior&&amount>0?reuse+'<details><summary>Use new bank details</summary>'+form('claimSalary',claimFields(month,Math.round(amount*100)),'Submit claim for '+salaryMoney(amount))+'</details>':'';
+ const projects=state.salaryProjects.filter(r=>r.month===month);
+ const breakdown=projects.map(r=>`<tr><th>${escape(r.title)}</th><td>${r.approved}</td><td>${salaryMoney(r.paise/100)}</td></tr>`).join('');
+ const balance=Math.round(amount*100)-projects.reduce((sum,r)=>sum+Number(r.paise),0);
+ const history=state.claims.map(c=>`<tr><th>${c.months.map(displayDate).join(', ')}</th><td>${salaryMoney(c.amount)}</td><td>${badge(c.status)}${paymentDetail(c)}</td></tr>`).join('');
+ const rows=state.salary.map(r=>`<tr><th>${displayDate(r.month)}</th><td>${r.approved}</td><td>${salaryMoney(r.amount)}</td></tr>`).join('');
+ const table=(titles,content)=>'<div class="table-scroll"><table class="workspace-table"><thead><tr>'+titles.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+content+'</tbody></table></div>';
+ return panel('Monthly earnings',picker+`<p>${record?.approved||0} approved &middot; ${status}</p><strong class="salary-amount">${salaryMoney(amount)}</strong><p>Claims open on the 4th IST. Target payments on the 5th to 7th. Later approvals roll into the current month.</p>`+claim+
+ (breakdown?table(['Project','Approved','Earned'],breakdown):'')+(balance?'<small>Difference from available project records '+salaryMoney(balance/100)+'</small>':''))+
+ panel('Total earnings '+salaryMoney(state.salary.reduce((sum,r)=>sum+r.amount,0)),rows?table(['Month','Approved','Earned'],rows):empty('No earnings yet.'))+
+ panel('Payment history',history?table(['Month','Amount','Status'],history):empty('No claims yet.'));
 }
 const navigationPaths={
  'Submission history':'M3 10a9 9 0 1 1 1 7 M3 4v6h6 M12 7v5l4 2',
@@ -1774,6 +1844,7 @@ function render() {
  const heading=taskPage?'<h1>My Tasks</h1><p>Manage your assigned work and submissions.</p>':'<h1>'+(!admin&&tab==='My Projects'?'Home':tab)+'</h1>';
  app.innerHTML='<div class="team-workspace"><button type="button" id="workspace-backdrop" aria-label="Close navigation" tabindex="-1"></button><aside id="workspace-sidebar" class="workspace-rail"><div class="rail-title">'+role+' workspace</div><nav aria-label="'+role+' workspace">'+nav+'<a class="mobile-portal-link" href="/">Portals</a></nav></aside><div class="workspace-main"><div class="workspace-heading">'+heading+'</div><div class="workspace-panels">'+views[tab]()+'</div></div></div>';
  setWorkspaceMenu(menuOpen);
+ if(admin&&tab==='Salary')filterPayroll();
  scheduleExpiry();
  if(tab==='Notifications'){
   const root=app.querySelector('#notifications-page');
@@ -1851,7 +1922,7 @@ function applySavedProof({proof,accountUsage,commentAccounts}){
  return true;
 }
 function editingWorkspace(){
- return pending||!!app.querySelector("dialog[open]")||app.contains(document.activeElement)&&document.activeElement.matches('input,select,textarea')||
+ return pending||!!app.querySelector("dialog[open],[data-pay-id]:checked")||app.contains(document.activeElement)&&document.activeElement.matches('input,select,textarea')||
   [...app.querySelectorAll('form[data-edited]')].some(form=>form.getClientRects().length>0)||[...app.querySelectorAll('details[open]:not(.proof-card):not(.task-category):not(.task-picker-group)')].some(details=>details.getClientRects().length>0);
 }
 async function refreshWorkspace(){
@@ -2028,14 +2099,14 @@ document.addEventListener('click',async event=>{
   try{
    const project=state.campaigns.find(p=>String(p.id)===target.dataset.report);
    const memberReport=target.hasAttribute('data-member-report');
-   const endpoint=memberReport?'/api/member-report?member='+encodeURIComponent(assignmentMember)+(assignmentProject?'&project='+encodeURIComponent(assignmentProject):''):target.hasAttribute('data-salary-sheet')?'/api/salary-sheet':'/api/project-report?project='+project.id;
+   const endpoint=memberReport?'/api/member-report?member='+encodeURIComponent(assignmentMember)+(assignmentProject?'&project='+encodeURIComponent(assignmentProject):''):target.hasAttribute('data-salary-sheet')?'/api/salary-sheet'+(target.dataset.salarySheet?'?pending=1&month='+encodeURIComponent(target.dataset.salarySheet):''):'/api/project-report?project='+project.id;
    const response=await fetch(endpoint,{headers:{'X-PR-Portal':'admin'}});
    if(!response.ok)throw new Error('Report download failed. Refresh and try again.');
    const url=URL.createObjectURL(await response.blob());
    const link=document.createElement('a');
    link.href=url;
    const fileDate=displayDate(state.today).replaceAll('/','-');
-   link.download=memberReport?'member-'+assignmentMember+'-breakdown-'+fileDate+'.xlsx':target.hasAttribute('data-salary-sheet')?'salary-claims-'+fileDate+'.xlsx':project.title.replace(/[^a-z0-9_-]+/gi,'-')+'-progress-'+fileDate+'.xlsx';
+   link.download=memberReport?'member-'+assignmentMember+'-breakdown-'+fileDate+'.xlsx':target.hasAttribute('data-salary-sheet')?(target.dataset.salarySheet?'pending-'+target.dataset.salarySheet+'-':'salary-claims-')+fileDate+'.xlsx':project.title.replace(/[^a-z0-9_-]+/gi,'-')+'-progress-'+fileDate+'.xlsx';
    document.body.append(link);link.click();link.remove();
    setTimeout(()=>URL.revokeObjectURL(url),60000);
   }catch(error){message(error.message);}
@@ -2095,6 +2166,8 @@ document.addEventListener('change',async event=>{
   app.querySelector('[data-assignment-filter="'+event.target.dataset.assignmentFilter+'"]')?.focus();
   return;
  }
+ if(event.target.matches('[data-pay-id]')){togglePayment(event.target);return;}
+ if(event.target.id==='pay-status'){salaryFilter=event.target.value;filterPayroll();return;}
  if(event.target.matches('[data-salary-month]')){salaryMonth=event.target.validity.valid?event.target.value:'';render();return;}
  if(event.target.hasAttribute('data-member-filter')){
   const project=state.campaigns.find(p=>String(p.id)===event.target.dataset.memberFilter);
@@ -2194,6 +2267,7 @@ app.addEventListener('click',event=>{
  if(event.target.closest('[data-cancel-delete]'))event.target.closest('dialog').close();
 });
 app.addEventListener('input',event=>{
+ if(event.target.id==='pay-search'){salaryQuery=event.target.value;filterPayroll();return;}
  const form=event.target.closest('form[data-action="deleteProject"]');
  if(!form)return;
  const project=state.campaigns.find(item=>String(item.id)===form.elements.campaign.value);
@@ -2215,6 +2289,21 @@ app.addEventListener('submit',async event=>{
  }
  if(action==='deleteEngagement'&&!window.confirm('Delete submission #'+fields.get('submission')+' from your history? This cannot be undone.'))return;
  const data=Object.fromEntries(fields);
+ if(['claimSalary','archivedClaim','salaryReminder','markSalaryPaid'].includes(action))salaryMonth=app.querySelector('[data-salary-month]').value;
+ if(action==='markSalaryPaid'){
+  const selected=[...app.querySelectorAll('[data-pay-id]:checked')];
+  if(!selected.length)return message('Select paid claims first.');
+  data.payments=[];
+  for(const box of selected){
+   const ref=box.closest('td').querySelector('[data-pay-reference]');
+   if(!ref.value.trim()){ref.focus();return message('Enter a reference for each payment.');}
+   data.payments.push({id:box.dataset.payId,paise:Number(box.dataset.paise),reference:ref.value.trim(),date:data.date,method:data.method});
+  }
+  const total=data.payments.reduce((sum,item)=>sum+item.paise,0);
+  if(!confirm('Record '+selected.length+' completed payments totaling '+salaryMoney(total/100)+' via '+data.method+' on '+displayDate(data.date)+'? Confirm only after successful transfer.'))return;
+ }
+ if(action==='archivedClaim'&&!confirm('Record a claim for this archived member using the supplied bank details?'))return;
+ if(action==='claimSalary'&&data.reuse&&!confirm('Claim '+displayDate(data.month)+' using the account ending '+state.reuseBank.ending+'?'))return;
  if(action==='teamGroup'||action==='urgentTask')data.members=Array.from(form.querySelectorAll('[name=members]:checked'),el=>el.value);
  if(action==='editProject'||action==='campaigns'){
   const enabledPlatforms=Array.from(form.querySelectorAll('[data-plan-platform]:checked'),el=>el.closest('.portal-setting').querySelector('[data-plan-limit]').dataset.planLimit);
@@ -2308,6 +2397,8 @@ app.addEventListener('submit',async event=>{
    }
   }
   if(action==='restoreMember'){message(data.email?'Member restored. They can sign in again.':'Member restored. Link an email to enable access.');return;}
+  if(action==='salaryReminder'){message('Salary reminder sent.');return;}
+  if(action==='markSalaryPaid'){message('Payment records saved.');return;}
   if(action==='archiveMember'){message('Member archived. Work and payment records are preserved.');return;}
   if(action==='memberAccess'){message(data.active?'Team access restored.':'Team access revoked.');return;}
   if(action==='changeTaskState'){message(data.to==='Active'?'Task resumed.':data.to==='Paused'?'Task paused. The deadline is unchanged.':'Task stopped.');return;}

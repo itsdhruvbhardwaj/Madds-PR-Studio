@@ -1738,3 +1738,22 @@ body.team-theme .member-project-open {
 .task-recipients .engagement-members .roster-person::before{
  content:counter(recipient) ". ";color:var(--muted);font-variant-numeric:tabular-nums
 }
+
+.pay-tools,.pay-grid,.pay-cards{display:grid;gap:.6rem;margin:.65rem 0;align-items:end}
+.pay-tools{grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr))}
+.pay-grid,.pay-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+.pay-cards>div{border:1px solid var(--line);border-radius:.7rem;padding:.7rem;overflow-wrap:anywhere}
+.pay-cards strong,.pay-table small{display:block}
+.pay-cards strong{font-size:1.12rem;font-variant-numeric:tabular-nums}
+.pay-table small,.pay-cards small{color:var(--muted)}
+.pay-table td:last-child{min-width:12rem}
+.pay-table details{margin:.3rem 0;overflow-wrap:anywhere}
+.pay-table details[open] form{min-width:16rem}
+.pay-table summary{cursor:pointer}
+.pay-table [hidden]{display:none!important}
+.pay-tools label,.pay-grid label,.pay-grid input,.pay-grid select{min-width:0}
+.pay-tools :is(select,input),.pay-grid :is(select,input){width:100%}
+.workspace-table.pay-table td input[type=checkbox]{min-width:1rem;width:1rem;min-height:1rem}
+.workspace-table.pay-table td .pay-grid input{min-width:0}
+@media(min-width:760px){.pay-cards{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:1300px){.pay-cards{grid-template-columns:repeat(6,minmax(0,1fr))}}

@@ -26,7 +26,7 @@ test('finance starts with all projects and switches to a single project',async()
  assert.ok(root.innerHTML.indexOf('finance-month')<root.innerHTML.indexOf('finance-project'));
  month.value='2026-12';month.onchange();await new Promise(setImmediate);
  assert.equal(requests[2],'finance?project=10&month=2026-12');
- assert.match(body.innerHTML,/Approved in December 2026/);
+ assert.match(body.innerHTML,/Salary for December 2026/);
  assert.match(body.innerHTML,/<strong>5<\/strong>/);
  view.value='daily';view.onchange();await new Promise(setImmediate);
  assert.equal(requests[3],'finance?project=10&day=2026-12-20');

@@ -25,6 +25,7 @@ const destinationLabels={home:'Home',submissions:'Submissions',task:'Specific ta
 const isApprovalNotice=item=>item.kind==='review'&&item.title?.trim().toLowerCase()==='submission approved';
 function notificationAction(item){
  if(item.post_task||item.link_task||item.destination==='task')return 'Open task';
+ if(item.destination==='salary')return 'Open salary';
  if(item.destination==='home')return 'Open home';
  if(item.destination==='submissions')return 'Open submissions';
  return item.read_at?'View':'Read';

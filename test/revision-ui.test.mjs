@@ -324,3 +324,16 @@ test('member progress measures individual proof slots on active tasks',()=>{
  assert.match(ui.progressTable(),/50%/);
  assert.match(ui.progressTable(),/row-number">16</);
 });
+
+test('monthly salary separates claims from unpaid balances and retains historical payment labels',()=>{
+ const rows=[{member:2,month:'2026-12',paise:250,status:'Paid',claim_id:'a'},
+  {member:3,month:'2026-12',paise:300,status:'In progress',claim_id:'b'},
+  {member:4,month:'2026-12',paise:200,status:null}];
+ const ctx={state:{today:'2027-01-04',closedThrough:'2026-12',claims:[],payroll:rows},
+  salaryMonth:'',salaryFilter:'',salaryQuery:'',escape:String,displayDate:String};
+ const ui=view(['payrollTotals','payrollPeriod','paymentDetail'],ctx);
+ assert.deepEqual({...ui.payrollTotals(rows)},{earned:750,claimed:550,unclaimed:200,paid:250,pending:300,outstanding:500});
+ assert.equal(ui.payrollPeriod(rows).month,'2026-12');
+ assert.match(ui.paymentDetail({status:'Paid',date:'2024-01-30'}),/reference unavailable/);
+ assert.match(ui.paymentDetail({status:'Paid',date:'2024-01-30',paidOn:'2024-01-31',method:'UPI',reference:'UTR123'}),/UTR123/);
+});

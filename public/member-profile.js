@@ -46,9 +46,9 @@ export async function showProfile(root, memberId, request, escape, socialLogo, f
    <dl><dt>Mobile number</dt><dd>${mobile}</dd><dt>Access</dt><dd>${profile.archived_at?'Archived':profile.active?'Active':'Revoked'}</dd></dl>
    ${profile.taskStats?`<section class="profile-activity">
     <h3>Last 30 days</h3>
-    <dl><div><dt>Tasks assigned</dt><dd>${profile.taskStats.assigned}</dd></div>
-     <div><dt>Tasks completed</dt><dd>${profile.taskStats.completed}</dd></div></dl>
-    <small>Completed tasks have all required proofs submitted or approved.</small>
+    <dl><div><dt>Submissions assigned</dt><dd>${profile.taskStats.assigned}</dd></div>
+     <div><dt>Submissions completed</dt><dd>${profile.taskStats.completed}</dd></div></dl>
+    <small>Each submitted or approved proof counts toward completion.</small>
    </section>`:''}
    <h3>Social accounts</h3>${accounts?`<ul>${accounts}</ul>`:'<p>No social accounts added.</p>'}`;
   return;

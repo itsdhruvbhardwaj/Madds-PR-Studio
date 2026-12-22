@@ -100,7 +100,7 @@ export async function mountFinance(root,state,{request,escape,dateField,displayD
    </section>
    <section class="panel finance-team">
     <div class="finance-heading"><h2>Team costs</h2><strong>${money(earned)}</strong></div>
-    <p>${selectedMonth?'Approved in '+monthLabel(selectedMonth)+' (IST). Payments and expenses use their entry dates.':picker.value==='all'?'Approved work across all projects'+(selectedDay?' on '+displayDate(selectedDay)+' (IST).': ' and submission dates.'):selectedDay?'Approved work submitted on '+displayDate(selectedDay)+' (IST).':'Approved work across all submission dates.'}</p>
+    <p>${selectedMonth?'Salary for '+monthLabel(selectedMonth)+' (IST). Payments and expenses use their entry dates.':picker.value==='all'?'Approved work across all projects'+(selectedDay?' on '+displayDate(selectedDay)+' (IST).': ' and submission dates.'):selectedDay?'Approved work submitted on '+displayDate(selectedDay)+' (IST).':'Approved work across all submission dates.'}</p>
     ${costRows?`<div class="table-scroll"><table class="workspace-table">
      <thead><tr><th class="row-number" scope="col">#</th><th>Member</th><th>Links</th><th>Task proofs</th><th>Earned</th><th>Paid</th><th>Due</th></tr></thead>
      <tbody>${costRows}</tbody></table></div>`:'<p>No approved work for this period.</p>'}
