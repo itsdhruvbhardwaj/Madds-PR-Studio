@@ -125,6 +125,20 @@ test('pagination supplies matching top and bottom controls only for multiple pag
  assert.equal(ui.listPage([1],'links').bottomNav,'');
 });
 
+test('member portal counts individual proofs and keeps the two chosen Instagram usernames',()=>{
+ const task={id:5,task_key:'ig2-example',portal:'Instagram',username_limit:2,comments_per_id:2,submission_limit:4,submission_mode:'screenshot'};
+ const state={engagementSubmissions:['a','b'].map((username,id)=>({task:5,id,username,status:'Submitted'})),
+  commentAccounts:['a','b','c'].map(username=>({platform:'Instagram',username,usage:{[task.task_key]:username==='c'?0:1}}))};
+ const ui=view(['engagementEntry','engagementMode','proofProgress','select','form','input'],{state,escape:String,proofIcon:String});
+ assert.equal(ui.proofProgress(task,state.engagementSubmissions).remaining,2);
+ const html=ui.engagementEntry(task);
+ assert.match(html,/a \(1\/2 used\)/);
+ assert.match(html,/b \(1\/2 used\)/);
+ assert.doesNotMatch(html,/value="c"/);
+ state.engagementSubmissions[1].status='Rejected';
+ assert.match(ui.engagementEntry(task),/value="c"/);
+});
+
 test('a full task with requested changes stays ongoing without opening a new slot',()=>{
  const task={id:1,campaign:10,submission_limit:1,portal:'Instagram',comments_per_id:1,task_key:'demo'};
  const project={id:10,title:'Demo',taskBased:true};
@@ -355,10 +369,16 @@ test('live preview uses selected members, default or custom pay and Instagram ca
  const boxes=members.map(({id})=>({value:String(id),checked:true,dataset:{open:'3'}}));
  const ui=view(['assignmentPreview'],{state:{members},salaryMoney:String,document:{createElement:()=>({})}});
  ui.assignmentPreview(form,boxes);
- assert.match(panel.textContent,/5 members × 2 each = 10 submissions · 20 est/);
+ assert.match(panel.textContent,/5 members × 2 usernames × 1 comment = 10 submissions · 20 est/);
  assert.match(panel.note,/5 of 10/);
  boxes[0].checked=false;
  form.elements.taskPay.value='2.50';
+ ui.assignmentPreview(form,boxes);
+ assert.match(panel.textContent,/8 submissions · 20 est/);
+ form.elements.commentsPerId.value=2;
+ ui.assignmentPreview(form,boxes);
+ assert.match(panel.textContent,/16 submissions · 40 est/);
+ form.elements.submissionLimit.hasAttribute=()=>true;
  ui.assignmentPreview(form,boxes);
  assert.match(panel.textContent,/8 submissions · 20 est/);
 });
