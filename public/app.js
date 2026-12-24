@@ -983,7 +983,8 @@ function taskGroupStatus(group,now=Date.now()+clockOffset){
  const completedAt=target&&approved>=target?lastProof:now>=end?end:lastProof;
  const closedLabel=!tasks.length?'Deleted':tasks.every(task=>task.task_state==='Stopped')?'Stopped':project.stopped?'Campaign stopped':target&&approved>=target?'Fulfilled':now>=end?(proofs.length?(approved?'Expired · partially fulfilled':'Expired'):'Expired · no submissions'):'Closed';
  const label=available.length?(available.every(task=>task.task_state==='Paused')?'Paused':available.every(task=>(task.start_date||project.start_date||'')>today)?'Scheduled':'Active'):open.length&&pending&&!corrections?'Awaiting review':closedLabel;
- return {category,pending,corrections,approved,target,available:available.length>0,end,completedAt,firstPending,label};
+ const expired=now>=end&&approved<target&&!project.stopped&&tasks.every(task=>task.task_state!=='Stopped');
+ return {category,pending,corrections,approved,target,available:available.length>0,expired,end,completedAt,firstPending,label};
 }
 function sortedTaskGroups(groups,category){
  return groups.filter(group=>group.summary.category===category).sort((a,b)=>{
@@ -1019,7 +1020,13 @@ function projectPostTasks(project){
   const dates=(task.urgent_deadline?'Urgent · ':'')+(task.expires_at||task.urgent_deadline?'Expires '+taskExpiry(task):displayDate(task.start_date)+' to '+displayDate(task.end_date));
   const needsReview=summary.pending>0||summary.corrections>0;
   const review='<button type="button" class="secondary" data-task-review="'+escape(group.key)+'" data-task-project="'+project.id+'" data-task-status="'+(needsReview?'review':summary.category)+'">'+(needsReview?'Review':'View details')+'</button>';
-  const menu=summary.available?'<button type="button" class="secondary" data-edit-task="'+task.id+'">Edit task</button><button type="button" class="secondary" data-delete-task="'+task.id+'">Delete task</button>':summary.category==='completed'&&!project.stopped&&(!project.end_date||project.end_date>=state.today)?'<button type="button" class="secondary" data-duplicate-task="'+task.id+'">Duplicate task</button>':'';
+  const projectOpen=!project.stopped&&(!project.end_date||project.end_date>=state.today);
+  const extend=summary.expired&&projectOpen;
+  const menu=[
+   summary.available||extend?'<button type="button" class="secondary" data-edit-task="'+task.id+'"'+(extend?' data-extend':'')+'>'+(extend?'Edit task · Extend deadline':'Edit task')+'</button>':'',
+   summary.available?'<button type="button" class="secondary" data-delete-task="'+task.id+'">Delete task</button>':'',
+   summary.category==='completed'&&projectOpen?'<button type="button" class="secondary" data-duplicate-task="'+task.id+'">Duplicate task</button>':''
+  ].join('');
   return '<li class="platform-'+platformKey(task.portal)+'"><span class="task-platform-mark">'+socialLogo(task.portal)+'</span>'+
    '<div><strong>'+escape(task.title)+' <span class="task-lifecycle">'+summary.label+'</span></strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+'</small><small>'+group.tasks.length+' members · '+(task.username_limit?task.username_limit+' IDs × '+task.comments_per_id+' each · ':'')+summary.target+' submissions · '+salaryMoney(rate/100)+' each · '+salaryMoney(estimate/100)+' est.</small></div>'+
    '<div class="task-assignment-info">'+summary.approved+' / '+summary.target+' approved · '+Math.round(100*summary.approved/summary.target)+'%<progress aria-label="Approved submissions" value="'+summary.approved+'" max="'+summary.target+'"></progress><small>'+summary.pending+' submitted · '+Math.max(0,summary.target-summary.approved-summary.pending-summary.corrections)+' '+(summary.available?'remaining':'unfilled')+(summary.corrections?' · '+summary.corrections+' corrections':'')+'</small></div>'+
@@ -1047,7 +1054,7 @@ function confirmTaskDeletion(id){
  app.append(dialog);
  dialog.showModal();
 }
-function openTaskEditor(id){
+function openTaskEditor(id,extend=false){
  const task=state.engagementTasks.find(t=>t.id===id);
  const project=state.campaigns.find(p=>p.id===task.campaign);
  const assignments=state.engagementTasks.filter(t=>t.campaign===project.id&&t.task_key===task.task_key);
@@ -1063,12 +1070,17 @@ function openTaskEditor(id){
  fields.portal.value=task.portal;
  fields.submissionMode.value=engagementMode(task);
  fields.portal.disabled=!!task.username_limit||fields.targetUrl.hasAttribute('data-has-proofs');
+ if(extend){
+  fields.expiryMode.value='hours';
+  changeExpiryMode(fields.expiryMode);
+ }
  syncProofSelector(fields);
  syncMemberSelection(taskForm);
  dialog.querySelector('[data-cancel-task-edit]').addEventListener('click',()=>dialog.close());
  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
  app.append(dialog);
  dialog.showModal();
+ if(extend)fields.expiryHours.focus();
 }
 function duplicatePostTask(id,button){
  const task=state.engagementTasks.find(row=>row.id===id);
@@ -2214,7 +2226,7 @@ document.addEventListener('click',async event=>{
   return;
  }
  if(target.dataset.duplicateTask){duplicatePostTask(Number(target.dataset.duplicateTask),target);return;}
- if(target.dataset.editTask){openTaskEditor(Number(target.dataset.editTask));return;}
+ if(target.dataset.editTask){openTaskEditor(Number(target.dataset.editTask),target.hasAttribute('data-extend'));return;}
  if(target.dataset.deleteTask){confirmTaskDeletion(Number(target.dataset.deleteTask));return;}
  if(target.dataset.memberProfile){openProfile(app,Number(target.dataset.memberProfile));return;}
  if(target.dataset.teamPage){teamPage+=Number(target.dataset.teamPage);document.querySelector('#team-results').innerHTML=directoryRows();return;}

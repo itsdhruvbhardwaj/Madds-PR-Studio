@@ -263,10 +263,20 @@ test('project controls reflect active, paused and stopped states',()=>{
  assert.match(render(),/data-task-category="completed"\s*><summary>Completed tasks \(1\)/);
  task.task_state='Active';
  task.expires_at='2020-01-01T00:00:00Z';
+ assert.match(render(),/data-edit-task="1" data-extend/);
+ assert.match(render(),/data-duplicate-task/);
+ project.stopped=true;
+ assert.doesNotMatch(render(),/data-edit-task/);
+ project.stopped=false;
+ project.end_date='2020-01-01';
+ assert.doesNotMatch(render(),/data-edit-task/);
+ delete project.end_date;
  for(const status of ['Submitted','Changes requested','Approved','Rejected']){
   state.engagementSubmissions=[{task:1,campaign:10,task_key:'demo',status,created:'2019-12-31'}];
   const html=render();
-  assert.doesNotMatch(html,/changeTaskState|data-edit-task|data-delete-task/);
+  assert.doesNotMatch(html,/changeTaskState|data-delete-task/);
+  if(status==='Approved')assert.doesNotMatch(html,/data-edit-task/);
+  else assert.match(html,/data-edit-task="1" data-extend/);
   assert.match(html,new RegExp(status==='Submitted'||status==='Changes requested'?'Needs review \\(1\\)':'Completed tasks \\(1\\)'));
  }
  task.expires_at='2099-01-01T00:00:00Z';
