@@ -159,6 +159,9 @@ test('a full task with requested changes stays ongoing without opening a new slo
  assert.match(ui.engagementTaskCards([task],project),/Submit Your Proof/);
  proof.status='Submitted';
  task.submission_limit=1;
+ assert.match(ui.engagementEntry(task,proof),/data-original-account="first"/);
+ assert.match(ui.engagementEntry(task,proof),/value="second"/);
+ proof.status='Approved';
  assert.doesNotMatch(ui.engagementEntry(task,proof),/data-original-account/);
 });
 

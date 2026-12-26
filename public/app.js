@@ -465,8 +465,8 @@ function engagementEntry(task,prior=null){
  const used=account=>account.usage[task.task_key]||0;
  const exhausted=accounts.filter(account=>used(account)>=limit);
  let fields='';
- if(prior?.username&&prior.status==='Changes requested'&&task.portal==='Instagram'){
-  const options=accounts.filter(a=>a.username!==prior.username).map(a=>
+ if(prior?.username&&['Submitted','Changes requested'].includes(prior.status)&&task.portal==='Instagram'){
+  const options=accounts.filter(a=>key(a.username)!==key(prior.username)).map(a=>
    '<option value="'+escape(a.username)+'" '+(used(a)>=limit?'disabled':'')+'>'+escape(a.username)+' ('+used(a)+'/'+limit+' used)</option>').join('');
   fields='<label>Instagram account<select required name="username" data-original-account="'+escape(prior.username)+'"><option selected value="'+escape(prior.username)+'">'+escape(prior.username)+' (current)</option>'+options+'</select></label>'+(engagementMode(task)==='link_only'?'':'<small>Changing accounts requires a new screenshot.</small>');
  }else if(needsAccount&&prior?.username){
