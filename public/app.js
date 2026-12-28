@@ -1662,6 +1662,7 @@ function instagramRows(){
  const rows=[];
  let count=0;
  for(const member of state.members){
+  if(member.archived_at)continue;
   const match=[member.name,member.email,'#'+member.id].some(value=>String(value||'').toLowerCase().includes(query));
   const handles=(member.instagram||[]).map(value=>value.replace(/^@+/,'')).filter(handle=>match||('@'+handle).toLowerCase().includes(query));
   if(!match&&!handles.length)continue;
@@ -1674,7 +1675,7 @@ function instagramRows(){
     profile=/^[a-zA-Z0-9_][a-zA-Z0-9_.]{0,29}$/.test(handle)?
      '<a href="https://www.instagram.com/'+handle+'/" target="_blank" rel="noopener noreferrer">'+label+'</a>':label;
    }
-   rows.push('<tr><th scope="row">'+memberIdentity(member)+(member.archived_at?' <small>Archived</small>':member.active?'':' <small>Inactive</small>')+'</th><td>'+escape(teams)+'</td><td>'+profile+'</td></tr>');
+   rows.push('<tr><th scope="row">'+memberIdentity(member)+(member.active?'':' <small>Inactive</small>')+'</th><td>'+escape(teams)+'</td><td>'+profile+'</td></tr>');
   }
  }
  if(!rows.length)return empty(query?'No members or handles match your search.':'No members yet.');

@@ -451,3 +451,18 @@ test('project badges count active slots and corrections only within their projec
  assert.equal(counts.get(2),4);
  assert.equal(counts.has(3),false);
 });
+
+test('Social Accounts excludes archived members from rows, totals and search until restored',()=>{
+ const archived={id:2,name:'Former',archived_at:123,instagram:['hidden_one','hidden_two']};
+ const ui=view(['instagramRows','membershipIndex'],{
+  state:{members:[{id:1,name:'Current',active:true,instagram:['shown']},archived],teamGroups:[]},
+  socialSearch:'',memberIdentity:m=>m.name,escape:String,empty:String
+ });
+ const html=ui.instagramRows();
+ assert.match(html,/1 Instagram handle</);
+ assert.doesNotMatch(html,/Former|hidden_one|hidden_two/);
+ ui.socialSearch='@hidden_one';
+ assert.equal(ui.instagramRows(),'No members or handles match your search.');
+ archived.archived_at=null;
+ assert.match(ui.instagramRows(),/@hidden_one/);
+});
