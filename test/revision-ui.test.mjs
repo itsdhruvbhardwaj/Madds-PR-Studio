@@ -125,7 +125,7 @@ test('pagination supplies matching top and bottom controls only for multiple pag
  assert.equal(ui.listPage([1],'links').bottomNav,'');
 });
 
-test('member portal counts individual proofs and keeps the two chosen Instagram usernames',()=>{
+test('member portal counts individual proofs and allows additional Instagram usernames',()=>{
  const task={id:5,task_key:'ig2-example',portal:'Instagram',username_limit:2,comments_per_id:2,submission_limit:4,submission_mode:'screenshot'};
  const state={engagementSubmissions:['a','b'].map((username,id)=>({task:5,id,username,status:'Submitted'})),
   commentAccounts:['a','b','c'].map(username=>({platform:'Instagram',username,usage:{[task.task_key]:username==='c'?0:1}}))};
@@ -134,7 +134,7 @@ test('member portal counts individual proofs and keeps the two chosen Instagram 
  const html=ui.engagementEntry(task);
  assert.match(html,/a \(1\/2 used\)/);
  assert.match(html,/b \(1\/2 used\)/);
- assert.doesNotMatch(html,/value="c"/);
+ assert.match(html,/value="c"/);
  state.engagementSubmissions[1].status='Rejected';
  assert.match(ui.engagementEntry(task),/value="c"/);
 });
@@ -383,7 +383,7 @@ test('live preview uses selected members, default or custom pay and Instagram ca
  const boxes=members.map(({id})=>({value:String(id),checked:true,dataset:{open:'3'}}));
  const ui=view(['assignmentPreview'],{state:{members},salaryMoney:String,document:{createElement:()=>({})}});
  ui.assignmentPreview(form,boxes);
- assert.match(panel.textContent,/5 members × 2 usernames × 1 comment = 10 submissions · 20 est/);
+ assert.match(panel.textContent,/5 members × 2 each = 10 submissions · 20 est. · Max 1 per username/);
  assert.match(panel.note,/5 of 10/);
  boxes[0].checked=false;
  form.elements.taskPay.value='2.50';

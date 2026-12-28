@@ -392,7 +392,7 @@ function syncProofSelector(fields){
  const instagram=fields.portal.value==='Instagram';
  if(fields.submissionLimit){
   const field=fields.submissionLimit;
-  field.closest('label').firstChild.textContent=instagram&&!field.hasAttribute('data-legacy')?'Usernames per member':'Submissions per member';
+  field.closest('label').firstChild.textContent=instagram&&!field.hasAttribute('data-legacy')?'Minimum usernames per member':'Submissions per member';
  }
  if(fields.commentsPerId){
   fields.commentsPerId.disabled=!instagram;
@@ -454,13 +454,10 @@ function engagementEntry(task,prior=null){
  const needsAccount=task.portal==='Instagram'||engagementMode(task)!=='link_only';
  const key=name=>name.normalize('NFKC').replace(/[\u200B-\u200F\uFEFF]/g,'').trim().replace(/^@+/,'').trim().toLowerCase();
  const own=task.username_limit?state.engagementSubmissions.filter(p=>p.task===task.id&&p.status!=='Rejected'&&p.username):[];
- const occupied=new Set(own.filter(p=>p.id!==prior?.id).map(p=>key(p.username)));
- const locked=!!task.username_limit&&occupied.size>=task.username_limit;
  const accounts=needsAccount?state.commentAccounts.filter(account=>{
   if(account.platform!==task.portal)return false;
   if(!task.username_limit)return true;
   const handle=key(account.username);
-  if(locked&&!occupied.has(handle))return false;
   return !account.usage[task.task_key]||own.some(p=>key(p.username)===handle);
  }):[];
  const used=account=>account.usage[task.task_key]||0;
@@ -480,7 +477,7 @@ function engagementEntry(task,prior=null){
   }).join('');
   const picker=choices?select('Comment from account','username',choices).replace('Choose comment from account','Choose username'):'';
   if(exhausted.length===accounts.length){
-   const help=locked?'Use the usernames already used on this task. Check your saved accounts.':'Add '+(accounts.length?'another username':'a username')+' for '+escape(task.portal)+' in your profile to submit proof.';
+   const help='Add '+(accounts.length?'another username':'a username')+' for '+escape(task.portal)+' in your profile to submit proof.';
    return '<div class="comment-unavailable">'+picker+'<p>'+help+'</p><button type="button" class="secondary" data-tab="Profile">Open profile</button></div>';
   }
   fields=picker;
@@ -671,7 +668,7 @@ function engagementTaskCard(task,project,submissions,remaining,revision,done){
   <summary class="task-overview">
    <div class="proof-top"><span>${logo}${portal} task</span>${expires?'<time title="India Standard Time">'+proofIcon('clock')+' Expires '+expires+'</time>':''}</div>
    <h3><span class="task-name">${escape(task.title)}</span>${proofIcon('down')}</h3>
-   <p class="proof-description">${task.username_limit?task.username_limit+' ID'+(task.username_limit===1?'':'s')+' × '+task.comments_per_id+' each = '+task.submission_limit+' total':task.portal==='Instagram'?task.comments_per_id+' comment'+(task.comments_per_id===1?'':'s')+' per username':task.submission_limit+' submission'+(task.submission_limit===1?'':'s')+' per member'}.</p>
+   <p class="proof-description">${task.username_limit?task.submission_limit+' submission'+(task.submission_limit===1?'':'s')+' · Max '+task.comments_per_id+' per username':task.portal==='Instagram'?task.comments_per_id+' comment'+(task.comments_per_id===1?'':'s')+' per username':task.submission_limit+' submission'+(task.submission_limit===1?'':'s')+' per member'}.</p>
    <div class="proof-stats"><span>${proofIcon('wallet')}<b>${salaryMoney((task.effective_pay_paise??250)/100)}</b> per approval</span>
     <strong class="${done?'task-status-completed':revision?'task-status-revision':'task-status-remaining'}">${proofIcon(done?'check':'clock')}${done?'Completed':revision?'Changes requested':remaining+' submission'+(remaining===1?'':'s')+' left'}</strong></div>
   </summary>
@@ -788,8 +785,8 @@ function assignmentPreview(form,boxes){
  }
  const total=selected*limit;
  const valid=limit>0&&limit<=1000000&&taskPay.validity.valid&&(!instagram||(commentsPerId.validity.valid&&perId>0));
- const breakdown=byUsername?units+' username'+(units===1?'':'s')+' × '+perId+' comment'+(perId===1?'':'s'):limit+' each';
- panel.textContent=valid?selected+' member'+(selected===1?'':'s')+' × '+breakdown+' = '+total+' submission'+(total===1?'':'s')+' · '+salaryMoney(total*price/100)+' est.':'Check the submission limits and pay.';
+ const breakdown=limit+' each';
+ panel.textContent=valid?selected+' member'+(selected===1?'':'s')+' × '+breakdown+' = '+total+' submission'+(total===1?'':'s')+' · '+salaryMoney(total*price/100)+' est.'+(byUsername?' · Max '+perId+' per username':''):'Check the submission limits and pay.';
  if(valid&&instagram&&selected){
   capacity=Math.min(capacity,owners.size*perId);
   if(capacity<total||shared){
@@ -1030,7 +1027,7 @@ function projectPostTasks(project){
    summary.category==='completed'&&projectOpen?'<button type="button" class="secondary" data-duplicate-task="'+task.id+'">Duplicate task</button>':''
   ].join('');
   return '<li class="platform-'+platformKey(task.portal)+'"><span class="task-platform-mark">'+socialLogo(task.portal)+'</span>'+
-   '<div><strong>'+escape(task.title)+' <span class="task-lifecycle">'+summary.label+'</span></strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+'</small><small>'+group.tasks.length+' members · '+(task.username_limit?task.username_limit+' IDs × '+task.comments_per_id+' each · ':'')+summary.target+' submissions · '+salaryMoney(rate/100)+' each · '+salaryMoney(estimate/100)+' est.</small></div>'+
+   '<div><strong>'+escape(task.title)+' <span class="task-lifecycle">'+summary.label+'</span></strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+'</small><small>'+group.tasks.length+' members · '+(task.username_limit?task.submission_limit+' per member · Max '+task.comments_per_id+' per username · ':'')+summary.target+' submissions · '+salaryMoney(rate/100)+' each · '+salaryMoney(estimate/100)+' est.</small></div>'+
    '<div class="task-assignment-info">'+summary.approved+' / '+summary.target+' approved · '+Math.round(100*summary.approved/summary.target)+'%<progress aria-label="Approved submissions" value="'+summary.approved+'" max="'+summary.target+'"></progress><small>'+summary.pending+' submitted · '+Math.max(0,summary.target-summary.approved-summary.pending-summary.corrections)+' '+(summary.available?'remaining':'unfilled')+(summary.corrections?' · '+summary.corrections+' corrections':'')+'</small></div>'+
    '<div class="post-task-actions">'+controls+review+(menu?'<details class="task-action-menu"><summary aria-label="More actions for '+escape(task.title)+'">⋯</summary><div>'+menu+'</div></details>':'')+'</div></li>';
  };
