@@ -1785,3 +1785,154 @@ body.team-theme .member-project-open {
 .workspace-table.pay-table td .pay-grid input{min-width:0}
 @media(min-width:760px){.pay-cards{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(min-width:1300px){.pay-cards{grid-template-columns:repeat(6,minmax(0,1fr))}}
+
+/* Socials admin. Use the shared palette for all controls and status text. */
+body.team-theme:has([data-admin-page]){
+ --sky:#f4efff;--wash:#eee4ff;--art-light:#b191f2;--shade:#57219512;
+ --theme-text:#211443;--theme-link:#5326a8;--theme-border:#e3daf4;
+ --theme-primary-fill:linear-gradient(150deg,#8342df,#5020ad);
+ --line:var(--theme-border);--ink:var(--theme-text);
+ background:var(--sky);color:var(--theme-text)
+}
+html[data-theme=dark] body.team-theme:has([data-admin-page]){
+ --sky:#090d16;--wash:var(--theme-selection);--art-light:#598bcd;--shade:#0003;
+ --theme-text:#edf3fc;--theme-link:#9ed0ff;--theme-border:#303e54;
+ --theme-primary-fill:linear-gradient(145deg,#1276dd,#1059b7)
+}
+body:has([data-admin-page]) header{background:var(--theme-panel);border-color:var(--line)}
+body:has([data-admin-page]) #theme-toggle{background:var(--theme-primary-fill);color:white;border-radius:12px}
+#app [data-admin-page] .workspace-main{
+ min-height:calc(100dvh - 70px);padding:clamp(12px,2vw,30px) clamp(12px,3vw,44px) 6rem;
+ background:radial-gradient(ellipse 260px 180px at 94% 0%,color-mix(in srgb,var(--art-light) 40%,transparent),transparent),
+ radial-gradient(ellipse 65% 115px at 90% 102%,color-mix(in srgb,var(--art-light) 42%,transparent) 62%,transparent 63%),
+ radial-gradient(ellipse 90% 140px at 17% 105%,color-mix(in srgb,var(--art-light) 24%,transparent) 65%,transparent 66%),var(--sky);
+}
+#app [data-admin-page] .workspace-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 16px;min-height:88px}
+#app [data-admin-page] .workspace-heading h1{margin:0;line-height:1.1;font-size:clamp(1.6rem,7vw,2.65rem);color:var(--theme-text);border-color:var(--theme-primary);font-weight:800}
+#app [data-admin-page] .workspace-heading p{font-size:.93rem;color:var(--theme-text);margin:.35rem 0 0 1rem;line-height:1.3}
+.dash-art{display:grid;place-items:center;width:clamp(62px,20vw,105px);flex:none;color:var(--theme-link);transform:rotate(9deg);filter:drop-shadow(0 5px 4px var(--shade))}
+.dash-art :is(svg,.social-logo){width:100%;height:auto}
+[data-admin-page=Email] .dash-art,[data-admin-page=Salary] .dash-art,[data-admin-page=Finance] .dash-art{transform:rotate(-8deg)}
+#app [data-admin-page] :is(.panel,.project-record){background:color-mix(in srgb,var(--theme-panel) 94%,var(--wash));border-color:var(--line);border-radius:18px;box-shadow:0 4px 14px var(--shade);color:var(--theme-text)}
+#app [data-admin-page] .panel{padding:clamp(.75rem,1.7vw,1.3rem)}
+#app [data-admin-page] :is(input:not([type=checkbox]):not([type=radio]),select,textarea,.task-picker>summary){border-radius:11px;background:var(--theme-input);color:var(--theme-text);border-color:var(--theme-control-border)}
+#app [data-admin-page] button{border-radius:11px}
+#app [data-admin-page] :is(.campaign-tools,.assignment-category-filters,.directory-views) button[aria-pressed=true],
+#app [data-admin-page] #workspace-sidebar button[aria-current],#app [data-admin-page] button[data-report]{
+ background:var(--theme-primary-fill);border-color:var(--theme-primary-border);color:white;box-shadow:0 4px 9px var(--shade)
+}
+#app [data-admin-page] .workspace-table th{background:var(--wash);color:var(--theme-text)}
+[data-admin-page] .table-scroll{border-radius:12px}
+[data-admin-page] .dash-title,[data-admin-page] .directory summary,.campaign-head{display:flex;gap:.65rem;align-items:center}
+[data-admin-page] .dash-title h2{font-size:1.05rem;margin:0}
+[data-admin-page] .dash-title>svg,.campaign-icon{background:var(--wash);color:var(--theme-link);border-radius:12px;display:grid;place-items:center;flex:none;width:42px;height:42px;padding:9px}
+.campaign-icon :is(.social-logo,svg){width:24px;height:24px}
+[data-admin-page] .dash-title small,.campaign-name small,.dash-tip small{display:block;color:var(--theme-muted);font-size:.8rem;margin-top:3px;font-weight:450}
+#app [data-admin-page] .dash-title button{margin-left:auto;font-size:.8rem;background:var(--wash);color:var(--theme-link);padding:.5rem;border:0;border-radius:2rem}
+#app [data-admin-page] .directory li{background:var(--theme-input);border:1px solid var(--line);border-radius:14px;padding:.55rem;margin-top:8px}
+.directory details{width:100%;min-width:0}
+[data-admin-page] .directory summary{cursor:pointer;list-style:none}
+.campaign-name{min-width:0;flex:1;overflow-wrap:anywhere;color:var(--theme-text)}
+.expand-mark,[data-admin-page] .stage-list strong{padding:.25rem .55rem;border-radius:20px;background:var(--wash);color:var(--theme-link)}
+.directory details[open] .expand-mark{transform:rotate(180deg)}
+.dash-progress{display:flex;align-items:center}
+.dash-progress .stage-list{flex:1}
+.dash-progress .dash-art{width:32%;max-width:170px;background:var(--wash);border-radius:50%}
+.dash-progress li{font-size:.92rem}
+#app .dash-tip{display:flex;width:100%;margin-top:0;text-align:left;align-items:center;gap:14px;background:var(--wash);color:var(--theme-link);border-color:var(--line);padding:1rem}
+.dash-tip span{flex:1}
+.dash-tip svg{width:26px;height:26px}
+#app [data-admin-page] .create-project>summary{color:var(--theme-link);font-weight:750}
+#app [data-admin-page] .create-project>summary:before{background:var(--theme-primary-fill);color:white;border-radius:50%}
+.campaign-tools{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;align-items:center}
+#app .campaign-tools :is(button,select){font-size:.83rem;border-radius:24px;min-height:38px;padding:6px 11px;width:auto}
+.campaign-tools select{margin-left:auto}
+#app .project-record>summary{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:14px}
+#app .project-record>summary:after{display:none}
+.campaign-state{font-size:.77rem;font-weight:650;background:var(--wash);color:var(--theme-link);padding:.35rem .55rem;border-radius:20px}
+[data-life=Active] .campaign-state{background:color-mix(in srgb,var(--theme-success) 13%,transparent);color:var(--theme-success)}
+.campaign-stats{display:grid;grid-template-columns:repeat(3,1fr);font-size:.82rem;color:var(--theme-muted)}
+.campaign-stats span{padding-left:12px;border-left:1px solid var(--line)}
+.campaign-stats span:first-child{border:0}
+.campaign-stats b{display:block;font-size:1.08rem;color:var(--theme-text)}
+.campaign-stats span:nth-child(2) b{color:var(--theme-success)}
+.campaign-stats span:last-child b{color:var(--theme-warning)}
+.manage-strip{display:flex;align-items:center;justify-content:space-between;background:var(--wash);color:var(--theme-link);border-radius:20px;padding:2px 2px 2px 14px;font-weight:600;font-size:.86rem}
+.manage-strip b{padding:.48rem 1.5rem;color:white;border-radius:20px;background:var(--theme-primary-fill)}
+.project-record[open] .manage-strip{font-size:0}
+.project-record[open] .manage-strip:before{content:'Close details ↑';font-size:.85rem;padding:8px}
+.project-record[open] .manage-strip b{display:none}
+.campaign-approved{margin:0 14px 12px;font-size:.9rem}
+#app [data-admin-page] .task-category>summary{padding:.75rem;background:var(--wash);border-radius:12px}
+#app [data-admin-page] .task-category{border:0}
+#app [data-admin-page] .project-toolbar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+#app [data-admin-page] .project-toolbar :is(details[open],[data-report]){grid-column:1/-1}
+#app [data-admin-page] .project-toolbar :is(summary.add-task,form[data-action=campaignStatus] button,[data-report]){width:100%;justify-content:center;text-align:center}
+#app [data-admin-page] .project-toolbar [data-report]{border-radius:30px}
+[data-admin-page="Urgent tasks"] .panel:has([data-reload]){text-align:center;padding-block:2rem}
+[data-admin-page="Urgent tasks"] .panel .dash-art{margin:1rem auto;width:130px}
+[data-admin-page] :is(.assignment-summary,.assignment-filters+p,.pay-cards+small){padding:.75rem;background:var(--wash);border-radius:12px;color:var(--theme-text);font-size:.9rem}
+[data-admin-page] .pay-cards+small{display:block}
+[data-admin-page] :is(.pay-cards>div,.finance-metric){background:linear-gradient(140deg,var(--theme-panel),var(--wash));border-radius:14px;border:1px solid var(--line);padding:.85rem}
+[data-admin-page] .finance-metric:nth-child(3){border-bottom:3px solid var(--theme-warning)}
+[data-admin-page] .finance-metric:last-child{border-bottom:3px solid var(--theme-success)}
+[data-admin-page] .team-group-item>summary span:before{content:'● ';color:var(--theme-success)}
+[data-admin-page] :is(.mail-editor,.notification-panel,.finance-controls,.workspace-panels>.panel)>h2:before{content:'';display:inline-block;width:.32rem;height:1em;vertical-align:-.1em;border-radius:4px;background:var(--theme-primary);margin-right:.55rem}
+@media(max-width:760px){
+ #app [data-admin-page] .workspace-heading p{font-size:.83rem}
+ #app [data-admin-page] .workspace-heading{min-height:74px;margin-bottom:12px}
+ #app [data-admin-page] .assignment-filters{display:flex;gap:7px}
+ #app [data-admin-page] .assignment-filters>:is(label,.assignment-task-selector){display:grid;grid-template-columns:32% minmax(0,1fr);align-items:center;flex:1 0 100%;max-width:none;padding:0 6px 0 12px;font-size:.83rem;border:1px solid var(--line);background:var(--theme-input);border-radius:14px}
+ #app [data-admin-page] .assignment-filters :is(select,#progress-search,.task-picker>summary){border:0;min-height:40px;font-size:.85rem;padding:.55rem .35rem}
+ #app [data-admin-page] .assignment-filters .task-picker>summary{padding-right:1.5rem}
+ #app [data-admin-page] .task-picker-options{width:100%}
+ #app [data-admin-page] .assignment-category-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+ #app [data-admin-page] .assignment-category-filters button{font-size:clamp(.68rem,3vw,.83rem);padding:.45rem .12rem;overflow-wrap:anywhere}
+ #app [data-admin-page] .workspace-table :is(td,th){padding:.5rem;font-size:.84rem}
+ #app [data-admin-page] .project-toolbar :is(summary.add-task,form[data-action=campaignStatus] button){font-size:.83rem;padding:.5rem .25rem}
+ #app [data-admin-page] .pay-tools:has(#pay-status){grid-template-columns:repeat(2,minmax(0,1fr))}
+ .pay-tools label:has(#pay-search){grid-column:1/-1}
+ [data-admin-page] .dash-title{gap:6px}
+ [data-admin-page] .dash-title h2{font-size:.94rem}
+ [data-admin-page] .dash-title small{font-size:.73rem}
+ [data-admin-page] .dash-title>svg{width:32px;height:32px;padding:6px}
+ [data-admin-page] .directory,[data-admin-page] .stage-list{margin:10px 0 0}
+ [data-admin-page] .stage-list li{padding:.38rem 0;font-size:.84rem}
+ #app .campaign-tools :is(button,select){padding:4px 8px;font-size:.76rem}
+ #app [data-admin-page] .campaign-name strong{font-size:.94rem}
+ .campaign-name small{font-size:.72rem}
+}
+
+
+#app [data-admin-page] .workspace-heading{flex-wrap:nowrap}
+#app [data-admin-page] .project-search{margin-top:0}
+#app [data-admin-page] .project-toolbar>.project-actions>details>summary{width:100%;justify-content:center}
+#app [data-admin-page] .project-toolbar>.project-actions>details.urgent-create>summary{background:color-mix(in srgb,var(--theme-danger) 12%,var(--theme-panel));color:var(--theme-danger)}
+#app [data-admin-page] :is(.notification-toolbar,.mail-compose) button[type=submit],
+#app [data-admin-page] [data-reload]{background:var(--theme-primary-fill);color:white;border-radius:24px;padding-inline:1.4rem}
+#app [data-admin-page] .directory-views{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#app [data-admin-page] .directory-views button{font-size:.84rem;padding:.5rem}
+#app [data-admin-page] .directory-filters .filter{max-width:none}
+#app [data-admin-page] .workspace-panels{grid-template-columns:minmax(0,1fr)}
+#app [data-admin-page] .project-toolbar>*{min-width:0}
+@media(max-width:760px){
+ #app [data-admin-page] .project-toolbar>.project-actions>details>summary{font-size:.82rem;padding:.5rem .2rem}
+ #app [data-admin-page] .finance-toolbar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem}
+ #app [data-admin-page] .finance-toolbar label{min-width:0}
+ #app [data-admin-page] .finance-toolbar .finance-actions{grid-column:1/-1}
+ #app [data-admin-page] :is(.finance-toolbar,.pay-tools) :is(input,select){font-size:.86rem;padding:.4rem}
+ #app [data-admin-page] .pay-cards>div{padding:.6rem}
+ #app [data-admin-page] .directory-views button{font-size:.77rem}
+}
+@media(min-width:1050px){
+ #app [data-admin-page] .project-records{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:16px}
+ #app [data-admin-page] .project-records:has(.project-record[open]:not([hidden])){grid-template-columns:minmax(0,1fr)}
+ #app [data-admin-page] .project-toolbar{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(min-width:761px){
+ #app .dash-posts .pay-cards{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+#app .dash-posts .pay-cards{margin-bottom:0}
+#app [data-admin-page] .project-record .project-card{box-shadow:none}
+#app [data-admin-page] .project-record[open] .project-toolbar>button{white-space:normal}
+#app [data-admin-page] .project-toolbar> .project-actions>details{min-width:0}

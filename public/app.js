@@ -9,10 +9,10 @@ function setTheme(theme) {
  themeToggle.setAttribute('aria-pressed', String(theme === 'dark'));
  themeToggle.textContent = theme === 'dark' ? '☀' : '☾';
 }
-setTheme(localStorage.getItem('madds-pr-theme') === 'dark' ? 'dark' : 'light');
+setTheme(document.documentElement.dataset.theme || 'light');
 themeToggle.addEventListener('click', () => {
  const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
- localStorage.setItem('madds-pr-theme', theme);
+ try{localStorage.setItem('madds-pr-theme', theme);}catch{}
  setTheme(theme);
 });const app = document.querySelector('#app');
 const account = document.querySelector('#account');
@@ -558,6 +558,7 @@ function refreshTaskCategories(){
   const replacement=template.content.firstElementChild;
   if(replacement){
    replacement.querySelector('[data-task-category="completed"]').open=Boolean(completedOpen);
+   section.closest('.project-record').querySelector('.campaign-stats').innerHTML=campaignStats(project);
    section.replaceWith(replacement);
   }
  }
@@ -1151,20 +1152,63 @@ function campaigns(){
  const fields='<input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><div class="setup-grid"><div>'+brief+schedule+'</div><div>'+platforms+team+'</div></div>';
  const create='<details class="panel create-project project-setup"><summary>Create project</summary><form data-action="campaigns">'+fields+'<div class="setup-footer"><button type="submit">Create project</button></div></form></details>';
  const search='<label class="project-search">Find a project<input type="search" data-project-search placeholder="Search by project name"></label>';
+ const tabs=['All','Active','Completed','Stopped','Scheduled'].map(label=>
+  `<button type="button" class="secondary" data-phase="${label}" aria-pressed="${label==='All'}">${label}${label==='All'?' ('+state.campaigns.length+')':''}</button>`).join('');
  const board=state.campaigns.map(project=>{
-  const meta=projectDates(project);
-  return '<details class="project-record" data-project-id="'+project.id+'" data-record="'+escape(project.title.toLowerCase())+'"><summary><span><strong>'+escape(project.title)+'</strong>'+meta+'</span><span class="record-count">'+(project.stopped?'Stopped &middot; ':'')+projectApproved(project)+'</span></summary>'+projectCard(project)+'</details>';
+  const phase=campaignPhase(project);
+  return `<details class="project-record" data-life="${phase}" data-project-id="${project.id}" data-record="${escape(project.title.toLowerCase())}">
+   <summary><span class="campaign-head">${campaignIdentity(project)}<span class="campaign-state">${phase}</span></span>
+   <span class="campaign-stats">${campaignStats(project)}</span><span class="manage-strip">View details <b>Manage →</b></span></summary>
+   <p class="campaign-approved">${projectApproved(project)}</p>${projectCard(project)}</details>`;
  }).join('');
- return create+'<section class="project-catalog">'+search+'<div class="project-records">'+board+'</div><p data-empty-projects '+(board?'hidden':'')+'>No projects found.</p></section>';
-
+ return create+`<section class="project-catalog">${search}<div class="campaign-tools">${tabs}
+ <select data-campaign-order aria-label="Sort projects"><option value="new">Newest</option><option value="old">Oldest</option><option value="name">Name</option></select></div>
+ <div class="project-records">${board}</div><p data-empty-projects ${board?'hidden':''}>No projects found.</p></section>`;
+}
+function campaignPhase(project){
+ if(project.stopped)return 'Stopped';
+ if(project.end_date&&project.end_date<state.today)return 'Completed';
+ return project.start_date>state.today?'Scheduled':'Active';
+}
+function campaignStats(project){
+ const groups=taskGroups(project.id).filter(group=>group.tasks.length);
+ const stages=groups.map(group=>{
+  const info=taskGroupStatus(group);
+  return info.available?'active':info.category;
+ });
+ return [['Post tasks',groups.length],['Completed',stages.filter(x=>x==='completed').length],['To review',stages.filter(x=>x==='review').length]]
+  .map(([label,count])=>`<span><b>${count}</b>${label}</span>`).join('');
+}
+function filterCatalog(catalog){
+ const term=catalog.querySelector('[data-project-search]').value.trim().toLowerCase();
+ const phase=catalog.querySelector('[data-phase][aria-pressed=true]').dataset.phase;
+ for(const record of catalog.querySelectorAll('[data-record]')){
+  record.hidden=!record.dataset.record.includes(term)||(phase!=='All'&&record.dataset.life!==phase);
+ }
+ catalog.querySelector('[data-empty-projects]').hidden=Boolean(catalog.querySelector('[data-record]:not([hidden])'));
 }
 app.addEventListener('input',event=>{
- if(!event.target.matches('[data-project-search]'))return;
- const catalog=event.target.closest('.project-catalog');
- const term=event.target.value.trim().toLowerCase();
- for(const record of catalog.querySelectorAll('[data-record]'))record.hidden=!record.dataset.record.includes(term);
- catalog.querySelector('[data-empty-projects]').hidden=Boolean(catalog.querySelector('[data-record]:not([hidden])'));
+ if(event.target.matches('[data-project-search]'))filterCatalog(event.target.closest('.project-catalog'));
 });
+app.addEventListener('click',event=>{
+ const button=event.target.closest('[data-phase]');
+ if(!button)return;
+ const catalog=button.closest('.project-catalog');
+ for(const item of catalog.querySelectorAll('[data-phase]'))item.setAttribute('aria-pressed',String(item===button));
+ filterCatalog(catalog);
+});
+function sortCatalog(catalog){
+ const order=catalog.querySelector('[data-campaign-order]').value;
+ const list=catalog.querySelector('.project-records');
+ const records=[...list.children];
+ records.sort((a,b)=>order==='name'?a.dataset.record.localeCompare(b.dataset.record,undefined,{numeric:true}):
+  (Number(a.dataset.projectId)-Number(b.dataset.projectId))*(order==='old'?1:-1));
+ list.append(...records);
+}
+app.addEventListener('change',event=>{
+ if(event.target.matches('[data-campaign-order]'))sortCatalog(event.target.closest('.project-catalog'));
+});
+;
 function linkAssignments(){
  const groups=new Map();
  for(const task of state.tasks){
@@ -1626,10 +1670,55 @@ function team(){
 function overview(){
  const stages=['Assigned','Submitted','Changes requested','Approved','Rejected'];
  const counts=stages.map(stage=>state.tasks.filter(task=>task.status===stage).length);
+ const posts=stages.slice(1).map(stage=>state.engagementSubmissions.filter(row=>row.status===stage).length);
  const legend=stages.map((stage,i)=>'<li><span class="stage-dot stage-'+i+'"></span>'+stage+'<strong>'+counts[i]+'</strong></li>').join('');
- const projects=state.campaigns.slice(0,4).map(project=>'<li><div><strong>'+escape(project.title)+'</strong></div></li>').join('');
- return '<div class="overview-grid">'+panel('Project directory',projects?'<ul class="directory">'+projects+'</ul><button class="secondary" data-tab="Projects">Manage projects &rarr;</button>':'<p>Create your first client project to start assigning work.</p><button data-tab="Projects">Create a project</button>')+
- panel('Assignment progress','<ul class="stage-list">'+legend+'</ul>')+'</div>';
+ const projects=state.campaigns.slice(0,4).map(project=>`
+  <li><details><summary>${campaignIdentity(project)}<span class="expand-mark">⌄</span></summary>
+  <p>${projectApproved(project)}</p><button class="secondary" data-tab="Projects" data-open-campaign="${project.id}">Manage project →</button></details></li>`).join('');
+ return `<div class="overview-grid">
+  <section class="panel"><div class="dash-title">${navigationIcon('Projects')}<div><h2>Project directory</h2><small>Manage your campaigns</small></div>
+  <button class="secondary" data-tab="Projects">Manage projects →</button></div>
+  ${projects?'<ul class="directory">'+projects+'</ul>':empty('Create your first project to start assigning work.')}</section>
+  <section class="panel"><div class="dash-title">${navigationIcon('Member progress')}<div><h2>Assignment progress</h2><small>Track link assignments by status</small></div></div>
+  <div class="dash-progress"><ul class="stage-list">${legend}</ul>${adminArt('Assignments')}</div></section>
+  </div><section class="panel dash-posts"><h2>Post submissions</h2><div class="pay-cards">${posts.map((count,i)=>`<div><small>${stages[i+1]}</small><strong>${count}</strong></div>`).join('')}</div></section>
+  <button class="secondary dash-tip" data-tab="Assignments">${navigationIcon('Review queue')}<span>Review submissions<small>Check proofs and update assignment status</small></span>›</button>`;
+}
+const adminDescriptions={
+ Overview:'Here’s what’s happening with your campaigns.',
+ Projects:'Manage and track your campaigns',
+ Assignments:'Review and manage submissions',
+ 'Member progress':'Track team performance',
+ 'Urgent tasks':'Handle time-sensitive tasks first',
+ Team:'Manage your team and groups',
+ 'Social Accounts':'Manage social media handles',
+ Notifications:'Send alerts and check device access',
+ Email:'Send messages to your team',
+ Salary:'Track monthly earnings and payouts',
+ Finance:'Manage income and expenses'
+};
+function adminArt(name){
+ const shapes={
+  Overview:'<path d="M48 10Q52 38 75 41Q52 45 48 71Q44 45 21 41Q44 38 48 10M81 56Q83 69 94 71Q83 73 81 86Q79 73 68 71Q79 69 81 56"/>',
+  Projects:'<path d="M8 31Q8 21 18 21H40L50 30H83Q92 30 92 40V79H8Z"/><rect x="8" y="37" width="84" height="48" rx="9" fill="var(--art-light)"/>',
+  Assignments:'<rect x="18" y="15" width="63" height="75" rx="9"/><rect x="24" y="21" width="51" height="62" rx="5" fill="var(--theme-panel)"/><rect x="35" y="9" width="29" height="16" rx="5"/><path d="M32 38l3 3 6-7m6 4h19M32 53l3 3 6-7m6 4h19M32 68l3 3 6-7" fill="none" stroke="var(--art-light)" stroke-width="4"/><circle cx="76" cy="69" r="17"/><path d="M68 69l6 6 10-12" stroke="white" stroke-width="4" fill="none"/>',
+  Team:'<circle cx="23" cy="38" r="12"/><circle cx="77" cy="38" r="12"/><rect x="5" y="53" width="90" height="27" rx="13"/><circle cx="50" cy="31" r="16"/><rect x="30" y="49" width="40" height="35" rx="15"/>',
+  'Member progress':'<path d="M10 85V66H26V85M36 85V51H52V85M62 85V35H78V85M5 53L37 28L51 34L75 13L69 7L94 5L89 29L82 21L53 45L38 39L10 61"/>',
+  'Urgent tasks':'<circle cx="50" cy="54" r="36"/><circle cx="50" cy="54" r="28" fill="var(--theme-panel)"/><path d="M8 32Q6 3 34 9ZM92 32Q94 3 66 9ZM47 33H53V56L38 68L34 63L47 53Z"/>',
+  Notifications:'<path d="M17 76Q10 74 20 60L24 37Q28 17 45 17V10H55V17Q72 17 76 37L80 60Q90 74 83 76ZM38 79H62Q50 103 38 79"/><circle cx="74" cy="23" r="12" fill="#f44c80"/>',
+  Email:'<rect x="7" y="23" width="86" height="57" rx="8"/><path d="M10 28L50 56L90 28" stroke="var(--art-light)" stroke-width="5" fill="none"/>',
+  Salary:'<rect x="9" y="25" width="77" height="60" rx="10"/><circle cx="53" cy="26" r="21" fill="#ffbe57"/><text x="43" y="36" font-size="27" fill="#75420d">₹</text><rect x="9" y="38" width="77" height="49" rx="9"/><rect x="60" y="50" width="34" height="22" rx="9" fill="var(--art-light)"/><circle cx="72" cy="61" r="5" fill="white"/>'
+ };
+ const gradient='art-'+name.replaceAll(' ','-');
+ const art=name==='Social Accounts'?socialLogo('Instagram'):`<svg viewBox="0 0 100 100" fill="url(#${gradient})">
+  <defs><linearGradient id="${gradient}" x2="75%" y2="100%"><stop stop-color="var(--art-light)"/><stop offset="1" stop-color="currentColor"/></linearGradient></defs>
+  ${shapes[name]||shapes.Salary}</svg>`;
+ return '<span class="dash-art" aria-hidden="true">'+art+'</span>';
+}
+function campaignIdentity(project){
+ const dates=project.start_date&&project.end_date?displayDate(project.start_date)+' – '+displayDate(project.end_date):'Dates not set';
+ const instagram=/instagram/i.test(project.title)||state.engagementTasks.some(t=>t.campaign===project.id&&t.portal==='Instagram');
+ return `<span class="campaign-icon">${instagram?socialLogo('Instagram'):navigationIcon('Projects')}</span><span class="campaign-name"><strong>${escape(project.title)}</strong><small>${escape(dates)}</small></span>`;
 }
 let saveChain=Promise.resolve();
 let draftTimer;
@@ -1985,8 +2074,14 @@ function render() {
   return '<button data-tab="'+item+'" title="'+label+'" aria-label="'+label+'" '+(item===tab?'aria-current="page"':'')+'>'+navigationIcon(item)+'<span class="nav-label">'+label+'</span></button>';
  }).join('');
  const taskPage=!admin&&tab==='Submissions'&&state.campaigns.some(item=>String(item.id)===projectId&&item.taskBased);
- const heading=taskPage?'<h1>My Tasks</h1><p>Manage your assigned work and submissions.</p>':'<h1>'+(!admin&&tab==='My Projects'?'Home':tab)+'</h1>';
+ const heading=admin?`<div><h1>${tab}</h1><p>${adminDescriptions[tab]}</p></div>${adminArt(tab)}`:taskPage?'<h1>My Tasks</h1><p>Manage your assigned work and submissions.</p>':'<h1>'+(!admin&&tab==='My Projects'?'Home':tab)+'</h1>';
  app.innerHTML='<div class="team-workspace"><button type="button" id="workspace-backdrop" aria-label="Close navigation" tabindex="-1"></button><aside id="workspace-sidebar" class="workspace-rail"><div class="rail-title">'+role+' workspace</div><nav aria-label="'+role+' workspace">'+nav+'<a class="mobile-portal-link" href="/">Portals</a></nav></aside><div class="workspace-main"><div class="workspace-heading">'+heading+'</div><div class="workspace-panels">'+views[tab]()+'</div></div></div>';
+ if(admin){
+  app.querySelector('.team-workspace').dataset.adminPage=tab;
+  if(tab==='Projects')sortCatalog(app.querySelector('.project-catalog'));
+  const blank=app.querySelector('.workspace-panels > .panel > .empty');
+  if(tab==='Urgent tasks'&&blank)blank.parentElement.innerHTML=adminArt('Assignments')+'<h2>No urgent tasks right now</h2><button data-reload>Refresh</button>';
+ }
  setWorkspaceMenu(menuOpen);
  if(admin&&tab==='Salary')filterPayroll();
  scheduleExpiry();
@@ -2271,7 +2366,14 @@ document.addEventListener('click',async event=>{
  if(target.dataset.project){projectId=target.dataset.project;historyPage=0;tab='Submissions';message('');render();document.querySelector('#workspace-project')?.focus();return;}
  if(target.dataset.page){historyPage+=Number(target.dataset.page);render();return;}
  if(target.dataset.submissionPage){submissionPage+=Number(target.dataset.submissionPage);render();return;}
- if(target.dataset.tab){tab=target.dataset.tab;filter='All statuses';message('');render();if(narrowWorkspace.matches){setWorkspaceMenu(false);menuButton.focus();}else document.querySelector('[aria-current="page"]').focus();}
+ if(target.hasAttribute('data-reload')){void load();return;}
+ if(target.dataset.tab){tab=target.dataset.tab;filter='All statuses';message('');render();if(narrowWorkspace.matches){setWorkspaceMenu(false);menuButton.focus();}else document.querySelector('[aria-current="page"]').focus();
+  window.scrollTo(0,0);
+  if(target.dataset.openCampaign){
+   const record=app.querySelector('[data-project-id="'+Number(target.dataset.openCampaign)+'"]');
+   if(record){record.open=true;record.querySelector('summary').focus();record.scrollIntoView();}
+  }
+ }
  if(target.hasAttribute('data-logout')){
   try {await flushDraft();await request('logout',{device:notificationDevice()});openedTasks.clear();tab='Overview';filter='All statuses';message('');login();}
   catch(error){message(error.message);}
