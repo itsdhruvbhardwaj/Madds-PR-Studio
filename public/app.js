@@ -26,7 +26,7 @@ function displayDate(value){
 }
 const options = (items, value, label) => items.map(item=>'<option value="'+escape(value(item))+'">'+escape(label(item))+'</option>').join('');
 let state;
-const selectedRole = location.pathname === '/admin' ? 'admin' : location.pathname === '/team' ? 'team' : null;
+let selectedRole = location.pathname === '/admin' ? 'admin' : location.pathname === '/team' ? 'team' : null;
 let tab = selectedRole === 'team' ? 'My Projects' : 'Overview';
 let filter = 'All statuses';
 let pending = false;
@@ -121,9 +121,9 @@ for(const type of ['pointerdown','keydown','wheel','input']){
   if(event.isTrusted)lastInteraction=Date.now();
  },{capture:true,passive:true});
 }
-async function sendRequest(path, data, signal) {
+async function sendRequest(path, data, signal, portal=selectedRole) {
  const headers = {Accept:'application/json'};
- if(selectedRole)headers['X-PR-Portal']=selectedRole;
+ if(portal)headers['X-PR-Portal']=portal;
  if((path==='state'&&!state)||Date.now()-lastInteraction<60000)headers['X-PR-Activity']='1';
  const multipart=data instanceof FormData;
  const response = await fetch('/api/'+path, data === undefined ? {headers,signal} : {
@@ -258,10 +258,11 @@ function googleError(error) {
  return messages[error.code] ?? error.message ?? 'Google sign-in could not finish.';
 }
 async function login(reason='') {
+ forgetPortal();
  state=undefined;
  account.innerHTML='';
  const title=selectedRole==='admin'?'Admin login':'Team login';
- app.innerHTML='<section class="login panel"><a href="/">Choose a portal</a><h1>'+title+'</h1><p>'+(reason||'Use the Google account that has access to this portal.')+'</p><button id="google-sign-in" disabled>Continue with Google</button><p id="login-status" role="status">Checking sign-in setup…</p></section>';
+ app.innerHTML='<section class="login panel"><a href="/?portals">Choose a portal</a><h1>'+title+'</h1><p>'+(reason||'Use the Google account that has access to this portal.')+'</p><button id="google-sign-in" disabled>Continue with Google</button><p id="login-status" role="status">Checking sign-in setup…</p></section>';
  const button=document.querySelector('#google-sign-in');
  const status=document.querySelector('#login-status');
  try {
@@ -2067,7 +2068,7 @@ function render() {
  const items=Object.keys(views);
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';
- account.innerHTML='<span>'+escape(state.user.name)+'</span><a class="portal-link" href="/">Portals</a><button data-logout class="secondary">Sign out</button>';
+ account.innerHTML='<span>'+escape(state.user.name)+'</span><a class="portal-link" href="/?portals">Portals</a><button data-logout class="secondary">Sign out</button>';
  if(!admin){account.insertAdjacentHTML('afterbegin','<button type="button" data-tab="Notifications" class="secondary notification-bell" aria-label="Notifications">'+navigationIcon('Notifications')+'<span data-notification-count '+(state.notificationUnread?'':'hidden')+'>'+escape(state.notificationUnread>99?'99+':state.notificationUnread||0)+'</span></button>');}
  const nav=items.map(item=>{
   const label=!admin&&item==='My Projects'?'Home':item;
@@ -2075,7 +2076,7 @@ function render() {
  }).join('');
  const taskPage=!admin&&tab==='Submissions'&&state.campaigns.some(item=>String(item.id)===projectId&&item.taskBased);
  const heading=admin?`<div><h1>${tab}</h1><p>${adminDescriptions[tab]}</p></div>${adminArt(tab)}`:taskPage?'<h1>My Tasks</h1><p>Manage your assigned work and submissions.</p>':'<h1>'+(!admin&&tab==='My Projects'?'Home':tab)+'</h1>';
- app.innerHTML='<div class="team-workspace"><button type="button" id="workspace-backdrop" aria-label="Close navigation" tabindex="-1"></button><aside id="workspace-sidebar" class="workspace-rail"><div class="rail-title">'+role+' workspace</div><nav aria-label="'+role+' workspace">'+nav+'<a class="mobile-portal-link" href="/">Portals</a></nav></aside><div class="workspace-main"><div class="workspace-heading">'+heading+'</div><div class="workspace-panels">'+views[tab]()+'</div></div></div>';
+ app.innerHTML='<div class="team-workspace"><button type="button" id="workspace-backdrop" aria-label="Close navigation" tabindex="-1"></button><aside id="workspace-sidebar" class="workspace-rail"><div class="rail-title">'+role+' workspace</div><nav aria-label="'+role+' workspace">'+nav+'<a class="mobile-portal-link" href="/?portals">Portals</a></nav></aside><div class="workspace-main"><div class="workspace-heading">'+heading+'</div><div class="workspace-panels">'+views[tab]()+'</div></div></div>';
  if(admin){
   app.querySelector('.team-workspace').dataset.adminPage=tab;
   if(tab==='Projects')sortCatalog(app.querySelector('.project-catalog'));
@@ -2107,6 +2108,7 @@ function render() {
  }
  const picker=document.querySelector('#workspace-project');
  if(picker)picker.value=projectId;
+ rememberView();
  const statusFilter=document.querySelector('#status-filter');
  if(statusFilter) statusFilter.value=filter;
 }
@@ -2238,11 +2240,61 @@ app.addEventListener('input',event=>{
   document.querySelector('#team-results').innerHTML=directoryRows();
  }
 });
-document.addEventListener('visibilitychange',()=>{refreshWorkspace();if(!document.hidden&&state?.user.role==='team')void syncNotificationDevice(sendRequest).catch(()=>{});});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state)rememberView();refreshWorkspace();if(!document.hidden&&state?.user.role==='team')void syncNotificationDevice(sendRequest).catch(()=>{});});
 window.addEventListener('focus',refreshWorkspace);
 setInterval(refreshWorkspace,10000);
 // Retry only the initial read. Never replay a submission, payment, or login.
 function openWorkspace(){return withLoading(readWorkspace,"Opening workspace…");}
+// Navigation hints only. Each candidate must pass the normal authenticated state read.
+const lastPortalKey='madds-pr-last-portal';
+function portalOrder(){
+ if(selectedRole)return [selectedRole];
+ let last;
+ try{last=localStorage.getItem(lastPortalKey);}catch{}
+ return last==='admin'?['admin','team']:['team','admin'];
+}
+function viewKey(user){return 'madds-pr-view:'+user.role+':'+user.id;}
+function rememberView(){
+ try{
+  if(!document.hidden)localStorage.setItem(lastPortalKey,state.user.role);
+  localStorage.setItem(viewKey(state.user),JSON.stringify({tab,projectId}));
+ }catch{}
+}
+function restoreView(){
+ tab=selectedRole==='team'?'My Projects':'Overview';
+ projectId='';
+ let saved;
+ try{saved=JSON.parse(localStorage.getItem(viewKey(state.user)));}catch{}
+ if(typeof saved?.tab!=='string')return false;
+ tab=saved.tab; // render() validates against the current role's navigation.
+ if(selectedRole==='team'&&saved.projectId){
+  if(state.campaigns.some(p=>String(p.id)===saved.projectId))projectId=saved.projectId;
+  else if(tab==='Submissions')tab='My Projects';
+ }
+ return true;
+}
+function forgetPortal(){
+ try{
+  if(state?.user) localStorage.removeItem(viewKey(state.user));
+  if(localStorage.getItem(lastPortalKey)===selectedRole)localStorage.removeItem(lastPortalKey);
+ }catch{}
+}
+async function verifiedWorkspace(signal){
+ for(const role of portalOrder()){
+  try{
+   const snapshot=await sendRequest('state',undefined,signal,role);
+   if(snapshot.user?.role!==role)throw Object.assign(new Error('Workspace access changed.'),{status:401});
+   if(!selectedRole){
+    window.history.replaceState(null,'','/'+role);
+    selectedRole=role;
+   }
+   return snapshot;
+  }catch(error){
+   if(selectedRole||error.status!==401)throw error;
+  }
+ }
+ return null;
+}
 async function readWorkspace(){
  const signal=AbortSignal.timeout(90_000);
  const waiting=setTimeout(()=>{
@@ -2251,7 +2303,7 @@ async function readWorkspace(){
  try{
   let delay=1500;
   while(!signal.aborted){
-   try{return await request('state',undefined,signal);}
+   try{return await verifiedWorkspace(signal);}
    catch(error){
     if(signal.aborted||navigator.onLine===false)break;
     if(!(error instanceof TypeError)&&![502,503,504].includes(error.status))throw error;
@@ -2263,17 +2315,19 @@ async function readWorkspace(){
  }finally{clearTimeout(waiting);}
 }
 async function load() {
- if(!selectedRole){landing();return;}
+ if(!selectedRole&&new URLSearchParams(location.search).has('portals')){landing();return;}
  try {
   const entering=!state;
   state=entering?await openWorkspace():await request('state');
+  if(!state){landing();return;}
+  const restored=entering&&restoreView();
   setWorkspaceTime(state);
   if(state.user.role==='team'){
    for(const project of state.campaigns){
     try{const local=localStorage.getItem(draftKey(project.id));if(local!==null)queueDraft(String(project.id),JSON.parse(local));}catch{}
    }
    const resume=state.campaigns.find(p=>state.drafts[p.id]?.length);
-   if(entering && resume){projectId=String(resume.id);tab='Submissions';}
+   if(entering&&!restored&&resume){projectId=String(resume.id);tab='Submissions';}
   }
   if(projectId&&!state.campaigns.some(project=>String(project.id)===projectId))projectId='';
   if(state.user.role!==selectedRole){await login('Choose a Google account with access to this portal.');return;}
@@ -2284,7 +2338,7 @@ async function load() {
   }
  } catch(error){
   if(error.status===401)await login();
-  else if(!state)app.innerHTML='<section class="login panel"><h1>Madds Socials</h1><p role="alert">'+escape(error.message)+'</p><a href="/'+selectedRole+'">Try again</a></section>';
+  else if(!state)app.innerHTML='<section class="login panel"><h1>Madds Socials</h1><p role="alert">'+escape(error.message)+'</p><a href="/'+(selectedRole||'')+'">Try again</a> <a href="/?portals">Choose a portal</a></section>';
   else message(error.message);
  }
 }
@@ -2375,7 +2429,7 @@ document.addEventListener('click',async event=>{
   }
  }
  if(target.hasAttribute('data-logout')){
-  try {await flushDraft();await request('logout',{device:notificationDevice()});openedTasks.clear();tab='Overview';filter='All statuses';message('');login();}
+  try {await flushDraft();await request('logout',{device:notificationDevice()});forgetPortal();state=undefined;location.replace('/?portals');}
   catch(error){message(error.message);}
  }
 });
