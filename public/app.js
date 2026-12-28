@@ -1467,7 +1467,36 @@ function homeMetric(label,value,{icon='',tone='',hint='',progress=null}={}){
  const bar=progress===null?'':'<div class="home-metric-progress"><small>'+progress.completed+' / '+progress.assigned+'</small><progress aria-label="'+escape(label)+'" value="'+progress.rate+'" max="100"></progress></div>';
  return '<div class="home-metric" data-tone="'+tone+'"'+details+'><div class="home-metric-copy"><span>'+label+'</span><strong>'+value+'</strong></div>'+marker+bar+'</div>';
 }
+function activeProjectCounts(){
+ const projects=new Map(state.campaigns.map(project=>[project.id,project]));
+ const counts=new Map();
+ const proofs=new Map();
+ for(const item of state.engagementSubmissions){
+  if(!proofs.has(item.task))proofs.set(item.task,[]);
+  proofs.get(item.task).push(item);
+ }
+ for(const task of state.engagementTasks){
+  const project=projects.get(task.campaign);
+  if(!project?.taskBased||task.urgent_deadline||!taskVisible(task,project))continue;
+  const items=proofs.get(task.id)||[];
+  // After expiry only the specific corrections are still actionable.
+  const open=taskWindowOpen(task,project);
+  const {remaining,revisions}=proofProgress(task,items);
+  const pending=open?remaining+revisions:items.filter(correctionOpen).length;
+  counts.set(project.id,(counts.get(project.id)||0)+pending);
+ }
+ for(const project of state.campaigns){
+  if(project.taskBased||project.stopped)continue;
+  const available=project.platform_plan
+   ?(taskWindowOpen({},project)?Object.values(project.remaining).reduce((sum,n)=>sum+Number(n),0):0)
+   :state.tasks.filter(t=>t.campaign===project.id&&!t.urgent_deadline&&taskVisible(t,project)&&
+     (t.status==='Changes requested'||(t.status==='Assigned'&&taskWindowOpen(t,project)))).length;
+  counts.set(project.id,Math.max(0,Math.min(available,project.personal?.availableToday??Infinity)));
+ }
+ return counts;
+}
 function myProjects(){
+ const activeCounts=activeProjectCounts();
  const total=teamHomeMetrics();
  const completedHint='Submitted for review or approved. Excludes rejected proofs and outstanding corrections.';
  const rateHint='Completed submissions divided by assigned submissions.';
@@ -1480,7 +1509,8 @@ function myProjects(){
   homeMetric('Rejected',total.rejected,{icon:'info',tone:'danger'})+'</div></section>';
  const projects=state.campaigns.map(project=>{
   const metrics=teamHomeMetrics(project.id);
-  return '<article class="panel member-project"><div class="member-home-heading"><h3>'+escape(project.title)+'</h3><span>Submissions</span></div>'+
+  const left=activeCounts.get(project.id)||0;
+  return '<article class="panel member-project"><div class="member-home-heading"><h3>'+escape(project.title)+'</h3><span class="project-remaining" title="Active submissions including corrections, excluding urgent tasks">'+left+' submission'+(left===1?'':'s')+' left</span></div>'+
    '<div class="member-project-metrics">'+
    homeMetric('Assigned',metrics.assigned)+homeMetric('Completed',metrics.completed,{hint:completedHint})+
    homeMetric('Approved',metrics.approved,{tone:'success'})+homeMetric('Rejected',metrics.rejected,{tone:'danger'})+

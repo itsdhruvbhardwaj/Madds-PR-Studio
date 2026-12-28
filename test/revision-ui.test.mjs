@@ -166,16 +166,17 @@ test('a full task with requested changes stays ongoing without opening a new slo
 });
 
 test('home and project summaries show submission counts and distinguish approvals from completed submissions',()=>{
- const ui=view(['teamHomeMetrics','homeMetric','myProjects'],{
+ const ui=view(['teamHomeMetrics','homeMetric','myProjects','activeProjectCounts'],{
   state:{campaigns:[
    {id:1,title:'First',taskBased:true,teamMetrics:{assigned:8,completed:4,approved:3,changes:1,rejected:2}},
    {id:2,title:'Second',taskBased:true,teamMetrics:{assigned:2,completed:2,approved:2,changes:0,rejected:0}}
-  ],drafts:{}},escape:String,empty:()=>'',proofIcon:()=>'<svg></svg>'
+  ],engagementTasks:[],engagementSubmissions:[],drafts:{}},escape:String,empty:()=>'',proofIcon:()=>'<svg></svg>'
  });
  assert.equal(ui.teamHomeMetrics().rate,60);
  assert.equal(ui.teamHomeMetrics(1).rate,50);
  const html=ui.myProjects();
  assert.equal(ui.teamHomeMetrics().approved,5);
+ assert.equal((html.match(/0 submissions left/g)||[]).length,2);
  for(const label of ['Assigned projects','Submissions assigned','Submissions completed','Completion rate','Changes requested','Rejected','My projects','Approved','Completed'])assert.ok(html.includes(label));
  assert.equal((html.match(/class="home-metric"/g)||[]).length,18);
  assert.equal((html.match(/class="member-project-open"/g)||[]).length,2);
@@ -432,4 +433,21 @@ test('monthly salary separates claims from unpaid balances and retains historica
  assert.equal(ui.payrollPeriod(rows).month,'2026-12');
  assert.match(ui.paymentDetail({status:'Paid',date:'2024-01-30'}),/reference unavailable/);
  assert.match(ui.paymentDetail({status:'Paid',date:'2024-01-30',paidOn:'2024-01-31',method:'UPI',reference:'UTR123'}),/UTR123/);
+});
+
+test('project badges count active slots and corrections only within their project',()=>{
+ const task={campaign:1,submission_limit:4,task_state:'Active'};
+ const expired={...task,expires_at:'2001-01-01'};
+ const until=Date.now()+60000;
+ const state={campaigns:[{id:1,taskBased:true},{id:2,taskBased:true},{id:3,taskBased:true,stopped:true}],
+  engagementTasks:[{...task,id:1},{...expired,id:2,correction_until:until},{...task,id:3,campaign:2},
+   {...task,id:4,task_state:'Paused'},{...task,id:5,urgent_deadline:'2099-01-01T10:00'},
+   {...task,id:6,campaign:3},{...expired,id:7}],
+  engagementSubmissions:[...['Approved','Submitted','Rejected','Changes requested'].map(status=>({task:1,status})),
+   {task:2,status:'Changes requested',correction_until:until}]};
+ const ui=view(['activeProjectCounts','taskVisible','taskWindowOpen','correctionOpen','taskEnd','proofProgress'],{state,clockOffset:0});
+ const counts=ui.activeProjectCounts();
+ assert.equal(counts.get(1),3);
+ assert.equal(counts.get(2),4);
+ assert.equal(counts.has(3),false);
 });
