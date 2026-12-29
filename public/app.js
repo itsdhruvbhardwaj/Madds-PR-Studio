@@ -432,7 +432,7 @@ function urgentTaskForm(project){
  const base='<input type="hidden" name="campaign" value="'+project.id+'">';
  const deadline=expiryFields(dateField('Deadline (India time)',{name:'deadline',type:'datetime-local'}))+taskRecipients(project);
  const link=base+'<input type="hidden" name="kind" value="link">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(state.portals,p=>p,p=>p))+deadline;
- const post=base+'<input type="hidden" name="kind" value="post">'+input('Task name','title','maxlength="160"')+taskInstructionsField()+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" required')+proofSelector()+'<label>Task pay per approved proof (Rs)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" placeholder="Default Rs 2.50"></label>'+input('Submissions per member','submissionLimit','type="number" min="1" max="1000000" value="1"')+commentLimitInput()+deadline+assignmentSummary(project);
+ const post=base+'<input type="hidden" name="kind" value="post">'+input('Task name','title','maxlength="160"')+taskInstructionsField()+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" required')+proofSelector()+'<label '+(state.user?.tabs&&!state.user.tabs.includes('Finance')?'hidden':'')+'>Task pay per approved proof (Rs)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" placeholder="Default Rs 2.50"></label>'+input('Submissions per member','submissionLimit','type="number" min="1" max="1000000" value="1"')+commentLimitInput()+deadline+assignmentSummary(project);
  return '<details class="urgent-create"><summary>Add urgent task</summary><div class="urgent-task-choices"><section><h3>Link request</h3>'+form('urgentTask',link,'Assign link request')+'</section><section><h3>Post proof request</h3>'+form('urgentTask',post,'Assign post request')+'</section></div></details>';
 }
 function engagementMode(task){
@@ -524,7 +524,7 @@ function taskCardEnd(task,project){
 function scheduleExpiry(){
  clearTimeout(expiryTimer);
  const admin=state?.user.role==='admin';
- if(admin?!['Projects','Assignments'].includes(tab):state?.user.role!=='team'||!['My Projects','Submissions','Urgent tasks'].includes(tab))return;
+ if(admin?!['Projects','Tasks','Submissions'].includes(tab):state?.user.role!=='team'||!['My Projects','Submissions','Urgent tasks'].includes(tab))return;
  const now=Date.now()+clockOffset;
  let next=Infinity;
  for(const task of [...state.engagementTasks,...state.tasks]){
@@ -541,12 +541,12 @@ function scheduleExpiry(){
  expiryTimer=setTimeout(admin?refreshTaskCategories:expireCards,Math.min(next-now+25,2147483647));
 }
 function refreshTaskCategories(){
- if(state?.user.role!=='admin'||!['Projects','Assignments'].includes(tab))return;
- if(pending||app.querySelector('dialog[open]')||(tab==='Assignments'&&editingWorkspace())){
+ if(state?.user.role!=='admin'||!['Projects','Tasks','Submissions'].includes(tab))return;
+ if(pending||app.querySelector('dialog[open]')||(tab==='Submissions'&&editingWorkspace())){
   expiryTimer=setTimeout(refreshTaskCategories,5000);
   return;
  }
- if(tab==='Assignments')render();
+ if(tab==='Submissions')render();
  else for(const section of app.querySelectorAll('.project-post-tasks')){
   const project=state.campaigns.find(row=>String(row.id)===section.closest('[data-project-id]')?.dataset.projectId);
   if(!project)continue;
@@ -556,7 +556,7 @@ function refreshTaskCategories(){
   const replacement=template.content.firstElementChild;
   if(replacement){
    replacement.querySelector('[data-task-category="completed"]').open=Boolean(completedOpen);
-   section.closest('.project-record').querySelector('.campaign-stats').innerHTML=campaignStats(project);
+   section.closest('[data-project-id]').querySelector('.campaign-stats').innerHTML=campaignStats(project);
    section.replaceWith(replacement);
   }
  }
@@ -786,7 +786,7 @@ function assignmentPreview(form,boxes){
  const total=selected*limit;
  const valid=limit>0&&limit<=1000000&&taskPay.validity.valid&&(!instagram||(commentsPerId.validity.valid&&perId>0));
  const breakdown=limit+' each';
- panel.textContent=valid?selected+' member'+(selected===1?'':'s')+' × '+breakdown+' = '+total+' submission'+(total===1?'':'s')+' · '+salaryMoney(total*price/100)+' est.'+(byUsername?' · Max '+perId+' per username':''):'Check the submission limits and pay.';
+ panel.textContent=valid?selected+' member'+(selected===1?'':'s')+' × '+breakdown+' = '+total+' submission'+(total===1?'':'s')+(state.user?.tabs&&!state.user.tabs.includes('Finance')?'':' · '+salaryMoney(total*price/100)+' est.')+(byUsername?' · Max '+perId+' per username':''):'Check the submission limits and pay.';
  if(valid&&instagram&&selected){
   capacity=Math.min(capacity,owners.size*perId);
   if(capacity<total||shared){
@@ -922,7 +922,7 @@ function postTaskFields(project,assignments=[]){
   input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" value="'+escape(task?.target_url||'')+'" '+(counts.size?'data-has-proofs':''))+
   (counts.size?'<small>Changing the link updates it for everyone. Existing proofs and approved pay stay on this task.</small>':'')+
   expiryFields('<div class="task-field-pair">'+dates+'</div>',task)+
-  '<div class="task-field-pair"><label>Pay per approval (₹)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" value="'+price+'" placeholder="Default '+salaryMoney((project.pay_paise??250)/100)+'"></label>'+
+  '<div class="task-field-pair"><label '+(state.user?.tabs&&!state.user.tabs.includes('Finance')?'hidden':'')+'>Pay per approval (₹)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" value="'+price+'" placeholder="Default '+salaryMoney((project.pay_paise??250)/100)+'"></label>'+
   input('Submissions per member','submissionLimit','type="number" min="'+minLimit+'" max="1000000" value="'+(task?.username_limit??task?.submission_limit??1)+'"'+(task&&!task.username_limit?' data-legacy':''))+'</div>'+
   commentLimitInput(task)+(task?'':'</div>')+
   taskRecipients(project,assignments,counts)+assignmentSummary(project);
@@ -995,7 +995,7 @@ function taskGroupCounts(summary){
  return [summary.pending?summary.pending+' pending':'',summary.corrections?summary.corrections+' corrections':''].filter(Boolean).join(' · ');
 }
 function projectPostTasks(project){
- // Projects prioritize actionable work. Assignments prioritizes outstanding reviews.
+ // Projects prioritize actionable work. Submissions prioritizes outstanding reviews.
  const groups=taskGroups(project.id).filter(group=>group.tasks.length).map(group=>{
   const summary=taskGroupStatus(group);
   if(summary.available)summary.category='active';
@@ -1018,7 +1018,7 @@ function projectPostTasks(project){
   </form>`;
   const dates=(task.urgent_deadline?'Urgent · ':'')+(task.expires_at||task.urgent_deadline?'Expires '+taskExpiry(task):displayDate(task.start_date)+' to '+displayDate(task.end_date));
   const needsReview=summary.pending>0||summary.corrections>0;
-  const review='<button type="button" class="secondary" data-task-review="'+escape(group.key)+'" data-task-project="'+project.id+'" data-task-status="'+(needsReview?'review':summary.category)+'">'+(needsReview?'Review':'View details')+'</button>';
+  const review=state.user?.tabs&&!state.user.tabs.includes('Submissions')?'':'<button type="button" class="secondary" data-task-review="'+escape(group.key)+'" data-task-project="'+project.id+'" data-task-status="'+(needsReview?'review':summary.category)+'">'+(needsReview?'Review':'View details')+'</button>';
   const projectOpen=!project.stopped&&(!project.end_date||project.end_date>=state.today);
   const extend=summary.expired&&projectOpen;
   const menu=[
@@ -1027,7 +1027,7 @@ function projectPostTasks(project){
    summary.category==='completed'&&projectOpen?'<button type="button" class="secondary" data-duplicate-task="'+task.id+'">Duplicate task</button>':''
   ].join('');
   return '<li class="platform-'+platformKey(task.portal)+'"><span class="task-platform-mark">'+socialLogo(task.portal)+'</span>'+
-   '<div><strong>'+escape(task.title)+' <span class="task-lifecycle">'+summary.label+'</span></strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+'</small><small>'+group.tasks.length+' members · '+(task.username_limit?task.submission_limit+' per member · Max '+task.comments_per_id+' per username · ':'')+summary.target+' submissions · '+salaryMoney(rate/100)+' each · '+salaryMoney(estimate/100)+' est.</small></div>'+
+   '<div><strong>'+escape(task.title)+' <span class="task-lifecycle">'+summary.label+'</span></strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+'</small><small>'+group.tasks.length+' members · '+(task.username_limit?task.submission_limit+' per member · Max '+task.comments_per_id+' per username · ':'')+summary.target+' submissions'+(state.user?.tabs&&!state.user.tabs.includes('Finance')?'':' · '+salaryMoney(rate/100)+' each · '+salaryMoney(estimate/100)+' est.')+'</small></div>'+
    '<div class="task-assignment-info">'+summary.approved+' / '+summary.target+' approved · '+Math.round(100*summary.approved/summary.target)+'%<progress aria-label="Approved submissions" value="'+summary.approved+'" max="'+summary.target+'"></progress><small>'+summary.pending+' submitted · '+Math.max(0,summary.target-summary.approved-summary.pending-summary.corrections)+' '+(summary.available?'remaining':'unfilled')+(summary.corrections?' · '+summary.corrections+' corrections':'')+'</small></div>'+
    '<div class="post-task-actions">'+controls+review+(menu?'<details class="task-action-menu"><summary aria-label="More actions for '+escape(task.title)+'">⋯</summary><div>'+menu+'</div></details>':'')+'</div></li>';
  };
@@ -1046,7 +1046,7 @@ function confirmTaskDeletion(id){
  dialog.setAttribute('aria-describedby','task-delete-info');
  dialog.innerHTML='<h2 id="task-delete-title">Delete “'+escape(task.title)+'”?</h2>'+
   '<p>'+escape(task.campaignTitle)+' &middot; <a href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer">Open '+escape(task.portal)+' post ↗</a></p>'+
-  '<p id="task-delete-info">This removes the task and closes submissions for '+count+' assigned member'+(count===1?'':'s')+'. Existing proofs stay in Assignments. Approved earnings won’t change.</p>'+
+  '<p id="task-delete-info">This removes the task and closes submissions for '+count+' assigned member'+(count===1?'':'s')+'. Existing proofs stay in Submissions. Approved earnings won’t change.</p>'+
   '<form data-action="deleteEngagementTask"><input type="hidden" name="campaign" value="'+task.campaign+'"><input type="hidden" name="taskKey" value="'+escape(task.task_key)+'">'+
   '<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="secondary confirm-delete">Delete task</button></div></form>';
  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
@@ -1084,7 +1084,7 @@ function openTaskEditor(id,extend=false){
 function duplicatePostTask(id,button){
  const task=state.engagementTasks.find(row=>row.id===id);
  const project=state.campaigns.find(row=>row.id===task?.campaign);
- const editor=button.closest('.project-record')?.querySelector('.engagement-create');
+ const editor=button.closest('[data-project-id]')?.querySelector('.engagement-create');
  if(!task||!project||project.stopped||!editor)return;
  const taskForm=editor.querySelector('form');
  if(taskForm.dataset.edited&&!window.confirm('Replace the current unsaved task draft with a copy?'))return;
@@ -1121,8 +1121,9 @@ function projectCard(project){
  }).join(''):memberRows(project);
  const duration=inclusiveDays(project.start_date,project.end_date)||new Date(Date.UTC(Number(state.today.slice(0,4)),Number(state.today.slice(5,7)),0)).getUTCDate();
  const fields='<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="month" value="'+state.today.slice(0,7)+'"><label class="task-mode-toggle"><input type="checkbox" name="taskBased" value="true" '+(project.taskBased?'checked':'')+'> Task-based project (create post tasks instead of link targets)</label><fieldset data-project-platforms '+(project.taskBased?'hidden':'')+'><legend>Platforms and daily limits</legend><div class="platform-options">'+platformInputs(project.portalLimits)+'</div></fieldset><fieldset class="setup-team"><legend>'+(fixed?'Platforms by team member':'Project members')+'</legend>'+(checks||empty('No assigned members.'))+'</fieldset>';
- const actions='<div class="project-actions"><details class="project-setup edit-setup"><summary class="add-task">Edit project</summary>'+form('editProject',fields,'Save project changes')+'</details>'+urgentTaskForm(project)+(project.taskBased?form('campaignStatus','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="stop" value="'+(project.stopped?'0':'1')+'">',project.stopped?'Resume campaign':'Stop campaign')+(project.stopped?'':engagementTaskForm(project)):'')+'</div>';
- return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2>'+(project.brief?'<p>'+escape(project.brief)+'</p>':'')+projectTeam(project)+'<div class="project-toolbar"><button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'</div>'+projectPostTasks(project)+'<div class="delete-project"><button type="button" class="delete-trigger" data-delete-dialog aria-haspopup="dialog">Delete project</button><dialog class="delete-dialog" aria-labelledby="delete-title-'+project.id+'"><h2 id="delete-title-'+project.id+'">Delete '+escape(project.title)+'?</h2><p>This permanently deletes the project, its assignments, drafts, submissions and finance entries. Recorded salary history stays intact.</p><form data-action="deleteProject"><input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"')+'<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="confirm-delete" disabled>Delete permanently</button></div></form></dialog></div></section>';
+ const manageTasks=!state.user.tabs||state.user.tabs.includes('Tasks');
+ const actions='<div class="project-actions"><details class="project-setup edit-setup"><summary class="add-task">Edit project</summary>'+form('editProject',fields,'Save project changes')+'</details>'+(manageTasks?urgentTaskForm(project):'')+(project.taskBased?form('campaignStatus','<input type="hidden" name="campaign" value="'+project.id+'"><input type="hidden" name="stop" value="'+(project.stopped?'0':'1')+'">',project.stopped?'Resume campaign':'Stop campaign')+(!manageTasks||project.stopped?'':engagementTaskForm(project)):'')+'</div>';
+ return '<section class="panel project-card"><div class="task-top">'+(project.demo?'<span class="badge">Sample project</span>':'')+'</div><h2>'+escape(project.title)+'</h2>'+(project.brief?'<p>'+escape(project.brief)+'</p>':'')+projectTeam(project)+'<div class="project-toolbar"><button type="button" class="secondary" data-report="'+project.id+'">Download client report (.xlsx)</button>'+actions+'</div>'+(manageTasks?projectPostTasks(project):'')+'<div class="delete-project"><button type="button" class="delete-trigger" data-delete-dialog aria-haspopup="dialog">Delete project</button><dialog class="delete-dialog" aria-labelledby="delete-title-'+project.id+'"><h2 id="delete-title-'+project.id+'">Delete '+escape(project.title)+'?</h2><p>This permanently deletes the project, its assignments, drafts, submissions and finance entries. Recorded salary history stays intact.</p><form data-action="deleteProject"><input type="hidden" name="campaign" value="'+project.id+'">'+input('Type the project name to confirm','confirmation','autocomplete="off"')+'<p role="alert" class="delete-error"></p><div class="dialog-actions"><button type="button" class="secondary" data-cancel-delete autofocus>Cancel</button><button type="submit" class="confirm-delete" disabled>Delete permanently</button></div></form></dialog></div></section>';
 }
 function projectDates(project){
  const {start_date:start,end_date:end}=project;
@@ -1138,6 +1139,30 @@ function platformInputs(limits){
   const selected=Object.hasOwn(limits,p);
   return '<div class="portal-setting"><label class="platform-option"><input type="checkbox" data-plan-platform '+(selected?'checked':'')+'>'+escape(p)+'</label><label '+(selected?'':'hidden')+'>Links per member per day<input required '+(selected?'':'disabled')+' type="number" min="1" max="1000" value="'+escape(limits[p]??5)+'" data-plan-limit="'+escape(p)+'"></label></div>';
  }).join('');
+}
+function taskWorkspace(){
+ const projects=state.campaigns;
+ if(!projects.length)return panel('Project',empty('No projects available.'));
+ const project=projects.find(p=>String(p.id)===projectId)||
+  projects.find(p=>p.taskBased&&campaignPhase(p)==='Active')||
+  projects.find(p=>campaignPhase(p)==='Active')||projects[0];
+ projectId=String(project.id);
+ const phase=campaignPhase(project);
+ const picker=projects.map(p=>`<option value="${p.id}">${escape(p.title)} · ${campaignPhase(p)}</option>`).join('');
+ const canCreate=phase==='Active'||phase==='Scheduled';
+ const actions=canCreate?`<div class="project-toolbar"><div class="project-actions">
+  ${project.taskBased?engagementTaskForm(project):''}${urgentTaskForm(project)}
+ </div></div>`:'';
+ const note=!canCreate?'This project is '+phase.toLowerCase()+'. New tasks are unavailable.':
+  !project.taskBased?'This project uses link targets. Enable task-based work in Projects to create post tasks.':'';
+ return `<section class="panel task-workspace" data-project-id="${project.id}">
+  <div class="task-workspace-head">
+   <label>Project<select id="workspace-project">${picker}</select></label>
+   <div class="campaign-stats">${campaignStats(project)}</div>
+  </div>
+  ${note?'<p class="muted">'+note+'</p>':''}${actions}
+  ${projectPostTasks(project)||empty('No post tasks in this project yet.')}
+ </section>`;
 }
 function campaigns(){
  const choices=memberRows(null);
@@ -1709,14 +1734,16 @@ function overview(){
   <button class="secondary" data-tab="Projects">Manage projects →</button></div>
   ${projects?'<ul class="directory">'+projects+'</ul>':empty('Create your first project to start assigning work.')}</section>
   <section class="panel"><div class="dash-title">${navigationIcon('Member progress')}<div><h2>Assignment progress</h2><small>Track link assignments by status</small></div></div>
-  <div class="dash-progress"><ul class="stage-list">${legend}</ul>${adminArt('Assignments')}</div></section>
+  <div class="dash-progress"><ul class="stage-list">${legend}</ul>${adminArt('Submissions')}</div></section>
   </div><section class="panel dash-posts"><h2>Post submissions</h2><div class="pay-cards">${posts.map((count,i)=>`<div><small>${stages[i+1]}</small><strong>${count}</strong></div>`).join('')}</div></section>
-  <button class="secondary dash-tip" data-tab="Assignments">${navigationIcon('Review queue')}<span>Review submissions<small>Check proofs and update assignment status</small></span>›</button>`;
+  <button class="secondary dash-tip" data-tab="Submissions">${navigationIcon('Review queue')}<span>Review submissions<small>Check proofs and update assignment status</small></span>›</button>`;
 }
 const adminDescriptions={
+ 'Sub-admins':'Choose who can manage each workspace tab',
  Overview:'Here’s what’s happening with your campaigns.',
  Projects:'Manage and track your campaigns',
- Assignments:'Review and manage submissions',
+ Tasks:'Create and manage tasks by project',
+ Submissions:'Review and manage submissions',
  'Member progress':'Track team performance',
  'Urgent tasks':'Handle time-sensitive tasks first',
  Team:'Manage your team and groups',
@@ -1730,7 +1757,7 @@ function adminArt(name){
  const shapes={
   Overview:'<path d="M48 10Q52 38 75 41Q52 45 48 71Q44 45 21 41Q44 38 48 10M81 56Q83 69 94 71Q83 73 81 86Q79 73 68 71Q79 69 81 56"/>',
   Projects:'<path d="M8 31Q8 21 18 21H40L50 30H83Q92 30 92 40V79H8Z"/><rect x="8" y="37" width="84" height="48" rx="9" fill="var(--art-light)"/>',
-  Assignments:'<rect x="18" y="15" width="63" height="75" rx="9"/><rect x="24" y="21" width="51" height="62" rx="5" fill="var(--theme-panel)"/><rect x="35" y="9" width="29" height="16" rx="5"/><path d="M32 38l3 3 6-7m6 4h19M32 53l3 3 6-7m6 4h19M32 68l3 3 6-7" fill="none" stroke="var(--art-light)" stroke-width="4"/><circle cx="76" cy="69" r="17"/><path d="M68 69l6 6 10-12" stroke="white" stroke-width="4" fill="none"/>',
+  Submissions:'<rect x="18" y="15" width="63" height="75" rx="9"/><rect x="24" y="21" width="51" height="62" rx="5" fill="var(--theme-panel)"/><rect x="35" y="9" width="29" height="16" rx="5"/><path d="M32 38l3 3 6-7m6 4h19M32 53l3 3 6-7m6 4h19M32 68l3 3 6-7" fill="none" stroke="var(--art-light)" stroke-width="4"/><circle cx="76" cy="69" r="17"/><path d="M68 69l6 6 10-12" stroke="white" stroke-width="4" fill="none"/>',
   Team:'<circle cx="23" cy="38" r="12"/><circle cx="77" cy="38" r="12"/><rect x="5" y="53" width="90" height="27" rx="13"/><circle cx="50" cy="31" r="16"/><rect x="30" y="49" width="40" height="35" rx="15"/>',
   'Member progress':'<path d="M10 85V66H26V85M36 85V51H52V85M62 85V35H78V85M5 53L37 28L51 34L75 13L69 7L94 5L89 29L82 21L53 45L38 39L10 61"/>',
   'Urgent tasks':'<circle cx="50" cy="54" r="36"/><circle cx="50" cy="54" r="28" fill="var(--theme-panel)"/><path d="M8 32Q6 3 34 9ZM92 32Q94 3 66 9ZM47 33H53V56L38 68L34 63L47 53Z"/>',
@@ -1739,6 +1766,8 @@ function adminArt(name){
   Salary:'<rect x="9" y="25" width="77" height="60" rx="10"/><circle cx="53" cy="26" r="21" fill="#ffbe57"/><text x="43" y="36" font-size="27" fill="#75420d">₹</text><rect x="9" y="38" width="77" height="49" rx="9"/><rect x="60" y="50" width="34" height="22" rx="9" fill="var(--art-light)"/><circle cx="72" cy="61" r="5" fill="white"/>'
  };
  const gradient='art-'+name.replaceAll(' ','-');
+ if(name==='Sub-admins')name='Team';
+ if(name==='Tasks')name='Submissions';
  const art=name==='Social Accounts'?socialLogo('Instagram'):`<svg viewBox="0 0 100 100" fill="url(#${gradient})">
   <defs><linearGradient id="${gradient}" x2="75%" y2="100%"><stop stop-color="var(--art-light)"/><stop offset="1" stop-color="currentColor"/></linearGradient></defs>
   ${shapes[name]||shapes.Salary}</svg>`;
@@ -2041,6 +2070,7 @@ function salary(){
  panel('Payment history',history?table(['Month','Amount','Status'],history):empty('No claims yet.'));
 }
 const navigationPaths={
+ 'Sub-admins':'M12 2L21 6V12Q21 18 12 22Q3 18 3 12V6Z M8 12L11 15L16 9',
  'Submission history':'M3 10a9 9 0 1 1 1 7 M3 4v6h6 M12 7v5l4 2',
  Finance:'M4 20V10M10 20V4M16 20v-7M22 20H2',
  Profile:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M15.5 9.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M5.5 19.5a7 7 0 0 1 13 0',
@@ -2050,7 +2080,7 @@ const navigationPaths={
  'My Projects':'M3 10l9-7 9 7 M5 9v12h5v-7h4v7h5V9',
  Projects:'M3 6h7l2 3h9v11H3z',
  'Member progress':'M4 20V4 M4 20H21 M8 16v-5 M13 16V6 M18 16V9',
- Assignments:'M8 5H5v16h14V5h-3 M9 3h6v4H9z M8 12h8 M8 16h6',
+ Tasks:'M8 5H5v16h14V5h-3 M9 3h6v4H9z M8 12h8 M8 16h6',
  Notifications:'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9 M10 21h4',
  'Urgent tasks':'M13 2L4 14h7l-1 8 10-13h-7z',
  'Review queue':'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M8 12l3 3 5-6',
@@ -2090,10 +2120,53 @@ document.addEventListener('keydown',event=>{
   menuButton.focus();
  }
 });
+async function mountSubAdmins(root){
+ try{
+  const {admins,tabs,activity}=await request('admin-directory');
+  if(!root.isConnected)return;
+  const editor=entry=>`<form data-action="subAdmin" class="access-editor">
+   <h2>${entry?'Edit access':'Add sub-admin'}</h2>
+   <input type="hidden" name="mode" value="${entry?'edit':'add'}">
+   <label>Google email<input type="email" name="email" required maxlength="254" autocomplete="off" placeholder="name@example.com" ${entry?'readonly':''} value="${escape(entry?.email||'')}"></label>
+   <div class="access-row"><strong>Tab access</strong><label><input type="checkbox" data-all-tabs>Select all</label></div>
+   <div class="access-grid">${tabs.map(name=>`<label><input type="checkbox" name="tabs" value="${escape(name)}" ${entry?.tabs.includes(name)?'checked':''}>${navigationIcon(name)}${escape(name)}</label>`).join('')}</div>
+   <small>Selected tabs allow management across all projects. Salary includes bank details. Finance includes pay rates. Only the owner can manage sub-admins.</small>
+   <div class="access-row"><button type="submit">${entry?'Save changes':'Add sub-admin'}</button>${entry?'<button type="button" class="secondary" data-cancel-access>Cancel</button>':''}</div>
+  </form>`;
+  root.innerHTML=`<section class="panel" data-access-editor></section>
+   <section class="panel"><h2>Active sub-admins (${admins.length})</h2>
+   ${admins.map((a,i)=>`<div class="access-row access-entry"><div><strong>${escape(a.email)}</strong><details><summary>${a.tabs.length} of ${tabs.length} tabs</summary><small>${escape(a.tabs.join(' · '))}</small></details></div>
+   <form data-action="subAdmin"><input type="hidden" name="email" value="${escape(a.email)}"><input type="hidden" name="mode" value="revoke"><button type="button" class="secondary" data-edit-access="${i}">Edit</button> <button type="submit" class="secondary access-danger">Revoke</button></form></div>`).join('')||empty('No sub-admins yet.')}</section>
+   <details class="panel"><summary>Recent admin activity</summary>${activity.map(a=>`<div class="access-entry"><strong>${escape(a.actor)}</strong> · ${escape(a.action.replace(/([A-Z])/g,' $1').toLowerCase())} ${escape(a.target)}<br><small>${escape(new Date(a.created).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}))} IST</small></div>`).join('')||empty('No recent changes.')}</details>`;
+  const slot=root.querySelector('[data-access-editor]');
+  function edit(entry){
+   slot.innerHTML=editor(entry);
+   const all=slot.querySelector('[data-all-tabs]');
+   const boxes=[...slot.querySelectorAll('[name=tabs]')];
+   function update(){
+    all.checked=boxes.every(b=>b.checked);
+    all.indeterminate=!all.checked&&boxes.some(b=>b.checked);
+   }
+   slot.onchange=e=>{
+    if(e.target===all)for(const box of boxes)box.checked=all.checked;
+    update();
+   };
+   update();
+   if(entry)boxes[0].focus();
+  }
+  root.onclick=e=>{
+   const button=e.target.closest('button');
+   if(button?.hasAttribute('data-edit-access'))edit(admins[Number(button.dataset.editAccess)]);
+   if(button?.hasAttribute('data-cancel-access'))edit();
+  };
+  edit();
+ }catch(error){if(root.isConnected)root.textContent=error.message;}
+}
 function render() {
  const admin=state.user.role==='admin';
- const views=admin ? {'Overview':overview,'Projects':campaigns,'Assignments':assignments,'Member progress':activeMemberProgress,'Urgent tasks':()=>panel('Project requests',[...state.tasks.filter(t=>t.urgent_deadline),...(state.engagementTasks||[]).filter(t=>t.urgent_deadline)].map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(taskExpiry(t))+' &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Team':team,'Social Accounts':socialAccounts,'Notifications':()=>'<div id="notifications-page"></div>','Email':()=>'<div id="team-mail"></div>','Salary':adminSalary,'Finance':()=>'<div id="project-finance"></div>'} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Submission history':submissionHistory,'Urgent tasks':urgentTasks,'Notifications':()=>'<div id="notifications-page"></div>','Salary':salary,'Profile':()=>'<div id="profile-page"></div>'};
- const items=Object.keys(views);
+ const views=admin ? {'Overview':overview,'Projects':campaigns,'Tasks':taskWorkspace,'Submissions':assignments,'Member progress':activeMemberProgress,'Urgent tasks':()=>panel('Project requests',[...state.tasks.filter(t=>t.urgent_deadline),...(state.engagementTasks||[]).filter(t=>t.urgent_deadline)].map(t=>'<article class="task"><strong>'+escape(t.campaignTitle)+' &middot; '+escape(t.name)+'</strong><p>'+escape(t.title)+'</p><span>'+escape(taskExpiry(t))+' &middot; '+escape(t.portal)+'</span> '+badge(t.status)+'</article>').join('')||empty('No urgent requests.')),'Team':team,'Social Accounts':socialAccounts,'Notifications':()=>'<div id="notifications-page"></div>','Email':()=>'<div id="team-mail"></div>','Salary':adminSalary,'Finance':()=>'<div id="project-finance"></div>'} : {'My Projects':myProjects,'My monthly progress':teamMonthlyProgress,'Submissions':projectSubmissions,'Submission history':submissionHistory,'Urgent tasks':urgentTasks,'Notifications':()=>'<div id="notifications-page"></div>','Salary':salary,'Profile':()=>'<div id="profile-page"></div>'};
+ if(admin&&state.user.owner)views['Sub-admins']=()=>'<div class="admin-access">Loading access…</div>';
+ const items=Object.keys(views).filter(name=>!state.user.tabs||state.user.tabs.includes(name));
  if(!items.includes(tab))tab=items[0];
  const role=admin?'Admin':'Team';
  account.innerHTML='<span>'+escape(state.user.name)+'</span><a class="portal-link" href="/?portals">Portals</a><button data-logout class="secondary">Sign out</button>';
@@ -2107,9 +2180,15 @@ function render() {
  app.innerHTML='<div class="team-workspace"><button type="button" id="workspace-backdrop" aria-label="Close navigation" tabindex="-1"></button><aside id="workspace-sidebar" class="workspace-rail"><div class="rail-title">'+role+' workspace</div><nav aria-label="'+role+' workspace">'+nav+'<a class="mobile-portal-link" href="/?portals">Portals</a></nav></aside><div class="workspace-main"><div class="workspace-heading">'+heading+'</div><div class="workspace-panels">'+views[tab]()+'</div></div></div>';
  if(admin){
   app.querySelector('.team-workspace').dataset.adminPage=tab;
+  if(tab==='Sub-admins')void mountSubAdmins(app.querySelector('.admin-access'));
+  if(state.user.tabs){
+   for(const link of app.querySelectorAll('[data-tab]'))if(!items.includes(link.dataset.tab))link.remove();
+   if(!items.includes('Submissions'))app.querySelectorAll('[data-task-review]').forEach(el=>el.remove());
+   if(!items.includes('Finance'))app.querySelectorAll('.delete-project,[data-member-report]').forEach(el=>el.remove());
+  }
   if(tab==='Projects')sortCatalog(app.querySelector('.project-catalog'));
   const blank=app.querySelector('.workspace-panels > .panel > .empty');
-  if(tab==='Urgent tasks'&&blank)blank.parentElement.innerHTML=adminArt('Assignments')+'<h2>No urgent tasks right now</h2><button data-reload>Refresh</button>';
+  if(tab==='Urgent tasks'&&blank)blank.parentElement.innerHTML=adminArt('Submissions')+'<h2>No urgent tasks right now</h2><button data-reload>Refresh</button>';
  }
  setWorkspaceMenu(menuOpen);
  if(admin&&tab==='Salary')filterPayroll();
@@ -2197,11 +2276,15 @@ function editingWorkspace(){
 async function refreshWorkspace(){
  if(!state||refreshing||document.hidden)return;
  // Keep active editors signed in without replacing their unsaved form.
- if(editingWorkspace()&&Date.now()-lastInteraction>=60000)return;
+ if(!state.user.tabs&&editingWorkspace()&&Date.now()-lastInteraction>=60000)return;
  const previous=state;
  refreshing=true;
  try{
   const update=await request('revision');
+  if(previous.user.tabs&&JSON.stringify(update.tabs)!==JSON.stringify(previous.user.tabs)&&state===previous){
+   await load();
+   return;
+  }
   if(update.version===previous.version && update.today===previous.today){
    // Task windows can close without a database update.
    const table=app.querySelector('#progress-table');
@@ -2294,7 +2377,8 @@ function restoreView(){
  let saved;
  try{saved=JSON.parse(localStorage.getItem(viewKey(state.user)));}catch{}
  if(typeof saved?.tab!=='string')return false;
- tab=saved.tab; // render() validates against the current role's navigation.
+ tab=selectedRole==='admin'&&saved.tab==='Assignments'?'Submissions':saved.tab;
+ if(selectedRole==='admin'&&state.campaigns.some(p=>String(p.id)===saved.projectId))projectId=saved.projectId; // render() validates against the current role's navigation.
  if(selectedRole==='team'&&saved.projectId){
   if(state.campaigns.some(p=>String(p.id)===saved.projectId))projectId=saved.projectId;
   else if(tab==='Submissions')tab='My Projects';
@@ -2397,7 +2481,7 @@ document.addEventListener('click',async event=>{
   assignmentSearch=assignmentGroup=assignmentMember=assignmentCategory='';
   assignmentStatus=target.dataset.taskStatus==='review'?'Needs review':'All statuses';
   listPages.posts=listPages.links=0;
-  tab='Assignments';
+  tab='Submissions';
   render();
   app.querySelector('.task-picker > summary')?.focus();
   return;
@@ -2527,6 +2611,12 @@ document.addEventListener('change',async event=>{
   document.getElementById(id)?.focus();
   return;
  }
+ if(id==='workspace-project'&&tab==='Tasks'){
+  if(app.querySelector('.task-workspace form[data-edited]')&&!confirm('Discard the unsaved task draft and switch projects?')){
+   event.target.value=projectId;
+   return;
+  }
+ }
  if(id==='workspace-project'){projectId=event.target.value;historyPage=0;message('');render();document.querySelector('#workspace-project')?.focus();}
  if(event.target.id==='status-filter'){filter=event.target.value;render();document.querySelector('#status-filter').focus();}
 });
@@ -2617,6 +2707,12 @@ app.addEventListener('submit',async event=>{
  }
  if(action==='deleteEngagement'&&!window.confirm('Delete submission #'+fields.get('submission')+' from your history? This cannot be undone.'))return;
  const data=Object.fromEntries(fields);
+ if(action==='subAdmin'){
+  data.tabs=fields.getAll('tabs');
+  if(data.mode==='revoke'){
+   if(!confirm('Revoke admin access for '+data.email+' and sign them out?'))return;
+  }else if(!data.tabs.length)return message('Choose at least one tab.');
+ }
  if(form.elements.submissionLimit&&form.elements.portal?.value==='Instagram'&&!form.elements.submissionLimit.hasAttribute('data-legacy')){
   data.usernamesPerMember=data.submissionLimit;
   delete data.submissionLimit;
@@ -2719,13 +2815,13 @@ app.addEventListener('submit',async event=>{
   if(isReview&&result.review){
    applyReview(action,result.review);
   }else if(!isProof||!applySavedProof(result))await load();
-  if(result.taskKey&&tab==='Projects'){
+  if(result.taskKey&&['Projects','Tasks'].includes(tab)){
    const project=app.querySelector('[data-project-id="'+Number(data.campaign)+'"]');
    const task=state?.engagementTasks.find(t=>t.campaign===Number(data.campaign)&&t.task_key===result.taskKey);
    if(project){
-    project.open=true;
+    if(project.matches('details'))project.open=true;
     const focusTarget=task?'[data-edit-task="'+task.id+'"], [data-delete-task="'+task.id+'"]':'[data-edit-task]';
-    (project.querySelector(focusTarget)||project.querySelector('summary')).focus();
+    (project.querySelector(focusTarget)||project.querySelector('summary'))?.focus();
    }
   }
   if(action==='restoreMember'){message(data.email?'Member restored. They can sign in again.':'Member restored. Link an email to enable access.');return;}

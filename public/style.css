@@ -1936,3 +1936,32 @@ body:has([data-admin-page]) #theme-toggle{background:var(--theme-primary-fill);c
 #app [data-admin-page] .project-record .project-card{box-shadow:none}
 #app [data-admin-page] .project-record[open] .project-toolbar>button{white-space:normal}
 #app [data-admin-page] .project-toolbar> .project-actions>details{min-width:0}
+.admin-access {display:grid;gap:1rem;min-width:0;overflow-wrap:anywhere}
+.admin-access .panel {margin:0;min-width:0}
+.access-editor {display:grid;gap:1rem}
+.access-editor h2 {margin:0}
+.access-row,.access-row label,.access-grid label,.access-entry form {display:flex;align-items:center;gap:.6rem}
+.access-row {justify-content:space-between;flex-wrap:wrap}
+.access-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:.55rem}
+.access-grid label {cursor:pointer;border:1px solid var(--theme-border);padding:.75rem;border-radius:.85rem;background:var(--theme-input)}
+.access-grid label:has(:checked) {background:var(--theme-selection);border-color:var(--theme-primary)}
+.access-grid svg {color:var(--theme-link);flex-shrink:0}
+.access-editor input[type=checkbox] {width:1.05rem;height:1.05rem;accent-color:var(--theme-primary);margin:0}
+.access-entry {border-top:1px solid var(--theme-border);padding:.8rem 0}
+.admin-access summary {cursor:pointer;color:var(--theme-link)}
+.admin-access .access-danger {color:var(--theme-danger)}
+@media(max-width:500px){
+ .access-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .access-grid label {padding:.65rem .45rem;gap:.4rem;font-size:.85rem}
+ .access-grid svg {display:none}
+}
+.task-workspace-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(19rem,1fr);align-items:end;gap:1rem}
+.task-workspace-head select{width:100%;min-width:0;text-overflow:ellipsis}
+.task-workspace-head label{min-width:0}
+.task-workspace-head .campaign-stats{padding:.4rem 0}
+#app [data-admin-page] .task-workspace .project-toolbar{display:flex;gap:.65rem}
+.task-workspace .project-post-tasks{border-top:1px solid var(--line);padding-top:1rem}
+@media(max-width:850px){
+ .task-workspace-head{grid-template-columns:minmax(0,1fr);gap:.75rem}
+ .task-workspace-head .campaign-stats span:first-child{padding-left:0}
+}
