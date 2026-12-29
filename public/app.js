@@ -2122,7 +2122,39 @@ function navigationIcon(item){
 const menuButton=document.querySelector('#workspace-menu');
 const narrowWorkspace=matchMedia('(max-width: 760px)');
 let menuOpen=!narrowWorkspace.matches;
+const railBubble=document.createElement('span');
+railBubble.className='rail-bubble';
+railBubble.setAttribute('aria-hidden','true');
+document.body.append(railBubble);
+let bubbleTarget=null;
+function hideRailBubble(){
+ bubbleTarget?.classList.remove('rail-pop');
+ bubbleTarget=null;
+ railBubble.classList.remove('is-visible');
+}
+function showRailBubble(event){
+ const button=event.target.closest('#workspace-sidebar.is-collapsed button[data-tab]');
+ if(!button||button===bubbleTarget||narrowWorkspace.matches||event.pointerType==='touch')return;
+ if(event.type==='focusin'&&!button.matches(':focus-visible'))return;
+ hideRailBubble();
+ bubbleTarget=button;
+ const rect=button.getBoundingClientRect();
+ railBubble.textContent=button.getAttribute('aria-label');
+ railBubble.style.left=(button.closest('aside').getBoundingClientRect().right+10)+'px';
+ railBubble.style.top=Math.max(26,Math.min(innerHeight-26,rect.top+rect.height/2))+'px';
+ button.classList.add('rail-pop');
+ railBubble.classList.add('is-visible');
+}
+for(const type of ['pointerover','focusin'])app.addEventListener(type,showRailBubble);
+for(const type of ['pointerout','focusout'])app.addEventListener(type,event=>{
+ if(bubbleTarget?.contains(event.target)&&!bubbleTarget.contains(event.relatedTarget))hideRailBubble();
+});
+window.addEventListener('scroll',hideRailBubble,true);
+window.addEventListener('resize',hideRailBubble);
+window.addEventListener('blur',hideRailBubble);
+document.addEventListener('keydown',event=>{if(event.key==='Escape')hideRailBubble();});
 function setWorkspaceMenu(open){
+ hideRailBubble();
  menuOpen=open;
  menuButton.setAttribute('aria-expanded',String(open));
  menuButton.setAttribute('aria-label',open?'Collapse workspace navigation':'Expand workspace navigation');
@@ -2201,7 +2233,7 @@ function render() {
  if(!admin){account.insertAdjacentHTML('afterbegin','<button type="button" data-tab="Notifications" class="secondary notification-bell" aria-label="Notifications">'+navigationIcon('Notifications')+'<span data-notification-count '+(state.notificationUnread?'':'hidden')+'>'+escape(state.notificationUnread>99?'99+':state.notificationUnread||0)+'</span></button>');}
  const nav=items.map(item=>{
   const label=admin?adminTabLabel(item):item==='My Projects'?'Home':item;
-  return '<button data-tab="'+item+'" title="'+label+'" aria-label="'+label+'" '+(item===tab?'aria-current="page"':'')+'>'+navigationIcon(item)+'<span class="nav-label">'+label+'</span></button>';
+  return '<button data-tab="'+item+'" aria-label="'+label+'" '+(item===tab?'aria-current="page"':'')+'>'+navigationIcon(item)+'<span class="nav-label">'+label+'</span></button>';
  }).join('');
  const taskPage=!admin&&tab==='Submissions'&&state.campaigns.some(item=>String(item.id)===projectId&&item.taskBased);
  const heading=admin?`<div><h1>${adminTabLabel(tab)}</h1><p>${adminDescriptions[tab]}</p></div>${adminArt(tab)}`:taskPage?'<h1>My Tasks</h1><p>Manage your assigned work and submissions.</p>':'<h1>'+(!admin&&tab==='My Projects'?'Home':tab)+'</h1>';
