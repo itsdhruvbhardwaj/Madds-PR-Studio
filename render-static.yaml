@@ -1,0 +1,72 @@
+services:
+  - type: web
+    name: madds-socials-static
+    runtime: static
+    branch: static-hosting
+    buildCommand: node --test && node build-static.mjs
+    staticPublishPath: ./dist
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; img-src 'self' https://res.cloudinary.com; frame-src https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+      - path: /*
+        name: Cross-Origin-Opener-Policy
+        value: same-origin-allow-popups
+      - path: /*
+        name: Cache-Control
+        value: "private, no-store"
+    routes:
+      - type: rewrite
+        source: /api/*
+        destination: https://madds-pr-api.onrender.com/api/*
+      - type: rewrite
+        source: /health
+        destination: https://madds-pr-api.onrender.com/health
+      - type: rewrite
+        source: /admin
+        destination: /index.html
+      - type: rewrite
+        source: /team
+        destination: /index.html
+  - type: web
+    name: madds-client-static
+    repo: https://github.com/itsdhruvbhardwaj/madds-client
+    runtime: static
+    branch: static-hosting
+    buildCommand: node --test && node build-static.mjs
+    staticPublishPath: ./dist
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Content-Security-Policy
+        value: "frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
+      - path: /*
+        name: Cache-Control
+        value: "private, no-store"
+    routes:
+      - type: rewrite
+        source: /api/*
+        destination: https://madds-client-api.onrender.com/api/*
+      - type: rewrite
+        source: /health
+        destination: https://madds-client-api.onrender.com/health
+      - type: rewrite
+        source: /admin
+        destination: /index.html
+      - type: rewrite
+        source: /client
+        destination: /index.html
