@@ -1965,3 +1965,25 @@ body:has([data-admin-page]) #theme-toggle{background:var(--theme-primary-fill);c
  .task-workspace-head{grid-template-columns:minmax(0,1fr);gap:.75rem}
  .task-workspace-head .campaign-stats span:first-child{padding-left:0}
 }
+
+/* Admin submission review */
+.review-legend,.review-legend>span,.instruction-head{display:flex;align-items:center}
+.review-legend{flex-wrap:wrap;gap:.55rem 1.15rem;font-size:.85rem;margin:.75rem 0;color:var(--theme-text)}
+.review-legend>span{gap:.4rem}
+.review-mark,.review-platform{display:inline-grid;place-items:center;vertical-align:middle;width:1.8rem;height:1.8rem}
+.review-mark{border-radius:50%;font-size:1.08rem;font-weight:800;line-height:1;color:white;background:var(--mark)}
+.mark-submitted{--mark:#1267cc}
+.mark-approved{--mark:#08784e}
+.mark-rejected{--mark:#cc284a}
+.mark-changes-requested{--mark:#a65508}
+.review-legend .review-mark{width:1.25rem;height:1.25rem;font-size:.8rem}
+.review-platform .social-logo{display:block;width:1.45rem;height:1.45rem}
+.review-platform.platform-youtube{color:#ee2828;--social-play:white}
+.review-grid :is(td,th):nth-child(5),.review-grid td:has(>.review-mark),.review-grid .review-status-heading{text-align:center;white-space:nowrap;width:1%}
+
+#app .review-grid .review-instructions{display:block;width:fit-content;min-width:0;min-height:1.85rem;margin-top:.35rem;font-size:.76rem;padding:.25rem .5rem;border-radius:.5rem}
+.review-instruction-sheet{width:min(92vw,34rem);max-height:80dvh;padding:1.15rem;border:1px solid var(--theme-border);border-radius:1rem;color:var(--theme-text);background:var(--theme-panel);overflow-wrap:anywhere}
+.review-instruction-sheet::backdrop{background:#060b18a8}
+.instruction-head{justify-content:space-between;gap:.8rem;margin-bottom:1rem}
+.instruction-head h2{font-size:1.1rem;margin:0}
+.review-instruction-sheet p{white-space:pre-wrap;line-height:1.6;margin-bottom:0}

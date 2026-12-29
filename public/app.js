@@ -1383,6 +1383,31 @@ function activeMemberProgress(){
 function assignments(){
  return '<label class="assignment-search">Search by name<input id="assignment-search" type="search" placeholder="Task or member name" value="'+escape(assignmentSearch)+'"></label><div id="assignment-results">'+assignmentResults()+'</div>';
 }
+function reviewStatus(status){
+ const mark={'Submitted':'✓','Approved':'✓','Rejected':'✓','Changes requested':'↻'}[status];
+ if(!mark)return badge(status);
+ return `<span class="review-mark mark-${statusKey(status)}" role="img" title="${escape(status)}" aria-label="${escape(status)}">${mark}</span>`;
+}
+function reviewPlatform(platform){
+ return `<span class="review-platform platform-${platformKey(platform)}" role="img" title="${escape(platform)}" aria-label="${escape(platform)}">${socialLogo(platform)}</span>`;
+}
+function instructionButton(task){
+ if(!task?.instructions?.trim())return '';
+ return `<button type="button" class="secondary review-instructions" data-instructions="${task.id}" aria-haspopup="dialog" aria-label="View instructions for ${escape(task.title)}">Instructions</button>`;
+}
+function openInstructions(id){
+ const task=state.engagementTasks.find(t=>String(t.id)===id);
+ if(!task)return;
+ const dialog=document.createElement('dialog');
+ dialog.className='review-instruction-sheet';
+ dialog.setAttribute('aria-labelledby','instruction-heading');
+ dialog.innerHTML=`<div class="instruction-head"><h2 id="instruction-heading">Task instructions</h2><button type="button" class="secondary" autofocus>Close</button></div>
+  <strong>${escape(task.title)}</strong><p>${escape(task.instructions)}</p>`;
+ dialog.querySelector('button').onclick=()=>dialog.close();
+ dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ app.append(dialog);
+ dialog.showModal();
+}
 function assignmentResults(){
  const projects=state.campaigns;
  const project=projects.find(item=>String(item.id)===assignmentProject);
@@ -1406,24 +1431,26 @@ function assignmentResults(){
  const proofs=state.engagementSubmissions.filter(proof=>matchesAssignment(proof)&&(!assignmentProject||String(proof.campaign)===assignmentProject)&&(!assignmentMember||String(proof.member)===assignmentMember));
  const statusCount=proofs.filter(matchesAssignmentStatus).length;
  const posts=listPage(sortAssignmentSubmissions(proofs.filter(matchesAssignmentStatus),assignmentSort),'posts');
+ const instructions=new Map((state.engagementTasks||[]).map(task=>[task.id,task]));
+ const legend='<div class="review-legend" aria-label="Submission status key">'+['Submitted','Approved','Rejected','Changes requested'].map(status=>'<span>'+reviewStatus(status)+status+'</span>').join('')+'</div>';
  const rows=posts.items.map((proof,index)=>{
   const mode=engagementMode(proof);
   const link=(mode==='link'||mode==='both')&&proof.evidence?'<a href="'+escape(proof.evidence)+'" target="_blank" rel="noopener noreferrer">Open link</a>':'';
   const image=(mode==='screenshot'||mode==='both')?'<a href="/api/engagement-evidence?id='+proof.id+'&amp;portal=admin" data-view-screenshot>View screenshot</a>':'';
   const decision=reviewDecision('reviewEngagement',proof.id,proof.status,proof.task_deleted,proof);
-  return '<tr><td class="row-number">'+(posts.start+index+1)+'</td><td>'+escape(proof.campaignTitle)+'</td><td>'+taskTitleLink(proof)+'</td><td>'+escape(proof.name)+commentName(proof)+'</td><td>'+platformChip(proof.portal)+'</td><td>'+badge(proof.status)+'</td><td>'+link+' '+image+assignmentSubmissionTime(proof)+extractedComment(proof)+'</td><td>'+decision+'</td></tr>';
+  return '<tr><td class="row-number">'+(posts.start+index+1)+'</td><td>'+escape(proof.campaignTitle)+'</td><td>'+taskTitleLink(proof)+instructionButton(instructions.get(proof.task))+'</td><td>'+escape(proof.name)+commentName(proof)+'</td><td>'+reviewPlatform(proof.portal)+'</td><td>'+reviewStatus(proof.status)+'</td><td>'+link+' '+image+assignmentSubmissionTime(proof)+extractedComment(proof)+'</td><td>'+decision+'</td></tr>';
  }).join('');
  const correctionHint=assignmentStatus==='Submitted'&&proofs.some(proof=>proof.status==='Changes requested')?' Requested changes are available under Needs review.':'';
- const table=rows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th class="row-number" scope="col">#</th><th>Project</th><th>Task</th><th>Member</th><th>Platform</th><th>Status</th><th>Proof</th><th>Change status</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No task submissions match these filters.'+correctionHint);
- const summary='<section class="panel"><div class="assignment-filters">'+projectSelect+groupSelect+titleSelect+memberSelect+statusSelect+sortSelect+'</div><div class="assignment-summary"><p><strong>'+statusCount+' '+(assignmentStatus==='All statuses'?'matching':assignmentStatus.toLowerCase())+'</strong> &middot; '+proofs.length+' task submissions</p><button type="button" class="secondary" data-member-report '+(assignmentMember?'':'disabled title="Select a member first"')+'>Download member breakdown (.xlsx)</button></div>'+posts.nav+table+posts.bottomNav+'</section>';
+ const table=rows?'<div class="table-scroll"><table class="workspace-table review-grid"><thead><tr><th class="row-number" scope="col">#</th><th>Project</th><th>Task</th><th>Member</th><th>Platform</th><th class="review-status-heading">Status</th><th>Proof</th><th>Change status</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No task submissions match these filters.'+correctionHint);
+ const summary='<section class="panel"><div class="assignment-filters">'+projectSelect+groupSelect+titleSelect+memberSelect+statusSelect+sortSelect+'</div><div class="assignment-summary"><p><strong>'+statusCount+' '+(assignmentStatus==='All statuses'?'matching':assignmentStatus.toLowerCase())+'</strong> &middot; '+proofs.length+' task submissions</p><button type="button" class="secondary" data-member-report '+(assignmentMember?'':'disabled title="Select a member first"')+'>Download member breakdown (.xlsx)</button></div>'+legend+posts.nav+table+posts.bottomNav+'</section>';
  const linkTasks=state.tasks.filter(row=>matchesAssignment(row)).filter(task=>!assignmentProject||String(task.campaign)===assignmentProject).filter(task=>!assignmentMember||String(task.member)===assignmentMember);
  const linkTasksById=new Map(linkTasks.map(task=>[task.id,task]));
  const links=listPage(sortAssignmentSubmissions(state.submissions.filter(item=>linkTasksById.has(item.task)&&matchesAssignmentStatus(item)),assignmentSort,item=>linkTasksById.get(item.task)?.title),'links');
  const linkRows=links.items.map((item,index)=>{
   const task=linkTasksById.get(item.task);
-  return '<tr><td class="row-number">'+(links.start+index+1)+'</td><td>'+escape(task.campaignTitle)+'</td><td>'+escape(task.title)+'</td><td>'+escape(task.name)+'</td><td>'+platformChip(task.portal)+'</td><td><a href="'+escape(item.link)+'" target="_blank" rel="noopener noreferrer">Open link</a>'+assignmentSubmissionTime(item)+'</td><td>'+badge(item.status)+'</td><td>'+reviewDecision('review',item.id,item.status)+'</td></tr>';
+  return '<tr><td class="row-number">'+(links.start+index+1)+'</td><td>'+escape(task.campaignTitle)+'</td><td>'+escape(task.title)+'</td><td>'+escape(task.name)+'</td><td>'+reviewPlatform(task.portal)+'</td><td><a href="'+escape(item.link)+'" target="_blank" rel="noopener noreferrer">Open link</a>'+assignmentSubmissionTime(item)+'</td><td>'+reviewStatus(item.status)+'</td><td>'+reviewDecision('review',item.id,item.status)+'</td></tr>';
  }).join('');
- const linksPanel='<section class="panel"><h2>Links</h2>'+links.nav+(linkRows?'<div class="table-scroll"><table class="workspace-table"><thead><tr><th class="row-number" scope="col">#</th><th>Project</th><th>Task</th><th>Member</th><th>Platform</th><th>Link</th><th>Status</th><th>Change status</th></tr></thead><tbody>'+linkRows+'</tbody></table></div>':empty('No links match these filters.'))+links.bottomNav+'</section>';
+ const linksPanel='<section class="panel"><h2>Links</h2>'+links.nav+(linkRows?'<div class="table-scroll"><table class="workspace-table review-grid"><thead><tr><th class="row-number" scope="col">#</th><th>Project</th><th>Task</th><th>Member</th><th>Platform</th><th>Link</th><th class="review-status-heading">Status</th><th>Change status</th></tr></thead><tbody>'+linkRows+'</tbody></table></div>':empty('No links match these filters.'))+links.bottomNav+'</section>';
  return summary+linksPanel+'<details class="assignment-legacy"><summary>Link assignments</summary>'+linkAssignments()+'</details>';
 }
 function monthlyProgress(project){
@@ -2120,6 +2147,7 @@ document.addEventListener('keydown',event=>{
   menuButton.focus();
  }
 });
+function adminTabLabel(name){return name==='Submissions'?'Submissions Review':name}
 async function mountSubAdmins(root){
  try{
   const {admins,tabs,activity}=await request('admin-directory');
@@ -2129,13 +2157,13 @@ async function mountSubAdmins(root){
    <input type="hidden" name="mode" value="${entry?'edit':'add'}">
    <label>Google email<input type="email" name="email" required maxlength="254" autocomplete="off" placeholder="name@example.com" ${entry?'readonly':''} value="${escape(entry?.email||'')}"></label>
    <div class="access-row"><strong>Tab access</strong><label><input type="checkbox" data-all-tabs>Select all</label></div>
-   <div class="access-grid">${tabs.map(name=>`<label><input type="checkbox" name="tabs" value="${escape(name)}" ${entry?.tabs.includes(name)?'checked':''}>${navigationIcon(name)}${escape(name)}</label>`).join('')}</div>
+   <div class="access-grid">${tabs.map(name=>`<label><input type="checkbox" name="tabs" value="${escape(name)}" ${entry?.tabs.includes(name)?'checked':''}>${navigationIcon(name)}${escape(adminTabLabel(name))}</label>`).join('')}</div>
    <small>Selected tabs allow management across all projects. Salary includes bank details. Finance includes pay rates. Only the owner can manage sub-admins.</small>
    <div class="access-row"><button type="submit">${entry?'Save changes':'Add sub-admin'}</button>${entry?'<button type="button" class="secondary" data-cancel-access>Cancel</button>':''}</div>
   </form>`;
   root.innerHTML=`<section class="panel" data-access-editor></section>
    <section class="panel"><h2>Active sub-admins (${admins.length})</h2>
-   ${admins.map((a,i)=>`<div class="access-row access-entry"><div><strong>${escape(a.email)}</strong><details><summary>${a.tabs.length} of ${tabs.length} tabs</summary><small>${escape(a.tabs.join(' · '))}</small></details></div>
+   ${admins.map((a,i)=>`<div class="access-row access-entry"><div><strong>${escape(a.email)}</strong><details><summary>${a.tabs.length} of ${tabs.length} tabs</summary><small>${escape(a.tabs.map(adminTabLabel).join(' · '))}</small></details></div>
    <form data-action="subAdmin"><input type="hidden" name="email" value="${escape(a.email)}"><input type="hidden" name="mode" value="revoke"><button type="button" class="secondary" data-edit-access="${i}">Edit</button> <button type="submit" class="secondary access-danger">Revoke</button></form></div>`).join('')||empty('No sub-admins yet.')}</section>
    <details class="panel"><summary>Recent admin activity</summary>${activity.map(a=>`<div class="access-entry"><strong>${escape(a.actor)}</strong> · ${escape(a.action.replace(/([A-Z])/g,' $1').toLowerCase())} ${escape(a.target)}<br><small>${escape(new Date(a.created).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}))} IST</small></div>`).join('')||empty('No recent changes.')}</details>`;
   const slot=root.querySelector('[data-access-editor]');
@@ -2172,11 +2200,11 @@ function render() {
  account.innerHTML='<span>'+escape(state.user.name)+'</span><a class="portal-link" href="/?portals">Portals</a><button data-logout class="secondary">Sign out</button>';
  if(!admin){account.insertAdjacentHTML('afterbegin','<button type="button" data-tab="Notifications" class="secondary notification-bell" aria-label="Notifications">'+navigationIcon('Notifications')+'<span data-notification-count '+(state.notificationUnread?'':'hidden')+'>'+escape(state.notificationUnread>99?'99+':state.notificationUnread||0)+'</span></button>');}
  const nav=items.map(item=>{
-  const label=!admin&&item==='My Projects'?'Home':item;
+  const label=admin?adminTabLabel(item):item==='My Projects'?'Home':item;
   return '<button data-tab="'+item+'" title="'+label+'" aria-label="'+label+'" '+(item===tab?'aria-current="page"':'')+'>'+navigationIcon(item)+'<span class="nav-label">'+label+'</span></button>';
  }).join('');
  const taskPage=!admin&&tab==='Submissions'&&state.campaigns.some(item=>String(item.id)===projectId&&item.taskBased);
- const heading=admin?`<div><h1>${tab}</h1><p>${adminDescriptions[tab]}</p></div>${adminArt(tab)}`:taskPage?'<h1>My Tasks</h1><p>Manage your assigned work and submissions.</p>':'<h1>'+(!admin&&tab==='My Projects'?'Home':tab)+'</h1>';
+ const heading=admin?`<div><h1>${adminTabLabel(tab)}</h1><p>${adminDescriptions[tab]}</p></div>${adminArt(tab)}`:taskPage?'<h1>My Tasks</h1><p>Manage your assigned work and submissions.</p>':'<h1>'+(!admin&&tab==='My Projects'?'Home':tab)+'</h1>';
  app.innerHTML='<div class="team-workspace"><button type="button" id="workspace-backdrop" aria-label="Close navigation" tabindex="-1"></button><aside id="workspace-sidebar" class="workspace-rail"><div class="rail-title">'+role+' workspace</div><nav aria-label="'+role+' workspace">'+nav+'<a class="mobile-portal-link" href="/?portals">Portals</a></nav></aside><div class="workspace-main"><div class="workspace-heading">'+heading+'</div><div class="workspace-panels">'+views[tab]()+'</div></div></div>';
  if(admin){
   app.querySelector('.team-workspace').dataset.adminPage=tab;
@@ -2457,6 +2485,7 @@ async function load() {
 document.addEventListener('click',async event=>{
  const target=event.target.closest('button');
  if (!target) return;
+ if(target.hasAttribute('data-instructions'))return openInstructions(target.dataset.instructions);
  if(target.hasAttribute('data-assignment-task')||target.hasAttribute('data-assignment-category')){
   listPages.posts=listPages.links=0;
   assignmentMember='';

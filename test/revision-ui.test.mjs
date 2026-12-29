@@ -57,8 +57,8 @@ test('submitted proofs omit successful AI scan notices and retain useful review 
 
 test('assignments initially select and match submitted work',()=>{
  const initial=source.match(/let assignmentStatus='([^']+)'/)[1];
- const ui=view(['assignmentResults','matchesAssignmentStatus','sortAssignmentSubmissions','assignmentSubmissionTimestamp'],{
-  assignmentStatus:initial,assignmentSort:'newest',assignmentProject:'',assignmentMember:'',assignmentGroup:'',assignmentTitle:'',
+ const ui=view(['assignmentResults','reviewStatus','statusKey','reviewPlatform','socialLogo','platformKey','instructionButton','matchesAssignmentStatus','sortAssignmentSubmissions','assignmentSubmissionTimestamp'],{
+  escape:String,assignmentStatus:initial,assignmentSort:'newest',assignmentProject:'',assignmentMember:'',assignmentGroup:'',assignmentTitle:'',
   assignmentCategory:'',assignmentCategoryKeys:new Set(),reviewFilters:{},
   state:{campaigns:[],teamGroups:[],engagementSubmissions:[],tasks:[],submissions:[]},
   taskGroups:()=>[],assignmentTaskSelector:()=>'',listPage:()=>({items:[],nav:'',bottomNav:''}),
@@ -198,7 +198,7 @@ test('a correction stays visible after expiry only until its deadline',()=>{
 test('team and task filters intersect and update dashboard counts',()=>{
  const items=[{member:1,title:'Reel 1'},{member:2,title:'Reel 1'},{member:1,title:'Reel 2'}]
   .map((row,id)=>({...row,id,task:id,task_key:row.title,campaign:1,name:'Member '+row.member,status:'Approved',created:'2026-12-17'}));
- const ui=view(['listPage','assignments','assignmentResults','taskTitleLink','matchesAssignment','matchesAssignmentStatus','reviewablePosts','engagementMode','taskGroups','assignmentTaskKey','taskGroupStatus','sortedTaskGroups','taskGroupCounts','assignmentTaskSelector','taskEnd','sortAssignmentSubmissions','assignmentSubmissionTimestamp','assignmentSubmissionTime'],{
+ const ui=view(['listPage','assignments','assignmentResults','reviewStatus','statusKey','reviewPlatform','socialLogo','platformKey','instructionButton','taskTitleLink','matchesAssignment','matchesAssignmentStatus','reviewablePosts','engagementMode','taskGroups','assignmentTaskKey','taskGroupStatus','sortedTaskGroups','taskGroupCounts','assignmentTaskSelector','taskEnd','sortAssignmentSubmissions','assignmentSubmissionTimestamp','assignmentSubmissionTime'],{
   state:{campaigns:[],tasks:[],submissions:[],teamGroups:[{id:3,name:'Editors',members:[1]}],engagementTasks:items,engagementSubmissions:items},
   clockOffset:0,listPages:{posts:0,links:0},assignmentSearch:'',assignmentGroup:'3',assignmentTitle:JSON.stringify(['post',1,'Reel 1']),assignmentMember:'',assignmentProject:'',assignmentStatus:'Approved',assignmentSort:'newest',indiaTimestamp:String,assignmentCategory:'',assignmentCategoryKeys:new Set(),
   reviewFilters:{},escape:String,reviewDecision:()=>'',reviewedTaskTitle:t=>t.title,commentName:()=>'',platformChip:()=>'',badge:()=>'',extractedComment:()=>'',empty:()=>'',reviewQueue:()=>'',linkAssignments:()=>''
@@ -465,4 +465,16 @@ test('Social Accounts excludes archived members from rows, totals and search unt
  assert.equal(ui.instagramRows(),'No members or handles match your search.');
  archived.archived_at=null;
  assert.match(ui.instagramRows(),/@hidden_one/);
+});
+test('review labels and icons keep permissions and accessible names',()=>{
+ const ui=view(['reviewStatus','statusKey','reviewPlatform','socialLogo','platformKey','instructionButton'],{escape:String});
+ for(const status of ['Submitted','Approved','Rejected','Changes requested']){
+  assert.ok(ui.reviewStatus(status).includes('aria-label="'+status+'"'));
+ }
+ for(const platform of ['Instagram','X / Twitter','YouTube']){
+  assert.match(ui.reviewPlatform(platform),/social-logo/);
+  assert.ok(ui.reviewPlatform(platform).includes('aria-label="'+platform+'"'));
+ }
+ assert.equal(ui.instructionButton({instructions:'  '}),'');
+ assert.match(ui.instructionButton({id:44,title:'Reel',instructions:'Comment'}),/data-instructions="44"/);
 });
