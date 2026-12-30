@@ -432,7 +432,7 @@ function urgentTaskForm(project){
  const base='<input type="hidden" name="campaign" value="'+project.id+'">';
  const deadline=expiryFields(dateField('Deadline (India time)',{name:'deadline',type:'datetime-local'}))+taskRecipients(project);
  const link=base+'<input type="hidden" name="kind" value="link">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(state.portals,p=>p,p=>p))+deadline;
- const post=base+'<input type="hidden" name="kind" value="post">'+input('Task name','title','maxlength="160"')+taskInstructionsField()+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" required')+proofSelector()+'<label '+(state.user?.tabs&&!state.user.tabs.includes('Finance')?'hidden':'')+'>Task pay per approved proof (Rs)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" placeholder="Default Rs 2.50"></label>'+input('Submissions per member','submissionLimit','type="number" min="1" max="1000000" value="1"')+commentLimitInput()+deadline+assignmentSummary(project);
+ const post=base+'<input type="hidden" name="kind" value="post">'+input('Task name','title','maxlength="160"')+taskInstructionsField()+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" required')+proofSelector()+'<label '+(state.user?.tabs&&!state.user.tabs.includes('Finance')?'hidden':'')+'>Task pay per approved proof (Rs)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" placeholder="Default Rs 2.50"></label>'+input('Submissions per member','submissionLimit','type="number" min="1" max="1000000" value="1"')+commentLimitInput()+deadline+assignmentSummary(project)+commentEditor();
  return '<details class="urgent-create"><summary>Add urgent task</summary><div class="urgent-task-choices"><section><h3>Link request</h3>'+form('urgentTask',link,'Assign link request')+'</section><section><h3>Post proof request</h3>'+form('urgentTask',post,'Assign post request')+'</section></div></details>';
 }
 function engagementMode(task){
@@ -447,9 +447,62 @@ function extractedComment(proof){
  const labels={pending:'AI scan pending',not_found:'AI did not find the selected username',uncertain:'AI could not confirm the comment',unavailable:'AI scan unavailable'};
  const note=state.user.role==='admin'&&labels[proof.ai_scan]&&proof.status==='Submitted'
   ?'<div class="scan-note">'+labels[proof.ai_scan]+'. Check the screenshot before approving.</div>':'';
- return note+(proof.comment_text?'<div class="proof-text"><strong>'+(proof.ai_scan?'AI transcription':'Comment from screenshot')+'</strong><span>'+escape(proof.comment_text)+'</span></div>':'');
+ const expected=proof.assigned_comment;
+ const comparison=expected&&proof.comment_text?(commentKey(expected)===commentKey(proof.comment_text)?'Matched':'Mismatch · Check proof'):'';
+ const assigned=expected?'<div class="proof-text"><strong>Assigned comment</strong><span>'+escape(expected)+'</span><small>'+comparison+'</small></div>':'';
+ return assigned+note+(proof.comment_text?'<div class="proof-text"><strong>'+(proof.ai_scan?'AI transcription':'Comment from screenshot')+'</strong><span>'+escape(proof.comment_text)+'</span></div>':'');
 }
-function engagementEntry(task,prior=null){
+function commentSlots(task,proofs){
+ const statuses=new Map();
+ for(const p of proofs){
+  if(p.task===task.id&&p.assigned_comment&&(!statuses.has(p.assigned_comment)||p.status!=='Rejected'))
+   statuses.set(p.assigned_comment,p.status);
+ }
+ return JSON.parse(task.assigned_comments).map(line=>({line,status:statuses.get(line)||'Pending'}));
+}
+function copyableComment(line){
+ return `<div class="comment-copy"><span>${escape(line)}</span><button type="button" class="secondary" data-copy-comment>Copy</button></div>`;
+}
+app.addEventListener('click',async event=>{
+ const button=event.target.closest('[data-copy-comment]');
+ if(!button)return;
+ const text=button.previousElementSibling;
+ try{
+  await navigator.clipboard.writeText(text.textContent);
+  button.textContent='Copied ✓';
+  setTimeout(()=>button.textContent='Copy',1600);
+ }catch{
+  window.getSelection()?.selectAllChildren(text);
+  message('Comment selected. Use your device’s Copy option.');
+ }
+});
+function memberComments(task,proofs,canSubmit){
+ const slots=commentSlots(task,proofs);
+ const rows=slots.map(({line,status},i)=>{
+  const available=canSubmit&&['Pending','Rejected'].includes(status);
+  return `<div class="comment-slot"><strong>Comment ${i+1} · ${escape(status)}</strong>
+   ${copyableComment(line)}
+   ${available?`<details class="proof-entry"><summary><span>Submit proof</span><span>Close form</span></summary>${engagementEntry(task,null,line)}</details>`:''}</div>`;
+ }).join('');
+ return `<section class="proof-submit"><h4>Your assigned comments (${slots.length})</h4>${rows}</section>`;
+}
+function commentTracking(group){
+ const rows=group.tasks.flatMap(t=>commentSlots(t,group.proofs).map(s=>({...s,name:t.name})));
+ const left=rows.filter(r=>['Pending','Rejected'].includes(r.status)).length;
+ return `<details class="comment-tracker"><summary>Comments · ${left} of ${rows.length} unfilled</summary>
+  <input type="search" placeholder="Member or comment" aria-label="Find assigned comment">
+  <select aria-label="Comment status"><option value="">All statuses</option>${['Pending','Submitted','Changes requested','Approved','Rejected'].map(s=>`<option>${s}</option>`).join('')}</select>
+  <div class="slot-list">${rows.map(r=>`<div data-slot-status="${escape(r.status)}"><strong>${escape(r.name)} · ${escape(r.status)}</strong><p>${escape(r.line)}</p></div>`).join('')}</div></details>`;
+}
+app.addEventListener('input',event=>{
+ const tracker=event.target.closest('.comment-tracker');
+ if(!tracker)return;
+ const query=tracker.querySelector('input').value.trim().toLowerCase(),status=tracker.querySelector('select').value;
+ for(const row of tracker.querySelectorAll('[data-slot-status]'))
+  row.hidden=!!(status&&status!==row.dataset.slotStatus)||!row.textContent.toLowerCase().includes(query);
+});
+
+function engagementEntry(task,prior=null,assigned=''){
  const limit=task.portal==='Instagram'?task.comments_per_id:Infinity;
  const needsAccount=task.portal==='Instagram'||engagementMode(task)!=='link_only';
  const key=name=>name.normalize('NFKC').replace(/[\u200B-\u200F\uFEFF]/g,'').trim().replace(/^@+/,'').trim().toLowerCase();
@@ -489,6 +542,8 @@ function engagementEntry(task,prior=null){
   '<span><strong>Upload screenshot</strong><small>PNG, JPG, WebP or supported HEIC &middot; Max 15 MB</small></span>'+
   '<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" '+(keepImage?'':'required data-new-proof')+'></span></label>'+
   '<small class="proof-note">'+proofIcon('info')+(keepImage?'Leave blank to keep the current proof with the same account.':'Show your username and full comment. '+(task.portal==='Instagram'?'An admin will review the screenshot if the username cannot be verified.':'An admin will check the screenshot.'))+'</small>';
+ if(assigned)fields='<input type="hidden" name="assignedComment" value="'+escape(assigned)+'">'+fields;
+ if(prior?.assigned_comment)fields='<div class="comment-slot">'+copyableComment(prior.assigned_comment)+'</div>'+fields;
  const id=prior?'name="submission" value="'+prior.id+'"':'name="task" value="'+task.id+'"';
  return form(prior?'editEngagement':'submitEngagement','<input type="hidden" '+id+'>'+fields,prior?'Save and resubmit':'Submit proof');
 }
@@ -647,7 +702,7 @@ function engagementTaskCard(task,project,submissions,remaining,revision,done){
  const history=taskProofHistory(task,submissions,project);
  const open=!project.stopped&&taskWindowOpen(task,project);
  const canSubmit=open&&remaining>0;
- const submissionForm=canSubmit?engagementEntry(task):'<p class="task-limit-message">'+(project.stopped?'This campaign is stopped.':'The submission window for this task has ended.')+'</p>';
+ const submissionForm=canSubmit?(task.assigned_comments?'':engagementEntry(task)):'<p class="task-limit-message">'+(project.stopped?'This campaign is stopped.':'The submission window for this task has ended.')+'</p>';
  const instructions=task.instructions?'<div class="task-note">'+proofIcon('bulb')+'<div><h4>Task Instructions</h4><p>'+escape(task.instructions)+'</p></div></div>':'';
  const expires=task.expires_at||task.urgent_deadline?proofDate(taskEnd(task),true):(task.end_date||task.due?proofDate(task.end_date||task.due):'');
  const portal=escape(task.portal);
@@ -674,7 +729,7 @@ function engagementTaskCard(task,project,submissions,remaining,revision,done){
   </summary>
   <section class="task-content">${assignedPost}${instructions}</section>
   ${revision?'<p class="task-finished">Changes requested. Open Submission History to review feedback and edit your proof.</p>':''}
-  ${submit}${history}</details>`;
+  ${task.assigned_comments?memberComments(task,submissions,canSubmit)+(canSubmit?'':submit):submit}${history}</details>`;
 }
 function urgentTasks(){
  const urgent=state.tasks.filter(task=>task.urgent_deadline).sort((a,b)=>a.urgent_deadline.localeCompare(b.urgent_deadline));
@@ -753,8 +808,103 @@ function syncMemberSelection(form,source){
  toggle.indeterminate=checked>0&&checked<eligible.length;
  const count=visible.filter(box=>box.checked).length;
  toggle.parentElement.querySelector('small').textContent=count+' of '+visible.length+' selected'+(visible.length<boxes.length?' (filtered)':'');
- if(form.querySelector('[data-assignment-summary]'))assignmentPreview(form,boxes);
+ if(form.querySelector('[data-assignment-summary]')){assignmentPreview(form,boxes);planComments(form)}
 }
+function commentKey(line){
+ return line.normalize('NFKC').replace(/[\u200B\uFEFF]/g,'').replace(/\s+/g,' ').trim().toLowerCase();
+}
+function commentEditor(rows=[]){
+ const existing=rows.filter(t=>t.assigned_comments);
+ const proofs=(state.engagementSubmissions||[]).filter(p=>rows.some(t=>t.id===p.task));
+ if(!existing.length&&proofs.length)return '';
+ const locked=new Set(proofs.map(p=>p.assigned_comment));
+ const inputs=existing.map(t=>JSON.parse(t.assigned_comments).map((line,index)=>
+  `<label>${escape(t.name)} · ${index+1}${locked.has(line)?' · Proof on file':''}<input data-slot="${t.member}" value="${escape(line)}" maxlength="2200" ${locked.has(line)?'readonly':''}></label>`).join('')).join('');
+ return `<section class="comment-plan" hidden>
+  <label><input type="checkbox" data-assign-comments ${existing.length?'checked disabled':''}> Assign individual comments</label>
+  <div data-plan-body hidden>
+   ${inputs?`<details><summary>Existing comments</summary><div class="slot-list">${inputs}</div></details>`:''}
+   <label>${inputs?'Additional comments':'Paste comments'}<textarea data-bulk-comments rows="5" placeholder="One comment per line"></textarea></label>
+   <small>Assigned in selected member order. Numbering and bullets are removed. Instructions remain available.</small>
+   <div class="comment-tools"><button type="button" class="secondary" data-clean-comments>Remove duplicates</button><button type="button" class="secondary" data-clear-comments>Clear input</button></div>
+   <strong role="status" data-plan-count></strong>
+   <details><summary>Preview distribution</summary><div class="slot-list" data-plan-preview></div></details>
+  </div></section>`;
+}
+function planComments(form,clean=false){
+ const section=form.querySelector('.comment-plan');
+ if(!section)return;
+ section.hidden=form.elements.portal.value!=='Instagram';
+ const body=section.querySelector('[data-plan-body]');
+ body.hidden=!section.querySelector('[data-assign-comments]').checked;
+ if(section.hidden||body.hidden)return;
+ const units=form.elements.submissionLimit;
+ const limit=Number(units.value)*(units.hasAttribute('data-legacy')?1:Number(form.elements.commentsPerId.value));
+ const ids=new Set(Array.from(form.querySelectorAll('[name=members]:checked'),b=>Number(b.value)));
+ const names=new Map(state.members.map(m=>[m.id,m.name]));
+ const slots=new Map(),keys=new Set(),similar=new Set(),duplicates=[],warnings=[];
+ let invalid=false;
+ function check(line,label){
+  const key=commentKey(line);
+  if(!key||line.length>2200)invalid=true;
+  if(keys.has(key)){duplicates.push(label);return false}
+  keys.add(key);
+  const words=key.replace(/[^\p{L}\p{N}\p{M}]/gu,'');
+  if(words&&similar.has(words))warnings.push(label);
+  similar.add(words);
+  return true;
+ }
+ for(const input of section.querySelectorAll('[data-slot]')){
+  const id=Number(input.dataset.slot);
+  if(!form.querySelector(`[name=members][value="${id}"]`))ids.add(id);
+  if(!slots.has(id))slots.set(id,[]);
+  slots.get(id).push(input);
+ }
+ const plan=Array.from(ids,member=>({member,lines:[],original:[]}));
+ for(const [id,inputs] of slots){
+  const entry=plan.find(e=>e.member===id);
+  let free=limit-inputs.filter(i=>i.readOnly).length;
+  if(entry&&free<0)invalid=true;
+  for(const input of inputs){
+   input.parentElement.hidden=!entry||(!input.readOnly&&free--<=0);
+   if(!entry)continue;
+   entry.original.push(input.defaultValue);
+   if(input.parentElement.hidden)continue;
+   entry.lines.push(input.value.trim());
+   check(input.value.trim(),names.get(id)||String(id));
+  }
+ }
+ const area=section.querySelector('textarea'),lines=[],raw=[];
+ area.value.split(/\r?\n/).forEach((value,i)=>{
+  const line=value.trim().replace(/^(?:\d+[.)]|[-*•])\s+/,'').trim();
+  if(!line)return;
+  lines.push(line);
+  if(check(line,String(i+1)))raw.push(value);
+ });
+ if(clean){area.value=raw.join('\n');return planComments(form)}
+ const needed=ids.size*limit;
+ let cursor=0;
+ for(const e of plan){
+  const n=Math.max(0,limit-e.lines.length);
+  e.lines.push(...lines.slice(cursor,cursor+n));
+  cursor+=n;
+ }
+ const diff=needed-keys.size;
+ const count=section.querySelector('[data-plan-count]');
+ count.textContent=`${keys.size} / ${needed} unique · ${diff<0?-diff+' extra':diff+' remaining'} · ${duplicates.length} duplicates`+
+  (duplicates.length?' at '+duplicates.join(', '):'')+(warnings.length?' · Similar wording at '+warnings.join(', '):'')+
+  (invalid?' · Check blank or long comments (2,200 max) and locked proofs.':'');
+ section.querySelector('[data-plan-preview]').innerHTML=plan.map(e=>`<div><strong>${escape(names.get(e.member)||'Member #'+e.member)}</strong>${e.lines.map(l=>'<p>'+escape(l)+'</p>').join('')}</div>`).join('');
+ return {plan,error:invalid||duplicates.length||diff||!needed?count.textContent:''};
+}
+app.addEventListener('click',event=>{
+ const button=event.target.closest('[data-clean-comments],[data-clear-comments]');
+ if(!button)return;
+ if(button.hasAttribute('data-clear-comments'))button.form.querySelector('[data-bulk-comments]').value='';
+ button.form.dataset.edited='true';
+ planComments(button.form,button.hasAttribute('data-clean-comments'));
+});
+
 function assignmentSummary(project){
  return '<div role="status" data-assignment-summary data-price="'+(project.pay_paise??250)+'"></div>';
 }
@@ -925,7 +1075,7 @@ function postTaskFields(project,assignments=[]){
   '<div class="task-field-pair"><label '+(state.user?.tabs&&!state.user.tabs.includes('Finance')?'hidden':'')+'>Pay per approval (₹)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" value="'+price+'" placeholder="Default '+salaryMoney((project.pay_paise??250)/100)+'"></label>'+
   input('Submissions per member','submissionLimit','type="number" min="'+minLimit+'" max="1000000" value="'+(task?.username_limit??task?.submission_limit??1)+'"'+(task&&!task.username_limit?' data-legacy':''))+'</div>'+
   commentLimitInput(task)+(task?'':'</div>')+
-  taskRecipients(project,assignments,counts)+assignmentSummary(project);
+  taskRecipients(project,assignments,counts)+assignmentSummary(project)+commentEditor(assignments);
 }
 function engagementTaskForm(project){
  return '<details class="engagement-create"><summary>Create post task</summary>'+form('engagementTask',postTaskFields(project),'Assign task')+'</details>';
@@ -1027,7 +1177,7 @@ function projectPostTasks(project){
    summary.category==='completed'&&projectOpen?'<button type="button" class="secondary" data-duplicate-task="'+task.id+'">Duplicate task</button>':''
   ].join('');
   return '<li class="platform-'+platformKey(task.portal)+'"><span class="task-platform-mark">'+socialLogo(task.portal)+'</span>'+
-   '<div><strong>'+escape(task.title)+' <span class="task-lifecycle">'+summary.label+'</span></strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+'</small><small>'+group.tasks.length+' members · '+(task.username_limit?task.submission_limit+' per member · Max '+task.comments_per_id+' per username · ':'')+summary.target+' submissions'+(state.user?.tabs&&!state.user.tabs.includes('Finance')?'':' · '+salaryMoney(rate/100)+' each · '+salaryMoney(estimate/100)+' est.')+'</small></div>'+
+   '<div><strong>'+escape(task.title)+' <span class="task-lifecycle">'+summary.label+'</span></strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+'</small><small>'+group.tasks.length+' members · '+(task.username_limit?task.submission_limit+' per member · Max '+task.comments_per_id+' per username · ':'')+summary.target+' submissions'+(state.user?.tabs&&!state.user.tabs.includes('Finance')?'':' · '+salaryMoney(rate/100)+' each · '+salaryMoney(estimate/100)+' est.')+'</small>'+(task.assigned_comments?commentTracking(group):'')+'</div>'+
    '<div class="task-assignment-info">'+summary.approved+' / '+summary.target+' approved · '+Math.round(100*summary.approved/summary.target)+'%<progress aria-label="Approved submissions" value="'+summary.approved+'" max="'+summary.target+'"></progress><small>'+summary.pending+' submitted · '+Math.max(0,summary.target-summary.approved-summary.pending-summary.corrections)+' '+(summary.available?'remaining':'unfilled')+(summary.corrections?' · '+summary.corrections+' corrections':'')+'</small></div>'+
    '<div class="post-task-actions">'+controls+review+(menu?'<details class="task-action-menu"><summary aria-label="More actions for '+escape(task.title)+'">⋯</summary><div>'+menu+'</div></details>':'')+'</div></li>';
  };
@@ -1068,7 +1218,7 @@ function openTaskEditor(id,extend=false){
  const fields=taskForm.elements;
  fields.portal.value=task.portal;
  fields.submissionMode.value=engagementMode(task);
- fields.portal.disabled=!!task.username_limit||fields.targetUrl.hasAttribute('data-has-proofs');
+ fields.portal.disabled=!!task.assigned_comments||!!task.username_limit||fields.targetUrl.hasAttribute('data-has-proofs');
  if(extend){
   fields.expiryMode.value='hours';
   changeExpiryMode(fields.expiryMode);
@@ -1836,6 +1986,7 @@ function captureDraft(form){
  queueDraft(projectId,rows.length===1&&!rows[0].link&&!rows[0].portal?[]:rows);
 }
 app.addEventListener('input',event=>{
+ if(event.target.closest('.comment-plan')){planComments(event.target.form);return}
  if(event.target.matches('[data-plan-platform]')){
   const limit=event.target.closest('.portal-setting').querySelector('[data-plan-limit]');
   limit.disabled=!event.target.checked;
@@ -2830,6 +2981,9 @@ app.addEventListener('submit',async event=>{
   data.platforms=fields.getAll('platforms');
   data.portalLimits=Object.fromEntries(Array.from(form.querySelectorAll('[data-limit]:enabled'),input=>[input.dataset.limit,input.value]));
  }
+ const distribution=planComments(form);
+ if(distribution?.error)return message(distribution.error);
+ if(distribution)data.commentPlan=distribution.plan;
  const isReview=action==='reviewEngagement'||action==='review';
  if(action==='review')data.previousLink=state.submissions.find(row=>row.id===Number(data.submission))?.link;
  const isProof=action==='submitEngagement'||action==='editEngagement';

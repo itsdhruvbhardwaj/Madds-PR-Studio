@@ -478,3 +478,22 @@ test('review labels and icons keep permissions and accessible names',()=>{
  assert.equal(ui.instructionButton({instructions:'  '}),'');
  assert.match(ui.instructionButton({id:44,title:'Reel',instructions:'Comment'}),/data-instructions="44"/);
 });
+
+test('Instagram distribution uses displayed member order and rejects repeats and extra lines',()=>{
+ const members=[{id:2,name:'A'},{id:3,name:'B'}];
+ const ui=view(['planComments','commentKey'],{state:{members},escape:String});
+ const area={value:'1. First\n2. Second\n• तीसरा ❤️\n FIRST\nFourth'};
+ const fields={'[data-plan-body]':{},'[data-assign-comments]':{checked:true},textarea:area,'[data-plan-count]':{},'[data-plan-preview]':{}};
+ const section={querySelector:key=>fields[key],querySelectorAll:()=>[]};
+ const form={elements:{portal:{value:'Instagram'},submissionLimit:{value:'1',hasAttribute:()=>false},commentsPerId:{value:'2'}},
+  querySelector:()=>section,querySelectorAll:()=>[{value:'3'},{value:'2'}]};
+ assert.match(ui.planComments(form).error,/1 duplicates/);
+ const result=ui.planComments(form,true);
+ assert.equal(result.error,'');
+ assert.equal(JSON.stringify(result.plan.map(e=>[e.member,...e.lines])),JSON.stringify([[3,'First','Second'],[2,'तीसरा ❤️','Fourth']]));
+ area.value+='\nExtra';
+ assert.match(ui.planComments(form).error,/1 extra/);
+ form.elements.portal.value='YouTube';
+ assert.equal(ui.planComments(form),undefined);
+ assert.equal(section.hidden,true);
+});

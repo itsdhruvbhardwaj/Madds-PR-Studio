@@ -9,6 +9,11 @@
 .madds-loader.on-light .madds-mark,.madds-loader.on-light .madds-bar{filter:invert(1)}
 .madds-mark{position:relative;width:var(--logo-w);aspect-ratio:var(--ratio)}
 .madds-mark::before,.madds-mark::after{content:"";position:absolute;inset:0;background:var(--logo) center/contain no-repeat}
+/* Reinforce translucent overlaps before applying the reveal mask and ghost opacity. */
+.madds-loader.on-light .madds-mark::before,
+.madds-loader.on-light .madds-mark::after{
+ filter:drop-shadow(0 0 0 white) drop-shadow(0 0 0 white) drop-shadow(0 0 0 white) drop-shadow(0 0 0 white)
+}
 .madds-mark::before{opacity:var(--ghost)}
 .madds-mark::after{-webkit-mask-image:linear-gradient(90deg,#000 0%,#000 40%,transparent 58%);mask-image:linear-gradient(90deg,#000 0%,#000 40%,transparent 58%);
  -webkit-mask-size:260% 100%;mask-size:260% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;animation:madds-reveal var(--cycle) var(--ease) infinite}
