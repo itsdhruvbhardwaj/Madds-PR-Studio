@@ -2184,9 +2184,71 @@ function payrollPeriod(rows){
 function claimFields(month,paise){
  return '<input type="hidden" name="expectedPaise" value="'+paise+'"><input type="hidden" name="month" value="'+escape(month)+'"><div class="pay-grid">'+select('Bank','bank',options(state.salaryBanks,x=>x,x=>x))+'<label hidden>Other bank name<input disabled name="otherBank" maxlength="100"></label>'+input('Account holder','holder','maxlength="120"')+input('Account number','accountNumber','inputmode="numeric" pattern="[0-9]{6,24}" maxlength="24"')+input('IFSC','ifsc','pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" maxlength="11"')+input('Branch','branch','maxlength="120"')+'</div>';
 }
+function reportFields(){
+ return '<label>Receipt image (optional)<input type="file" accept="image/png,image/jpeg,image/webp" data-receipt></label><small>Only include this member\'s transfer. Hide unrelated bank details.</small><label>Email message (optional)<textarea data-note maxlength="500" rows="2" placeholder="Amount and payment details are included automatically"></textarea></label>';
+}
+function reportButton(mode,label){
+ return '<button type="button" class="secondary" data-statement-mode="'+mode+'">'+label+'</button>';
+}
+function reportTools(r,c){
+ const delivery=c?.report?.delivery;
+ const repeat=['accepted','sending','unconfirmed'].includes(delivery);
+ const live=c?.status==='Paid'?'<details class="salary-report" data-claim="'+escape(c.id)+'"><summary>Statement &middot; '+(delivery==='accepted'?'Email accepted':delivery||'Not emailed')+'</summary>'+
+ (delivery?'':reportFields()+'<small>Saving or sending locks the receipt and message.</small>'+reportButton('save','Save without email'))+
+ reportButton(repeat?'resend':'send',repeat?'Resend email':delivery==='failed'?'Retry email':'Email member')+'</details>':'';
+ const test=state.user.owner?'<details class="salary-report" data-preview="'+r.member+'" data-period="'+r.month+'"><summary>Test statement</summary><small>Simulated payout only. Test email goes to '+escape(state.user.email)+'.</small>'+reportFields()+reportButton('preview','Preview PDF')+reportButton('test','Send test to me')+'</details>':'';
+ return live+test;
+}
+function reportSelection(root){
+ return {note:root.querySelector('[data-note]')?.value.trim(),file:root.querySelector('[data-receipt]')?.files[0]};
+}
+async function reportInput({note,file}){
+ if(!file)return {note};
+ if(file.size>10*1024*1024||!['image/jpeg','image/png','image/webp'].includes(file.type))throw Error('Choose a PNG, JPG or WebP under 10 MB.');
+ const image=await createImageBitmap(file);
+ try{
+  const canvas=document.createElement('canvas');
+  const scale=Math.min(1,1800/Math.max(image.width,image.height));
+  canvas.width=Math.max(1,Math.round(image.width*scale));
+  canvas.height=Math.max(1,Math.round(image.height*scale));
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='white';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(image,0,0,canvas.width,canvas.height);
+  const receipt=canvas.toDataURL('image/jpeg',.92);
+  if(receipt.length>2000000)throw Error('Crop the receipt and try again.');
+  return {note,receipt};
+ }finally{image.close();}
+}
+async function handleReport(button){
+ if(pending)return;
+ const mode=button.dataset.statementMode;
+ const root=button.closest('.salary-report');
+ const id=root.dataset.claim;
+ const claim=state.claims.find(c=>c.id===id);
+ if(['send','resend'].includes(mode)&&!confirm((mode==='resend'?'Check Resend logs first to avoid duplicate emails. Send again to ':'Email statement to ')+claim.name+' for '+salaryMoney(claim.amount)+'?'))return;
+ if(mode==='save'&&!confirm('Save this statement permanently to '+claim.name+'\'s salary history?'))return;
+ pending=true;
+ button.disabled=true;
+ try{
+  const input=mode==='download'?{}:await reportInput(reportSelection(root));
+  const result=await sendRequest('salary-report',{mode,id,member:root.dataset.preview,month:root.dataset.period,attempt:claim?.report?.attempt,...input});
+  if(result.pdf){
+   const link=document.createElement('a');
+   link.href=URL.createObjectURL(new Blob([Uint8Array.from(atob(result.pdf),c=>c.charCodeAt(0))],{type:'application/pdf'}));
+   link.download=mode==='preview'?'Madds-DRAFT.pdf':'Madds-Salary.pdf';
+   link.click();
+   setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+   return;
+  }
+  if(mode!=='test')await load();
+  message(({saved:'Statement saved.',accepted:mode==='test'?'Test email accepted for your inbox.':'Email accepted by Resend.',failed:'Email failed. Check Resend configuration and retry.',unconfirmed:'Delivery uncertain. Check Resend before resending.'})[result.delivery]);
+ }catch(error){message(error.message);}
+ finally{pending=false;button.disabled=false;}
+}
 function paymentDetail(c){
  if(!c)return '';
- return `<details><summary>Details</summary>Claimed ${displayDate(c.date)}${c.paidOn?`<br>Paid ${displayDate(c.paidOn)}<br>${escape(c.method)} &middot; ${escape(c.reference)}`:c.status==='Paid'?'<br>Historical payment, reference unavailable.':''}</details>`;
+ return `<details><summary>Details</summary>Claimed ${displayDate(c.date)}${c.paidOn?`<br>Paid ${displayDate(c.paidOn)}<br>${escape(c.method)} &middot; ${escape(c.reference)}`:c.status==='Paid'?'<br>Historical payment, reference unavailable.':''}</details>${c.status==='Paid'?'<span class="salary-report" data-claim="'+escape(c.id)+'">'+reportButton('download','Download PDF')+'</span>':''}`;
 }
 function adminSalary(){
  const {month,picker,closed}=payrollPeriod(state.payroll);
@@ -2211,9 +2273,9 @@ function adminSalary(){
   const pay=selectable?`<label><input type="checkbox" data-pay-id="${id}" data-paise="${Math.round(claim.amount*100)}" aria-label="Record payment for ${escape(r.name)}"> Paid externally</label>
    <input hidden disabled maxlength="80" placeholder="UTR / receipt no." aria-label="Reference for ${escape(r.name)}" data-pay-reference>
    ${claim.months.length>1?`<strong>Entire claim ${salaryMoney(claim.amount)} (${claim.months.map(displayDate).join(', ')})</strong>`:''}`:'';
-  return `<tr data-person="${escape(r.name+' '+(r.email||''))}" data-pay-status="${status}"><td>${i+1}</td><th scope="row">${escape(r.name)}${r.archived_at?' (archived)':''}<small>${escape(r.email||'')}</small></th><td>${r.approved}</td><td>${salaryMoney(r.paise/100)}</td><td>${badge(status)}</td><td>${pay}${action}</td></tr>`;
+  return `<tr data-person="${escape(r.name+' '+(r.email||''))}" data-pay-status="${status}"><td>${i+1}</td><th scope="row">${escape(r.name)}${r.archived_at?' (archived)':''}<small>${escape(r.email||'')}</small></th><td>${r.approved}</td><td>${salaryMoney(r.paise/100)}</td><td>${badge(status)}</td><td>${pay}${selectable?'<details hidden data-pay-extra class="salary-report"><summary>Receipt &amp; message</summary>'+reportFields()+'</details>':''}${action}${reportTools(r,claim)}</td></tr>`;
  }).join('');
- const settle=totals.pending?form('markSalaryPaid',`<div class="pay-tools"><label>Payment date<input type="date" name="date" required max="${state.today}" value="${state.today}"></label>${select('Method','method',options(['Bank transfer','UPI','Cash','Other'],x=>x,x=>x))}</div><small>Only select completed transfers. Each needs a unique reference. No money is sent.</small>`,'Mark selected paid'):'';
+ const settle=totals.pending?form('markSalaryPaid',`<div class="pay-tools"><label>Payment date<input type="date" name="date" required max="${state.today}" value="${state.today}"></label>${select('Method','method',options(['Bank transfer','UPI','Cash','Other'],x=>x,x=>x))}</div><small>Only select completed transfers. Each needs a unique reference. No money is sent.</small><label><input type="checkbox" name="emailStatements"> Email each selected member their statement after recording payment</label><small>Keep this tab open until processing finishes. Attached receipts are saved even when email is off.</small>`,'Mark selected paid'):'';
  return panel('Monthly payroll',filters+'<div class="pay-cards">'+cards+'</div><small>Totals cover the whole month. Claims open on the 4th IST. Target payout dates are the 5th through 7th.</small>')+
  panel('Members',`<div class="pay-tools"><button class="secondary" data-salary-sheet="${month}" ${totals.pending?'':'disabled'}>Pending payments (.xlsx)</button><button class="secondary" data-salary-sheet="">All claims (.xlsx)</button></div>
  <div class="table-scroll"><table class="workspace-table pay-table"><thead><tr><th>#</th><th>Member</th><th>Approved</th><th>Earned</th><th>Status</th><th>Action</th></tr></thead><tbody>${body}</tbody></table></div><p id="pay-empty" hidden>No matching earnings.</p>${settle}`);
@@ -2233,6 +2295,7 @@ function filterPayroll(){
 function togglePayment(box){
  const ref=box.closest('td').querySelector('[data-pay-reference]');
  ref.hidden=ref.disabled=!box.checked;
+ box.closest('td').querySelector('[data-pay-extra]').hidden=!box.checked;
  if(box.checked)ref.focus();
 }
 function salary(){
@@ -2676,6 +2739,7 @@ async function load() {
 document.addEventListener('click',async event=>{
  const target=event.target.closest('button');
  if (!target) return;
+ if(target.hasAttribute('data-statement-mode'))return handleReport(target);
  if(target.hasAttribute('data-instructions'))return openInstructions(target.dataset.instructions);
  if(target.hasAttribute('data-assignment-task')||target.hasAttribute('data-assignment-category')){
   listPages.posts=listPages.links=0;
@@ -2938,6 +3002,8 @@ app.addEventListener('submit',async event=>{
   delete data.submissionLimit;
  }
  if(['claimSalary','archivedClaim','salaryReminder','markSalaryPaid'].includes(action))salaryMonth=app.querySelector('[data-salary-month]').value;
+ const reports=[];
+ let reportSummary='';
  if(action==='markSalaryPaid'){
   const selected=[...app.querySelectorAll('[data-pay-id]:checked')];
   if(!selected.length)return message('Select paid claims first.');
@@ -2945,10 +3011,13 @@ app.addEventListener('submit',async event=>{
   for(const box of selected){
    const ref=box.closest('td').querySelector('[data-pay-reference]');
    if(!ref.value.trim()){ref.focus();return message('Enter a reference for each payment.');}
+   const extra=box.closest('td').querySelector('[data-pay-extra]');
+   const selection=reportSelection(extra);
+   if(data.emailStatements||selection.file||selection.note)reports.push({id:box.dataset.payId,selection});
    data.payments.push({id:box.dataset.payId,paise:Number(box.dataset.paise),reference:ref.value.trim(),date:data.date,method:data.method});
   }
   const total=data.payments.reduce((sum,item)=>sum+item.paise,0);
-  if(!confirm('Record '+selected.length+' completed payments totaling '+salaryMoney(total/100)+' via '+data.method+' on '+displayDate(data.date)+'? Confirm only after successful transfer.'))return;
+  if(!confirm('Record '+selected.length+' completed payments totaling '+salaryMoney(total/100)+' via '+data.method+' on '+displayDate(data.date)+'? '+(data.emailStatements?'Email statements to all selected members. ':'')+'Confirm only after successful transfer.'))return;
  }
  if(action==='archivedClaim'&&!confirm('Record a claim for this archived member using the supplied bank details?'))return;
  if(action==='claimSalary'&&data.reuse&&!confirm('Claim '+displayDate(data.month)+' using the account ending '+state.reuseBank.ending+'?'))return;
@@ -3038,6 +3107,20 @@ app.addEventListener('submit',async event=>{
   }
   if(action==='submitBatch'){await flushDraft();form.inert=true;}
   const result=await request(action,payload);
+  if(reports.length){
+   let completed=0;
+   const incomplete=[];
+   for(const [i,item] of reports.entries()){
+    if(i&&data.emailStatements)await new Promise(resolve=>setTimeout(resolve,550));
+    button.textContent='Processing statement '+(i+1)+' of '+reports.length;
+    try{
+     const reply=await sendRequest('salary-report',{mode:data.emailStatements?'send':'save',id:item.id,...await reportInput(item.selection)});
+     if(['accepted','saved'].includes(reply.delivery)){completed++;continue;}
+    }catch{ /* The transfer is already recorded. Continue with the next member. */ }
+    incomplete.push(state.claims.find(c=>c.id===item.id)?.name||item.id);
+   }
+   reportSummary=' '+completed+' of '+reports.length+(data.emailStatements?' emails accepted.':' statements saved.')+(completed<reports.length?' Check statements for '+incomplete.join(', ')+'.':'');
+  }
   if(['deleteProject','editEngagementTask','deleteEngagementTask'].includes(action))form.closest('dialog').close();
   if(action==='submitBatch'){try{localStorage.removeItem(draftKey(data.project));}catch{}}
 
@@ -3055,7 +3138,7 @@ app.addEventListener('submit',async event=>{
   }
   if(action==='restoreMember'){message(data.email?'Member restored. They can sign in again.':'Member restored. Link an email to enable access.');return;}
   if(action==='salaryReminder'){message('Salary reminder sent.');return;}
-  if(action==='markSalaryPaid'){message('Payment records saved.');return;}
+  if(action==='markSalaryPaid'){message('Payment records saved.'+reportSummary);return;}
   if(action==='archiveMember'){message('Member archived. Work and payment records are preserved.');return;}
   if(action==='memberAccess'){message(data.active?'Team access restored.':'Team access revoked.');return;}
   if(action==='changeTaskState'){message(data.to==='Active'?'Task resumed.':data.to==='Paused'?'Task paused. The deadline is unchanged.':'Task stopped.');return;}

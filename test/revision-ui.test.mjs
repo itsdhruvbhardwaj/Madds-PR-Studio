@@ -428,9 +428,14 @@ test('monthly salary separates claims from unpaid balances and retains historica
   {member:4,month:'2026-12',paise:200,status:null}];
  const ctx={state:{today:'2027-01-04',closedThrough:'2026-12',claims:[],payroll:rows},
   salaryMonth:'',salaryFilter:'',salaryQuery:'',escape:String,displayDate:String};
- const ui=view(['payrollTotals','payrollPeriod','paymentDetail'],ctx);
+ const ui=view(['payrollTotals','payrollPeriod','reportButton','reportFields','reportTools','paymentDetail'],ctx);
  assert.deepEqual({...ui.payrollTotals(rows)},{earned:750,claimed:550,unclaimed:200,paid:250,pending:300,outstanding:500});
  assert.equal(ui.payrollPeriod(rows).month,'2026-12');
+ ctx.state.user={owner:false};
+ assert.doesNotMatch(ui.reportTools(rows[0],{status:'Paid',id:'a'}),/Send test/);
+ ctx.state.user.owner=true;
+ assert.match(ui.reportTools(rows[0],{status:'Paid',id:'a'}),/Send test/);
+ assert.match(ui.paymentDetail({id:'a',status:'Paid'}),/Download PDF/);
  assert.match(ui.paymentDetail({status:'Paid',date:'2024-01-30'}),/reference unavailable/);
  assert.match(ui.paymentDetail({status:'Paid',date:'2024-01-30',paidOn:'2024-01-31',method:'UPI',reference:'UTR123'}),/UTR123/);
 });

@@ -2043,3 +2043,8 @@ html[data-theme=dark] .rail-bubble{
 .proof-text .scan-caution { color:#915000 }
 [data-theme=dark] .proof-text .scan-match { color:#78e6bb }
 [data-theme=dark] .proof-text .scan-caution { color:#ffd082 }
+
+.pay-table .salary-report[open]{width:min(19rem,70vw)}
+.salary-report label{display:grid;gap:.3rem;margin:.5rem 0}
+.salary-report :is(input,textarea){width:100%;min-width:0;max-width:100%}
+.salary-report button.secondary{font-size:.85rem;padding:.4rem .6rem;margin:.3rem .3rem .3rem 0}
