@@ -427,8 +427,8 @@ test('monthly salary separates claims from unpaid balances and retains historica
   {member:3,month:'2026-12',paise:300,status:'In progress',claim_id:'b'},
   {member:4,month:'2026-12',paise:200,status:null}];
  const ctx={state:{today:'2027-01-04',closedThrough:'2026-12',claims:[],payroll:rows},
-  salaryMonth:'',salaryFilter:'',salaryQuery:'',escape:String,displayDate:String};
- const ui=view(['payrollTotals','payrollPeriod','reportButton','reportFields','reportTools','paymentDetail'],ctx);
+  salaryMonth:'',salaryFilter:'',salaryQuery:'',escape:String,displayDate:String,salaryMoney:String};
+ const ui=view(['payrollTotals','payrollPeriod','reportButton','approvalOption','reportFields','statementDialog','reportTools','paymentDetail'],ctx);
  assert.deepEqual({...ui.payrollTotals(rows)},{earned:750,claimed:550,unclaimed:200,paid:250,pending:300,outstanding:500});
  assert.equal(ui.payrollPeriod(rows).month,'2026-12');
  ctx.state.user={owner:false};
@@ -436,7 +436,16 @@ test('monthly salary separates claims from unpaid balances and retains historica
  ctx.state.user.owner=true;
  assert.equal(ui.reportTools(rows[0],null),'');
  ctx.state.salaryReports=true;
- assert.match(ui.reportTools(rows[0],{status:'Paid',id:'a'}),/Send test/);
+ assert.doesNotMatch(ui.reportTools(rows[0],null),/Preview Excel|data-attach-excel/);
+ ctx.state.salaryExcel=true;
+ const paid={status:'Paid',id:'a',months:['2026-12'],amount:2.5};
+ assert.match(ui.reportTools(rows[0],paid),/Send test/);
+ const testDialog=ui.reportTools(rows[0],null);
+ assert.match(testDialog,/aria-haspopup="dialog".*Test statement.*<dialog.*Preview Excel.*data-attach-excel checked/);
+ assert.doesNotMatch(testDialog,/<details|Email member/);
+ assert.match(ui.statementDialog(rows[0],paid,'extra',''),/data-statement-open hidden.*<dialog.*data-pay-extra/);
+ ctx.state.user.owner=false;
+ assert.doesNotMatch(ui.reportTools(rows[0],paid),/Send test/);
  assert.match(ui.paymentDetail({id:'a',status:'Paid'}),/Download PDF/);
  assert.match(ui.paymentDetail({status:'Paid',date:'2024-01-30'}),/reference unavailable/);
  assert.match(ui.paymentDetail({status:'Paid',date:'2024-01-30',paidOn:'2024-01-31',method:'UPI',reference:'UTR123'}),/UTR123/);

@@ -2185,19 +2185,41 @@ function claimFields(month,paise){
  return '<input type="hidden" name="expectedPaise" value="'+paise+'"><input type="hidden" name="month" value="'+escape(month)+'"><div class="pay-grid">'+select('Bank','bank',options(state.salaryBanks,x=>x,x=>x))+'<label hidden>Other bank name<input disabled name="otherBank" maxlength="100"></label>'+input('Account holder','holder','maxlength="120"')+input('Account number','accountNumber','inputmode="numeric" pattern="[0-9]{6,24}" maxlength="24"')+input('IFSC','ifsc','pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" maxlength="11"')+input('Branch','branch','maxlength="120"')+'</div>';
 }
 function reportFields(){
- return '<label>Receipt image (optional)<input type="file" accept="image/png,image/jpeg,image/webp" data-receipt></label><small>Only include this member\'s transfer. Hide unrelated bank details.</small><label>Email message (optional)<textarea data-note maxlength="500" rows="2" placeholder="Amount and payment details are included automatically"></textarea></label>';
+ return '<label>Receipt image (optional)<input type="file" accept="image/png,image/jpeg,image/webp" data-receipt></label><small>Crop out unrelated bank details.</small><label>Email message (optional)<textarea data-note maxlength="500" rows="2" placeholder="Add a personal note"></textarea></label>';
 }
 function reportButton(mode,label){
- return '<button type="button" class="secondary" data-statement-mode="'+mode+'">'+label+'</button>';
+ return '<button type="button" class="'+(['send','resend','test'].includes(mode)?'statement-primary':'secondary')+'" data-statement-mode="'+mode+'">'+label+'</button>';
+}
+function approvalOption(){
+ if(!state.salaryExcel)return '';
+ return '<label class="approval-option"><input type="checkbox" data-attach-excel checked> Attach approval Excel sheet</label>';
+}
+function statementDialog(r,c,kind,content){
+ const test=kind==='test',extra=kind==='extra';
+ const title=test?'Test statement':extra?'Receipt &amp; message':'Salary statement';
+ const amount=salaryMoney(test?r.paise/100:c.amount);
+ const periods=(test?[r.month]:c.months).map(displayDate).join(', ');
+ const attributes=test?'data-preview="'+r.member+'" data-period="'+r.month+'"':extra?'data-pay-extra':'data-claim="'+escape(c.id)+'"';
+ const detail=test?'Only you will receive this test. No payment will be recorded.':extra?'These details will be included when you record the payment.':'Payment details are included automatically.';
+ return '<button type="button" class="secondary statement-open" aria-haspopup="dialog" data-statement-open '+(extra?'hidden':'')+'>'+title+'</button>'+
+  '<dialog class="member-dialog salary-report" aria-label="'+title+'" '+attributes+'>'+
+  '<div class="statement-heading"><strong>'+title+'</strong><button type="button" class="secondary" aria-label="Close" data-statement-close>&times;</button></div>'+
+  '<div class="statement-summary"><div><strong>'+escape(r.name)+'</strong><small>'+escape(periods)+'</small></div><strong>'+amount+'</strong></div>'+
+  '<p class="statement-recipient">'+(test?'Test inbox': 'Member email')+' &middot; <strong>'+escape(test?state.user.email:r.email)+'</strong><small>'+detail+'</small></p>'+
+  content+'<div role="status" class="statement-feedback"></div></dialog>';
 }
 function reportTools(r,c){
  if(!state.salaryReports)return '';
  const delivery=c?.report?.delivery;
  const repeat=['accepted','sending','unconfirmed'].includes(delivery);
- const live=c?.status==='Paid'?'<details class="salary-report" data-claim="'+escape(c.id)+'"><summary>Statement &middot; '+(delivery==='accepted'?'Email accepted':delivery||'Not emailed')+'</summary>'+
- (delivery?'':reportFields()+'<small>Saving or sending locks the receipt and message.</small>'+reportButton('save','Save without email'))+
- reportButton(repeat?'resend':'send',repeat?'Resend email':delivery==='failed'?'Retry email':'Email member')+'</details>':'';
- const test=state.user.owner?'<details class="salary-report" data-preview="'+r.member+'" data-period="'+r.month+'"><summary>Test statement</summary><small>Simulated payout only. Test email goes to '+escape(state.user.email)+'.</small>'+reportFields()+reportButton('preview','Preview PDF')+reportButton('test','Send test to me')+'</details>':'';
+ const live=c?.status==='Paid'?statementDialog(r,c,'live',
+  (delivery?'':reportFields()+'<small>Saving or sending locks the receipt and message.</small>')+
+  approvalOption()+'<div class="statement-actions">'+(delivery?'':reportButton('save','Save without email'))+
+  reportButton(repeat?'resend':'send',repeat?'Resend email':delivery==='failed'?'Retry email':'Email member')+'</div>')+
+  '<small>'+(delivery==='accepted'?'Email accepted':delivery||'Not emailed')+'</small>':'';
+ const test=state.user.owner?statementDialog(r,c,'test',
+  '<div class="statement-previews">'+reportButton('preview','Preview PDF')+(state.salaryExcel?reportButton('previewExcel','Preview Excel'):'')+'</div>'+
+  reportFields()+approvalOption()+'<div class="statement-actions">'+reportButton('test','Send test to me')+'</div>'):'';
  return live+test;
 }
 function reportSelection(root){
@@ -2225,6 +2247,8 @@ async function handleReport(button){
  if(pending)return;
  const mode=button.dataset.statementMode;
  const root=button.closest('.salary-report');
+ const feedback=root.querySelector('.statement-feedback');
+ const notify=text=>{if(feedback&&root.open)feedback.textContent=text;else message(text);};
  const id=root.dataset.claim;
  const claim=state.claims.find(c=>c.id===id);
  if(['send','resend'].includes(mode)&&!confirm((mode==='resend'?'Check Resend logs first to avoid duplicate emails. Send again to ':'Email statement to ')+claim.name+' for '+salaryMoney(claim.amount)+'?'))return;
@@ -2232,19 +2256,22 @@ async function handleReport(button){
  pending=true;
  button.disabled=true;
  try{
-  const input=mode==='download'?{}:await reportInput(reportSelection(root));
+  if(feedback)feedback.textContent='Working...';
+  const input=['download','previewExcel'].includes(mode)?{}:await reportInput(reportSelection(root));
+  input.attachExcel=root.querySelector('[data-attach-excel]')?.checked;
   const result=await sendRequest('salary-report',{mode,id,member:root.dataset.preview,month:root.dataset.period,attempt:claim?.report?.attempt,...input});
-  if(result.pdf){
+  if(result.pdf||result.xlsx){
    const link=document.createElement('a');
-   link.href=URL.createObjectURL(new Blob([Uint8Array.from(atob(result.pdf),c=>c.charCodeAt(0))],{type:'application/pdf'}));
-   link.download=mode==='preview'?'Madds-DRAFT.pdf':'Madds-Salary.pdf';
+   link.href=URL.createObjectURL(new Blob([Uint8Array.from(atob(result.pdf||result.xlsx),c=>c.charCodeAt(0))],{type:result.xlsx?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'application/pdf'}));
+   link.download=result.xlsx?'Madds-Approvals-DRAFT.xlsx':mode==='preview'?'Madds-DRAFT.pdf':'Madds-Salary.pdf';
    link.click();
+   if(feedback)feedback.textContent='Download started.';
    setTimeout(()=>URL.revokeObjectURL(link.href),60000);
    return;
   }
-  if(mode!=='test')await load();
-  message(({saved:'Statement saved.',accepted:mode==='test'?'Test email accepted for your inbox.':'Email accepted by Resend.',failed:'Email failed. Check Resend configuration and retry.',unconfirmed:'Delivery uncertain. Check Resend before resending.'})[result.delivery]);
- }catch(error){message(error.message);}
+  if(mode!=='test'){root.close();await load();}
+  notify(({saved:'Statement saved.',accepted:mode==='test'?'Test email accepted for your inbox.':'Email accepted by Resend.',failed:'Email failed. Check Resend configuration and retry.',unconfirmed:'Delivery uncertain. Check Resend before resending.'})[result.delivery]);
+ }catch(error){notify(error.message);}
  finally{pending=false;button.disabled=false;}
 }
 function paymentDetail(c){
@@ -2274,9 +2301,9 @@ function adminSalary(){
   const pay=selectable?`<label><input type="checkbox" data-pay-id="${id}" data-paise="${Math.round(claim.amount*100)}" aria-label="Record payment for ${escape(r.name)}"> Paid externally</label>
    <input hidden disabled maxlength="80" placeholder="UTR / receipt no." aria-label="Reference for ${escape(r.name)}" data-pay-reference>
    ${claim.months.length>1?`<strong>Entire claim ${salaryMoney(claim.amount)} (${claim.months.map(displayDate).join(', ')})</strong>`:''}`:'';
-  return `<tr data-person="${escape(r.name+' '+(r.email||''))}" data-pay-status="${status}"><td>${i+1}</td><th scope="row">${escape(r.name)}${r.archived_at?' (archived)':''}<small>${escape(r.email||'')}</small></th><td>${r.approved}</td><td>${salaryMoney(r.paise/100)}</td><td>${badge(status)}</td><td>${pay}${state.salaryReports&&selectable?'<details hidden data-pay-extra class="salary-report"><summary>Receipt &amp; message</summary>'+reportFields()+'</details>':''}${action}${reportTools(r,claim)}</td></tr>`;
+  return `<tr data-person="${escape(r.name+' '+(r.email||''))}" data-pay-status="${status}"><td>${i+1}</td><th scope="row">${escape(r.name)}${r.archived_at?' (archived)':''}<small>${escape(r.email||'')}</small></th><td>${r.approved}</td><td>${salaryMoney(r.paise/100)}</td><td>${badge(status)}</td><td>${pay}${state.salaryReports&&selectable?statementDialog(r,claim,'extra',reportFields()+'<div class="statement-actions"><button type="button" data-statement-close>Done</button></div>'):''}${action}${reportTools(r,claim)}</td></tr>`;
  }).join('');
- const settle=totals.pending?form('markSalaryPaid',`<div class="pay-tools"><label>Payment date<input type="date" name="date" required max="${state.today}" value="${state.today}"></label>${select('Method','method',options(['Bank transfer','UPI','Cash','Other'],x=>x,x=>x))}</div><small>Only select completed transfers. Each needs a unique reference. No money is sent.</small>${state.salaryReports?'<label><input type="checkbox" name="emailStatements"> Email each selected member their statement after recording payment</label><small>Keep this tab open until processing finishes. Attached receipts are saved even when email is off.</small>':''}`,'Mark selected paid'):'';
+ const settle=totals.pending?form('markSalaryPaid',`<div class="pay-tools"><label>Payment date<input type="date" name="date" required max="${state.today}" value="${state.today}"></label>${select('Method','method',options(['Bank transfer','UPI','Cash','Other'],x=>x,x=>x))}</div><small>Only select completed transfers. Each needs a unique reference. No money is sent.</small>${state.salaryReports?'<label><input type="checkbox" name="emailStatements"> Email each selected member their statement after recording payment</label>'+approvalOption()+'<small>Keep this tab open until processing finishes. Attached receipts are saved even when email is off.</small>':''}`,'Mark selected paid'):'';
  return panel('Monthly payroll',filters+'<div class="pay-cards">'+cards+'</div><small>Totals cover the whole month. Claims open on the 4th IST. Target payout dates are the 5th through 7th.</small>')+
  panel('Members',`<div class="pay-tools"><button class="secondary" data-salary-sheet="${month}" ${totals.pending?'':'disabled'}>Pending payments (.xlsx)</button><button class="secondary" data-salary-sheet="">All claims (.xlsx)</button></div>
  <div class="table-scroll"><table class="workspace-table pay-table"><thead><tr><th>#</th><th>Member</th><th>Approved</th><th>Earned</th><th>Status</th><th>Action</th></tr></thead><tbody>${body}</tbody></table></div><p id="pay-empty" hidden>No matching earnings.</p>${settle}`);
@@ -2297,7 +2324,7 @@ function togglePayment(box){
  const ref=box.closest('td').querySelector('[data-pay-reference]');
  ref.hidden=ref.disabled=!box.checked;
  const extra=box.closest('td').querySelector('[data-pay-extra]');
- if(extra)extra.hidden=!box.checked;
+ if(extra)extra.previousElementSibling.hidden=!box.checked;
  if(box.checked)ref.focus();
 }
 function salary(){
@@ -2741,6 +2768,13 @@ async function load() {
 document.addEventListener('click',async event=>{
  const target=event.target.closest('button');
  if (!target) return;
+ if(target.hasAttribute('data-statement-open')){
+  const dialog=target.nextElementSibling;
+  dialog.querySelector('[role=status]').textContent='';
+  dialog.showModal();
+  return;
+ }
+ if(target.hasAttribute('data-statement-close'))return target.closest('dialog').close();
  if(target.hasAttribute('data-statement-mode'))return handleReport(target);
  if(target.hasAttribute('data-instructions'))return openInstructions(target.dataset.instructions);
  if(target.hasAttribute('data-assignment-task')||target.hasAttribute('data-assignment-category')){
@@ -3004,6 +3038,7 @@ app.addEventListener('submit',async event=>{
   delete data.submissionLimit;
  }
  if(['claimSalary','archivedClaim','salaryReminder','markSalaryPaid'].includes(action))salaryMonth=app.querySelector('[data-salary-month]').value;
+ const attachExcel=form.querySelector('[data-attach-excel]')?.checked;
  const reports=[];
  let reportSummary='';
  if(action==='markSalaryPaid'){
@@ -3116,9 +3151,12 @@ app.addEventListener('submit',async event=>{
     if(i&&data.emailStatements)await new Promise(resolve=>setTimeout(resolve,550));
     button.textContent='Processing statement '+(i+1)+' of '+reports.length;
     try{
-     const reply=await sendRequest('salary-report',{mode:data.emailStatements?'send':'save',id:item.id,...await reportInput(item.selection)});
+     const reply=await sendRequest('salary-report',{mode:data.emailStatements?'send':'save',id:item.id,attachExcel,...await reportInput(item.selection)});
      if(['accepted','saved'].includes(reply.delivery)){completed++;continue;}
-    }catch{ /* The transfer is already recorded. Continue with the next member. */ }
+    }catch(error){
+     incomplete.push((state.claims.find(c=>c.id===item.id)?.name||item.id)+' ('+error.message+')');
+     continue;
+    }
     incomplete.push(state.claims.find(c=>c.id===item.id)?.name||item.id);
    }
    reportSummary=' '+completed+' of '+reports.length+(data.emailStatements?' emails accepted.':' statements saved.')+(completed<reports.length?' Check statements for '+incomplete.join(', ')+'.':'');

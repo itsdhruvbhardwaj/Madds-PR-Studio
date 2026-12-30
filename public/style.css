@@ -2044,7 +2044,31 @@ html[data-theme=dark] .rail-bubble{
 [data-theme=dark] .proof-text .scan-match { color:#78e6bb }
 [data-theme=dark] .proof-text .scan-caution { color:#ffd082 }
 
-.pay-table .salary-report[open]{width:min(19rem,70vw)}
+.pay-table button.statement-open{font-size:.85rem;min-height:2.25rem;padding:.38rem .75rem;margin:.2rem .35rem .2rem 0}
+dialog.salary-report{
+ width:min(29rem,calc(100vw - 1.5rem));max-height:90dvh;box-sizing:border-box;
+ background:var(--theme-panel);color:var(--theme-text);border-color:var(--theme-border);
+ text-align:left;font-size:.93rem;line-height:1.4;white-space:normal;overflow-wrap:anywhere;
+ box-shadow:0 20px 75px #060c2438;overscroll-behavior:contain
+}
+dialog.salary-report::backdrop{background:#05091699;backdrop-filter:blur(4px)}
+.salary-report :is(.statement-heading,.statement-summary,.statement-actions,.statement-previews){display:flex;align-items:center;gap:.65rem;justify-content:space-between}
+.salary-report .statement-heading{font-size:1.2rem;margin-bottom:.8rem}
+.salary-report .statement-heading button.secondary{font-size:1.3rem;line-height:1;min-height:2rem;width:2rem;padding:0;margin:0}
+.salary-report .statement-summary{padding:.8rem 1rem;background:var(--theme-selection);border-radius:.75rem}
+.salary-report .statement-summary>strong{color:var(--theme-link);font-size:1.2rem;white-space:nowrap}
+.salary-report .statement-recipient{margin:.65rem 0;font-size:.85rem}
+.salary-report small{font-size:.8rem;color:var(--theme-muted);margin:.15rem 0}
+.salary-report .statement-previews{padding-bottom:.8rem;border-bottom:1px solid var(--theme-border)}
+.salary-report :is(.statement-actions,.statement-previews) button{flex:1;min-width:0;margin:0;min-height:2.5rem;white-space:normal}
+.salary-report .statement-actions{margin-top:.85rem;flex-wrap:wrap}
+.salary-report .statement-feedback:not(:empty){padding-top:.65rem;color:var(--theme-link);font-size:.87rem}
+.salary-report input[type=file]::file-selector-button{background:var(--theme-selection);color:var(--theme-link);border:0;border-radius:.4rem;padding:.4rem .6rem;margin-right:.55rem;cursor:pointer}
+.salary-report textarea{resize:vertical}
+@media(max-width:420px){.salary-report .statement-actions{flex-direction:column;align-items:stretch}}
 .salary-report label{display:grid;gap:.3rem;margin:.5rem 0}
 .salary-report :is(input,textarea){width:100%;min-width:0;max-width:100%}
 .salary-report button.secondary{font-size:.85rem;padding:.4rem .6rem;margin:.3rem .3rem .3rem 0}
+
+.salary-report label.approval-option{display:flex;align-items:center;gap:.4rem}
+.salary-report .approval-option input[type=checkbox]{width:1rem;flex:none}
