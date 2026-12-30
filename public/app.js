@@ -2191,6 +2191,7 @@ function reportButton(mode,label){
  return '<button type="button" class="secondary" data-statement-mode="'+mode+'">'+label+'</button>';
 }
 function reportTools(r,c){
+ if(!state.salaryReports)return '';
  const delivery=c?.report?.delivery;
  const repeat=['accepted','sending','unconfirmed'].includes(delivery);
  const live=c?.status==='Paid'?'<details class="salary-report" data-claim="'+escape(c.id)+'"><summary>Statement &middot; '+(delivery==='accepted'?'Email accepted':delivery||'Not emailed')+'</summary>'+
@@ -2248,7 +2249,7 @@ async function handleReport(button){
 }
 function paymentDetail(c){
  if(!c)return '';
- return `<details><summary>Details</summary>Claimed ${displayDate(c.date)}${c.paidOn?`<br>Paid ${displayDate(c.paidOn)}<br>${escape(c.method)} &middot; ${escape(c.reference)}`:c.status==='Paid'?'<br>Historical payment, reference unavailable.':''}</details>${c.status==='Paid'?'<span class="salary-report" data-claim="'+escape(c.id)+'">'+reportButton('download','Download PDF')+'</span>':''}`;
+ return `<details><summary>Details</summary>Claimed ${displayDate(c.date)}${c.paidOn?`<br>Paid ${displayDate(c.paidOn)}<br>${escape(c.method)} &middot; ${escape(c.reference)}`:c.status==='Paid'?'<br>Historical payment, reference unavailable.':''}</details>${state.salaryReports&&c.status==='Paid'?'<span class="salary-report" data-claim="'+escape(c.id)+'">'+reportButton('download','Download PDF')+'</span>':''}`;
 }
 function adminSalary(){
  const {month,picker,closed}=payrollPeriod(state.payroll);
@@ -2273,9 +2274,9 @@ function adminSalary(){
   const pay=selectable?`<label><input type="checkbox" data-pay-id="${id}" data-paise="${Math.round(claim.amount*100)}" aria-label="Record payment for ${escape(r.name)}"> Paid externally</label>
    <input hidden disabled maxlength="80" placeholder="UTR / receipt no." aria-label="Reference for ${escape(r.name)}" data-pay-reference>
    ${claim.months.length>1?`<strong>Entire claim ${salaryMoney(claim.amount)} (${claim.months.map(displayDate).join(', ')})</strong>`:''}`:'';
-  return `<tr data-person="${escape(r.name+' '+(r.email||''))}" data-pay-status="${status}"><td>${i+1}</td><th scope="row">${escape(r.name)}${r.archived_at?' (archived)':''}<small>${escape(r.email||'')}</small></th><td>${r.approved}</td><td>${salaryMoney(r.paise/100)}</td><td>${badge(status)}</td><td>${pay}${selectable?'<details hidden data-pay-extra class="salary-report"><summary>Receipt &amp; message</summary>'+reportFields()+'</details>':''}${action}${reportTools(r,claim)}</td></tr>`;
+  return `<tr data-person="${escape(r.name+' '+(r.email||''))}" data-pay-status="${status}"><td>${i+1}</td><th scope="row">${escape(r.name)}${r.archived_at?' (archived)':''}<small>${escape(r.email||'')}</small></th><td>${r.approved}</td><td>${salaryMoney(r.paise/100)}</td><td>${badge(status)}</td><td>${pay}${state.salaryReports&&selectable?'<details hidden data-pay-extra class="salary-report"><summary>Receipt &amp; message</summary>'+reportFields()+'</details>':''}${action}${reportTools(r,claim)}</td></tr>`;
  }).join('');
- const settle=totals.pending?form('markSalaryPaid',`<div class="pay-tools"><label>Payment date<input type="date" name="date" required max="${state.today}" value="${state.today}"></label>${select('Method','method',options(['Bank transfer','UPI','Cash','Other'],x=>x,x=>x))}</div><small>Only select completed transfers. Each needs a unique reference. No money is sent.</small><label><input type="checkbox" name="emailStatements"> Email each selected member their statement after recording payment</label><small>Keep this tab open until processing finishes. Attached receipts are saved even when email is off.</small>`,'Mark selected paid'):'';
+ const settle=totals.pending?form('markSalaryPaid',`<div class="pay-tools"><label>Payment date<input type="date" name="date" required max="${state.today}" value="${state.today}"></label>${select('Method','method',options(['Bank transfer','UPI','Cash','Other'],x=>x,x=>x))}</div><small>Only select completed transfers. Each needs a unique reference. No money is sent.</small>${state.salaryReports?'<label><input type="checkbox" name="emailStatements"> Email each selected member their statement after recording payment</label><small>Keep this tab open until processing finishes. Attached receipts are saved even when email is off.</small>':''}`,'Mark selected paid'):'';
  return panel('Monthly payroll',filters+'<div class="pay-cards">'+cards+'</div><small>Totals cover the whole month. Claims open on the 4th IST. Target payout dates are the 5th through 7th.</small>')+
  panel('Members',`<div class="pay-tools"><button class="secondary" data-salary-sheet="${month}" ${totals.pending?'':'disabled'}>Pending payments (.xlsx)</button><button class="secondary" data-salary-sheet="">All claims (.xlsx)</button></div>
  <div class="table-scroll"><table class="workspace-table pay-table"><thead><tr><th>#</th><th>Member</th><th>Approved</th><th>Earned</th><th>Status</th><th>Action</th></tr></thead><tbody>${body}</tbody></table></div><p id="pay-empty" hidden>No matching earnings.</p>${settle}`);
@@ -2295,7 +2296,8 @@ function filterPayroll(){
 function togglePayment(box){
  const ref=box.closest('td').querySelector('[data-pay-reference]');
  ref.hidden=ref.disabled=!box.checked;
- box.closest('td').querySelector('[data-pay-extra]').hidden=!box.checked;
+ const extra=box.closest('td').querySelector('[data-pay-extra]');
+ if(extra)extra.hidden=!box.checked;
  if(box.checked)ref.focus();
 }
 function salary(){
@@ -3012,7 +3014,7 @@ app.addEventListener('submit',async event=>{
    const ref=box.closest('td').querySelector('[data-pay-reference]');
    if(!ref.value.trim()){ref.focus();return message('Enter a reference for each payment.');}
    const extra=box.closest('td').querySelector('[data-pay-extra]');
-   const selection=reportSelection(extra);
+   const selection=extra?reportSelection(extra):{};
    if(data.emailStatements||selection.file||selection.note)reports.push({id:box.dataset.payId,selection});
    data.payments.push({id:box.dataset.payId,paise:Number(box.dataset.paise),reference:ref.value.trim(),date:data.date,method:data.method});
   }

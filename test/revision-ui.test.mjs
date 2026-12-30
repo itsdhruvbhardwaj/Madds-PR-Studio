@@ -434,6 +434,8 @@ test('monthly salary separates claims from unpaid balances and retains historica
  ctx.state.user={owner:false};
  assert.doesNotMatch(ui.reportTools(rows[0],{status:'Paid',id:'a'}),/Send test/);
  ctx.state.user.owner=true;
+ assert.equal(ui.reportTools(rows[0],null),'');
+ ctx.state.salaryReports=true;
  assert.match(ui.reportTools(rows[0],{status:'Paid',id:'a'}),/Send test/);
  assert.match(ui.paymentDetail({id:'a',status:'Paid'}),/Download PDF/);
  assert.match(ui.paymentDetail({status:'Paid',date:'2024-01-30'}),/reference unavailable/);
