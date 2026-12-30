@@ -497,3 +497,20 @@ test('Instagram distribution uses displayed member order and rejects repeats and
  assert.equal(ui.planComments(form),undefined);
  assert.equal(section.hidden,true);
 });
+
+test('assigned comment cards collapse only completed uploads and retain copy controls',()=>{
+ const ui=view(['memberComments','copyableComment','commentSlots','extractedComment'],{
+  state:{user:{role:'admin'}},escape:String,engagementEntry:()=>'<form></form>'
+ });
+ const statuses=['Submitted','Approved','Changes requested','Rejected','Pending'];
+ const task={id:2,assigned_comments:JSON.stringify(statuses)};
+ const proofs=statuses.slice(0,4).map(status=>({task:2,status,assigned_comment:status}));
+ const html=ui.memberComments(task,proofs,true);
+ assert.deepEqual(Array.from(html.matchAll(/<details class="comment-slot" (open)?>/g),m=>!!m[1]),[false,false,true,true,true]);
+ assert.equal(html.match(/data-copy-comment/g).length,5);
+ assert.equal(html.match(/<form>/g).length,2);
+ const proof={assigned_comment:'Great!',comment_text:'Great',status:'Submitted'};
+ assert.match(ui.extractedComment({...proof,ai_scan:'comment_matched'}),/Comment matched/);
+ assert.match(ui.extractedComment({...proof,ai_scan:'comment_unverified'}),/Username unverified/);
+ assert.match(ui.extractedComment({...proof,comment_text:null,ai_scan:'unavailable'}),/Manual verification required/);
+});

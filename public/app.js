@@ -152,11 +152,15 @@ function showSubmissionResult({proof,count=1,error}={}){
  dialog.setAttribute('aria-describedby','submission-result-description');
  const title=error?'Submission issue':count>1?count+' links submitted successfully':'Task submitted successfully';
  const details=proof?[proof.title,proof.username].filter(Boolean).join(' · '):'';
+ const assignedNote=proof?.assigned_comment&&proof.ai_scan?
+  (proof.ai_scan==='comment_matched'?'Comment matched. Pending admin review.':
+   proof.ai_scan==='comment_unverified'?'Comment matched. An admin will check the username.':
+   'An admin will verify your assigned comment and username manually.'):'';
  const icon=error?'M28 16v15 M28 39v.2':'m16 28 8 8 16-16';
  dialog.innerHTML='<svg aria-hidden="true" width="56" height="56" viewBox="0 0 56 56"><circle cx="28" cy="28" r="28" fill="currentColor" opacity=".14"/><path d="'+icon+'" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>'+
   '<h2 id="submission-result-title">'+title+'</h2>'+
   '<div id="submission-result-description">'+(details?'<strong>'+escape(details)+'</strong>':'')+
-  '<p>'+(error?escape(error):proof?.ai_scan&&proof.ai_scan!=='matched'?'Username unverified. An admin will check your screenshot.':'Pending admin review. You can track the status in Submission history.')+'</p></div>'+
+  '<p>'+(error?escape(error):assignedNote||(proof?.ai_scan&&proof.ai_scan!=='matched'?'Username unverified. An admin will check your screenshot.':'Pending admin review. You can track the status in Submission history.'))+'</p></div>'+
   '<button type="button" autofocus>'+(error?'Got it':'Done')+'</button>';
  dialog.querySelector('button').onclick=()=>dialog.close();
  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
@@ -448,7 +452,10 @@ function extractedComment(proof){
  const note=state.user.role==='admin'&&labels[proof.ai_scan]&&proof.status==='Submitted'
   ?'<div class="scan-note">'+labels[proof.ai_scan]+'. Check the screenshot before approving.</div>':'';
  const expected=proof.assigned_comment;
- const comparison=expected&&proof.comment_text?(commentKey(expected)===commentKey(proof.comment_text)?'Matched':'Mismatch · Check proof'):'';
+ const comparison=proof.ai_scan==='comment_matched'?'<span class="scan-match">✓ Comment matched</span>':
+  proof.ai_scan==='comment_unverified'?'<span class="scan-caution">Comment matched · Username unverified</span>':
+  expected&&proof.comment_text?(commentKey(expected)===commentKey(proof.comment_text)?'Matched':'Mismatch · Check proof'):
+  expected&&proof.ai_scan?'<span class="scan-caution">Manual verification required</span>':'';
  const assigned=expected?'<div class="proof-text"><strong>Assigned comment</strong><span>'+escape(expected)+'</span><small>'+comparison+'</small></div>':'';
  return assigned+note+(proof.comment_text?'<div class="proof-text"><strong>'+(proof.ai_scan?'AI transcription':'Comment from screenshot')+'</strong><span>'+escape(proof.comment_text)+'</span></div>':'');
 }
@@ -480,9 +487,10 @@ function memberComments(task,proofs,canSubmit){
  const slots=commentSlots(task,proofs);
  const rows=slots.map(({line,status},i)=>{
   const available=canSubmit&&['Pending','Rejected'].includes(status);
-  return `<div class="comment-slot"><strong>Comment ${i+1} · ${escape(status)}</strong>
+  const collapsed=status==='Submitted'||status==='Approved';
+  return `<details class="comment-slot" ${collapsed?'':'open'}><summary><strong>Comment ${i+1} · ${escape(status)}</strong></summary>
    ${copyableComment(line)}
-   ${available?`<details class="proof-entry"><summary><span>Submit proof</span><span>Close form</span></summary>${engagementEntry(task,null,line)}</details>`:''}</div>`;
+   ${available?`<details class="proof-entry"><summary><span>Submit proof</span><span>Close form</span></summary>${engagementEntry(task,null,line)}</details>`:''}</details>`;
  }).join('');
  return `<section class="proof-submit"><h4>Your assigned comments (${slots.length})</h4>${rows}</section>`;
 }
@@ -541,7 +549,7 @@ function engagementEntry(task,prior=null,assigned=''){
  if(mode!=='link_only')fields+='<label class="comment-image">Screenshot proof<span class="proof-upload">'+proofIcon('upload')+
   '<span><strong>Upload screenshot</strong><small>PNG, JPG, WebP or supported HEIC &middot; Max 15 MB</small></span>'+
   '<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" '+(keepImage?'':'required data-new-proof')+'></span></label>'+
-  '<small class="proof-note">'+proofIcon('info')+(keepImage?'Leave blank to keep the current proof with the same account.':'Show your username and full comment. '+(task.portal==='Instagram'?'An admin will review the screenshot if the username cannot be verified.':'An admin will check the screenshot.'))+'</small>';
+  '<small class="proof-note">'+proofIcon('info')+(keepImage?'Leave blank to keep the current proof with the same account.':assigned?'Show the full assigned comment and your Instagram username.':'Show your username and full comment. '+(task.portal==='Instagram'?'An admin will review the screenshot if the username cannot be verified.':'An admin will check the screenshot.'))+'</small>';
  if(assigned)fields='<input type="hidden" name="assignedComment" value="'+escape(assigned)+'">'+fields;
  if(prior?.assigned_comment)fields='<div class="comment-slot">'+copyableComment(prior.assigned_comment)+'</div>'+fields;
  const id=prior?'name="submission" value="'+prior.id+'"':'name="task" value="'+task.id+'"';

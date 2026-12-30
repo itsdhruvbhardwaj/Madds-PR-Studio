@@ -2035,3 +2035,11 @@ html[data-theme=dark] .rail-bubble{
 .slot-list p { margin:.2rem 0; white-space:pre-wrap }
 .comment-plan summary,.comment-tracker summary { cursor:pointer; font-weight:600; padding-block:.35rem }
 .comment-plan textarea { width:100%; resize:vertical }
+.proof-card details.comment-slot>summary { cursor:pointer; color:inherit; list-style:none; display:flex; align-items:center; justify-content:space-between; min-height:1.6rem }
+.comment-slot>summary::-webkit-details-marker { display:none }
+.comment-slot>summary::after { content:''; width:.5rem; height:.5rem; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg); margin-right:.3rem }
+.comment-slot[open]>summary::after { transform:rotate(225deg) }
+.proof-text .scan-match { color:#06734d }
+.proof-text .scan-caution { color:#915000 }
+[data-theme=dark] .proof-text .scan-match { color:#78e6bb }
+[data-theme=dark] .proof-text .scan-caution { color:#ffd082 }
