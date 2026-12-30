@@ -547,8 +547,8 @@ function engagementEntry(task,prior=null,assigned=''){
  if(mode!=='screenshot')fields+=input('Comment link','link','type="url" maxlength="1800" placeholder="https://" value="'+escape(prior?.link||prior?.evidence||'')+'"');
  const keepImage=prior&&['both','screenshot'].includes(prior.format)&&prior.status!=='Rejected';
  if(mode!=='link_only')fields+='<label class="comment-image">Screenshot proof<span class="proof-upload">'+proofIcon('upload')+
-  '<span><strong>Upload screenshot</strong><small>PNG, JPG, WebP or supported HEIC &middot; Max 15 MB</small></span>'+
-  '<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif" '+(keepImage?'':'required data-new-proof')+'></span></label>'+
+  '<span><strong>Upload screenshot</strong><small>PNG, JPG, WebP or supported HEIC &middot; Max 15 MB · 40 MP</small></span>'+
+  '<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,.jpg,.jpeg,.png,.webp" '+(keepImage?'':'required data-new-proof')+'></span></label>'+
   '<small class="proof-note">'+proofIcon('info')+(keepImage?'Leave blank to keep the current proof with the same account.':assigned?'Show the full assigned comment and your Instagram username.':'Show your username and full comment. '+(task.portal==='Instagram'?'An admin will review the screenshot if the username cannot be verified.':'An admin will check the screenshot.'))+'</small>';
  if(assigned)fields='<input type="hidden" name="assignedComment" value="'+escape(assigned)+'">'+fields;
  if(prior?.assigned_comment)fields='<div class="comment-slot">'+copyableComment(prior.assigned_comment)+'</div>'+fields;
@@ -3014,17 +3014,23 @@ app.addEventListener('submit',async event=>{
      try{
       const image=new Image();
       image.src=url;
-      await image.decode();
-      if(image.naturalWidth*image.naturalHeight>16000000)throw new Error();
+      try{await image.decode()}catch{throw new Error('This device cannot open this HEIC image. Export it as PNG or JPG.')}
+      const w=image.naturalWidth,h=image.naturalHeight;
+      if(w*h>40000000)throw new Error('Screenshot exceeds 40 megapixels. Crop to the username and full comment.');
+      const scale=Math.min(1,Math.sqrt(4200000/(w*h)),6400/Math.max(w,h));
+      if(scale<1&&Math.min(w,h)*scale<480)throw new Error('Crop this long screenshot around the username and full comment.');
       const canvas=document.createElement('canvas');
-      canvas.width=image.naturalWidth;
-      canvas.height=image.naturalHeight;
-      canvas.getContext('2d').drawImage(image,0,0);
+      canvas.width=Math.floor(w*scale);
+      canvas.height=Math.floor(h*scale);
+      const context=canvas.getContext('2d');
+      if(!context)throw new Error('Cannot open this image. Try a cropped PNG or JPG.');
+      context.imageSmoothingQuality='high';
+      context.drawImage(image,0,0,canvas.width,canvas.height);
       const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
-      if(!png||png.size>15*1024*1024)throw new Error();
+      canvas.width=canvas.height=0;
+      if(!png||png.size>15*1024*1024)throw new Error('Could not convert this HEIC to a PNG under 15 MB. Crop the image and retry.');
       fields.set('screenshotFile',png,'proof.png');
-     }catch{throw new Error('Cannot convert this HEIC image. Choose a PNG or JPG under 15 MB.');}
-     finally{URL.revokeObjectURL(url);}
+     }finally{URL.revokeObjectURL(url);}
     }
     payload=fields;
    }
