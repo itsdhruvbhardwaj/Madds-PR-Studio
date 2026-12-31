@@ -567,3 +567,15 @@ test('proof retry keeps assignment fields and only converts once on a decoder to
  await assert.rejects(ctx.submitScreenshot('editEngagement',fields,{}));
  assert.deepEqual(calls.slice(1),[['editEngagement','slot','image/jpeg',null],['editEngagement','slot','image/png',token]]);
 });
+
+test('owner can pause and resume global claims while delegates see status only',()=>{
+ const state={user:{owner:true},claimsPaused:false};
+ const ui=view(['salaryClaimControl'],{state,badge:String});
+ assert.match(ui.salaryClaimControl(),/aria-checked="true"/);
+ assert.match(ui.salaryClaimControl(),/value="off"/);
+ state.claimsPaused=true;
+ assert.match(ui.salaryClaimControl(),/value="on"/);
+ assert.match(ui.salaryClaimControl(),/Paused for all months/);
+ state.user.owner=false;
+ assert.doesNotMatch(ui.salaryClaimControl(),/<button/);
+});

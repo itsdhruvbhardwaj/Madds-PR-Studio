@@ -2093,12 +2093,14 @@ dialog.salary-report::backdrop{background:#05091699;backdrop-filter:blur(4px)}
 .limit-field {display:grid;gap:.32rem;min-width:0}
 .limit-heading {display:flex;align-items:center;gap:.25rem}
 .limit-heading label {margin:0;flex:0 1 auto}
-body .limit-heading button.limit-info {
- display:grid;place-items:center;flex:none;width:1.8rem;height:1.8rem;min-height:0;
- padding:0;border:0;border-radius:50%;background:transparent;box-shadow:none;
- color:var(--theme-link);font:600 1.12rem/1 system-ui;touch-action:manipulation
+body.team-theme .limit-heading button.secondary.limit-info {
+ position:relative;display:grid;place-items:center;flex:none;width:22px;height:22px;min-height:0;
+ padding:0;margin:0;border:0;border-radius:50%;background:transparent;box-shadow:none;
+ color:var(--theme-muted);touch-action:manipulation;overflow:visible;transform:none
 }
-body .limit-heading button.limit-info:is(:hover,:focus-visible,[aria-expanded=true]) {background:var(--theme-selection)}
+.limit-info svg {pointer-events:none}
+.limit-heading .limit-info::after {content:"";position:absolute;inset:-5px}
+body.team-theme .limit-heading button.secondary.limit-info:is(:hover,:focus-visible,[aria-expanded=true]) {color:var(--theme-link);background:var(--theme-selection)}
 .limit-info[hidden],.limit-total[hidden] {display:none!important}
 .limit-tip {
  position:fixed;inset:auto;margin:0;box-sizing:border-box;width:min(17rem,100vw - 20px);
@@ -2107,6 +2109,14 @@ body .limit-heading button.limit-info:is(:hover,:focus-visible,[aria-expanded=tr
  font-size:.875rem;font-weight:400;line-height:1.45
 }
 .limit-total {grid-column:1/-1;font-size:.875rem;color:var(--theme-link);font-weight:600}
-@media(pointer:coarse){body .limit-heading button.limit-info {width:2.2rem;height:2.2rem}}
+@media(pointer:coarse){.limit-heading .limit-info::after {inset:-9px}}
 
 @supports not selector(:popover-open){.limit-tip {display:none;z-index:1000}}
+
+.claims-control {display:flex;align-items:center;justify-content:space-between;gap:.7rem;margin-bottom:.85rem}
+.claims-control small {display:block;color:var(--theme-muted)}
+.claims-control form {margin:0;flex:none}
+.claims-control button.claims-switch {display:flex;align-items:center;justify-content:center;gap:.5rem;min-width:5rem;min-height:2.5rem;border-radius:2rem;padding:.4rem .75rem}
+.claims-switch::before {content:"";width:.95rem;height:.95rem;border-radius:50%;background:currentColor}
+.claims-switch[aria-checked=true]::before {order:1}
+.claims-control button.claims-switch[aria-checked=false] {background:var(--theme-selection);color:var(--theme-text);border:1px solid var(--theme-border)}

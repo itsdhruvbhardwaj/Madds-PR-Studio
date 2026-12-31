@@ -472,7 +472,8 @@ function limitInput(name,title,hint,attributes,hidden=false){
  const id='task-limit-'+(++limitFieldId);
  return '<div class="limit-field"'+(hidden?' style="display:none"':'')+'>'+
   '<div class="limit-heading"><label for="'+id+'">'+title+'</label>'+
-  '<button type="button" class="limit-info"'+(name==='submissionLimit'?' hidden':'')+' aria-label="About '+title+'" aria-describedby="'+id+'-tip" aria-expanded="false">ⓘ</button>'+
+  '<button type="button" class="secondary limit-info"'+(name==='submissionLimit'?' hidden':'')+' aria-label="About '+title+'" aria-describedby="'+id+'-tip" aria-expanded="false">'+
+  '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="10" r="8.5"/><path d="M10 9.4v4.4"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor" stroke="none"/></svg></button>'+
   '<span id="'+id+'-tip" class="limit-tip" role="tooltip" popover="manual">'+hint+'</span></div>'+
   '<input id="'+id+'" name="'+name+'" '+attributes+' required></div>';
 }
@@ -2061,7 +2062,7 @@ const adminDescriptions={
  'Member progress':'Track team performance',
  'Urgent tasks':'Handle time-sensitive tasks first',
  Team:'Manage your team and groups',
- 'Social Accounts':'Manage social media handles',
+ 'Social Accounts':'Manage Instagram handles',
  Notifications:'Send alerts and check device access',
  Email:'Send messages to your team',
  Salary:'Track monthly earnings and payouts',
@@ -2407,6 +2408,15 @@ function paymentDetail(c){
  if(!c)return '';
  return `<details><summary>Details</summary>Claimed ${displayDate(c.date)}${c.paidOn?`<br>Paid ${displayDate(c.paidOn)}<br>${escape(c.method)} &middot; ${escape(c.reference)}`:c.status==='Paid'?'<br>Historical payment, reference unavailable.':''}</details>${state.salaryReports&&c.status==='Paid'?'<span class="salary-report" data-claim="'+escape(c.id)+'">'+reportButton('download','Download PDF')+'</span>':''}`;
 }
+function salaryClaimControl(){
+ const enabled=!state.claimsPaused;
+ const label=enabled?'On':'Off';
+ const toggle=state.user.owner? `<form data-action="setSalaryClaims">
+  <input type="hidden" name="mode" value="${enabled?'off':'on'}">
+  <button type="submit" role="switch" aria-checked="${enabled}" aria-label="Salary claims for all months" class="claims-switch">${label}</button>
+ </form>`:badge(label);
+ return `<div class="claims-control"><div><strong>Salary claims</strong><small>${enabled?'All months · Claims open on the 2nd at midnight IST.':'Paused for all months. Existing claims can still be paid.'}</small></div>${toggle}</div>`;
+}
 function adminSalary(){
  const {month,picker,closed}=payrollPeriod(state.payroll);
  const rows=state.payroll.filter(r=>r.month===month);
@@ -2421,7 +2431,7 @@ function adminSalary(){
   const id=escape(r.claim_id);
   const hidden=`<input type="hidden" name="member" value="${r.member}"><input type="hidden" name="month" value="${month}">`;
   let action=paymentDetail(claim);
-  if(!claim&&closed){
+  if(!claim&&closed&&!state.claimsPaused){
    if(r.archived_at)action=`<details><summary>Claim for member</summary>${form('archivedClaim',hidden+claimFields(month,r.paise),'Record claim')}</details>`;
    else if(r.active)action=form('salaryReminder',hidden,'Remind');
    else action='Access revoked';
@@ -2433,7 +2443,7 @@ function adminSalary(){
   return `<tr data-person="${escape(r.name+' '+(r.email||''))}" data-pay-status="${status}"><td>${i+1}</td><th scope="row">${escape(r.name)}${r.archived_at?' (archived)':''}<small>${escape(r.email||'')}</small></th><td>${r.approved}</td><td>${salaryMoney(r.paise/100)}</td><td>${badge(status)}</td><td>${pay}${state.salaryReports&&selectable?statementDialog(r,claim,'extra',reportFields()+'<div class="statement-actions"><button type="button" data-statement-close>Done</button></div>'):''}${action}${reportTools(r,claim)}</td></tr>`;
  }).join('');
  const settle=totals.pending?form('markSalaryPaid',`<div class="pay-tools"><label>Payment date<input type="date" name="date" required max="${state.today}" value="${state.today}"></label>${select('Method','method',options(['Bank transfer','UPI','Cash','Other'],x=>x,x=>x))}</div><small>Only select completed transfers. Each needs a unique reference. No money is sent.</small>${state.salaryReports?'<label><input type="checkbox" name="emailStatements"> Email each selected member their statement after recording payment</label>'+approvalOption()+'<small>Keep this tab open until processing finishes. Attached receipts are saved even when email is off.</small>':''}`,'Mark selected paid'):'';
- return panel('Monthly payroll',filters+'<div class="pay-cards">'+cards+'</div><small>Totals cover the whole month. Claims open on the 4th IST. Target payout dates are the 5th through 7th.</small>')+
+ return panel('Monthly payroll',salaryClaimControl()+filters+'<div class="pay-cards">'+cards+'</div><small>Totals cover the whole month. Target payout dates are the 5th through 7th.</small>')+
  panel('Members',`<div class="pay-tools"><button class="secondary" data-salary-sheet="${month}" ${totals.pending?'':'disabled'}>Pending payments (.xlsx)</button><button class="secondary" data-salary-sheet="">All claims (.xlsx)</button></div>
  <div class="table-scroll"><table class="workspace-table pay-table"><thead><tr><th>#</th><th>Member</th><th>Approved</th><th>Earned</th><th>Status</th><th>Action</th></tr></thead><tbody>${body}</tbody></table></div><p id="pay-empty" hidden>No matching earnings.</p>${settle}`);
 }
@@ -2461,17 +2471,17 @@ function salary(){
  const record=state.salary.find(r=>r.month===month);
  const amount=record?.amount||0;
  const prior=state.claims.find(c=>c.months.includes(month));
- const status=prior?.status||(!closed?'Open for approvals':amount?'Ready to claim':'No earnings');
+ const status=prior?.status||(!closed?'Open for approvals':amount?(state.claimsPaused?'Claims paused':'Ready to claim'):'No earnings');
  const bank=state.reuseBank;
  const reuse=bank?form('claimSalary',`<input type="hidden" name="month" value="${month}"><input type="hidden" name="expectedPaise" value="${Math.round(amount*100)}"><input type="hidden" name="reuse" value="${escape(bank.id)}"><small>${escape(bank.bank)} ending ${escape(bank.ending)}</small>`,'Claim using saved bank'):'';
- const claim=closed&&!prior&&amount>0?reuse+'<details><summary>Use new bank details</summary>'+form('claimSalary',claimFields(month,Math.round(amount*100)),'Submit claim for '+salaryMoney(amount))+'</details>':'';
+ const claim=!state.claimsPaused&&closed&&!prior&&amount>0?reuse+'<details><summary>Use new bank details</summary>'+form('claimSalary',claimFields(month,Math.round(amount*100)),'Submit claim for '+salaryMoney(amount))+'</details>':'';
  const projects=state.salaryProjects.filter(r=>r.month===month);
  const breakdown=projects.map(r=>`<tr><th>${escape(r.title)}</th><td>${r.approved}</td><td>${salaryMoney(r.paise/100)}</td></tr>`).join('');
  const balance=Math.round(amount*100)-projects.reduce((sum,r)=>sum+Number(r.paise),0);
  const history=state.claims.map(c=>`<tr><th>${c.months.map(displayDate).join(', ')}</th><td>${salaryMoney(c.amount)}</td><td>${badge(c.status)}${paymentDetail(c)}</td></tr>`).join('');
  const rows=state.salary.map(r=>`<tr><th>${displayDate(r.month)}</th><td>${r.approved}</td><td>${salaryMoney(r.amount)}</td></tr>`).join('');
  const table=(titles,content)=>'<div class="table-scroll"><table class="workspace-table"><thead><tr>'+titles.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+content+'</tbody></table></div>';
- return panel('Monthly earnings',picker+`<p>${record?.approved||0} approved &middot; ${status}</p><strong class="salary-amount">${salaryMoney(amount)}</strong><p>Claims open on the 4th IST. Target payments on the 5th to 7th. Later approvals roll into the current month.</p>`+claim+
+ return panel('Monthly earnings',picker+`<p>${record?.approved||0} approved &middot; ${status}</p><strong class="salary-amount">${salaryMoney(amount)}</strong><p>${state.claimsPaused?'New claims are temporarily paused. Your earnings and existing claims are unchanged.':'Claims open on the 2nd at midnight IST.'} Target payments on the 5th to 7th. Later approvals roll into the current month.</p>`+claim+
  (breakdown?table(['Project','Approved','Earned'],breakdown):'')+(balance?'<small>Difference from available project records '+salaryMoney(balance/100)+'</small>':''))+
  panel('Total earnings '+salaryMoney(state.salary.reduce((sum,r)=>sum+r.amount,0)),rows?table(['Month','Approved','Earned'],rows):empty('No earnings yet.'))+
  panel('Payment history',history?table(['Month','Amount','Status'],history):empty('No claims yet.'));
@@ -2559,7 +2569,7 @@ document.addEventListener('keydown',event=>{
   menuButton.focus();
  }
 });
-function adminTabLabel(name){return name==='Submissions'?'Submissions Review':name}
+function adminTabLabel(name){return name==='Social Accounts'?'Instagram Accounts':name==='Submissions'?'Submissions Review':name}
 async function mountSubAdmins(root){
  try{
   const {admins,tabs,activity}=await request('admin-directory');
@@ -3180,7 +3190,8 @@ app.addEventListener('submit',async event=>{
   data.usernamesPerMember=data.submissionLimit;
   delete data.submissionLimit;
  }
- if(['claimSalary','archivedClaim','salaryReminder','markSalaryPaid'].includes(action))salaryMonth=app.querySelector('[data-salary-month]').value;
+ if(action==='setSalaryClaims'&&!confirm(data.mode==='off'?'Pause new salary claims and reminders for all months? Existing claims can still be paid.':'Resume salary claims for all eligible months? Claims still open on the 2nd at midnight IST.'))return;
+ if(['setSalaryClaims','claimSalary','archivedClaim','salaryReminder','markSalaryPaid'].includes(action))salaryMonth=app.querySelector('[data-salary-month]').value;
  const attachExcel=form.querySelector('[data-attach-excel]')?.checked;
  const reports=[];
  let reportSummary='';
@@ -3300,6 +3311,7 @@ app.addEventListener('submit',async event=>{
    }
   }
   if(action==='restoreMember'){message(data.email?'Member restored. They can sign in again.':'Member restored. Link an email to enable access.');return;}
+  if(action==='setSalaryClaims'){message(data.mode==='off'?'Salary claims paused.':'Salary claims enabled.');return;}
   if(action==='salaryReminder'){message('Salary reminder sent.');return;}
   if(action==='markSalaryPaid'){message('Payment records saved.'+reportSummary);return;}
   if(action==='archiveMember'){message('Member archived. Work and payment records are preserved.');return;}
