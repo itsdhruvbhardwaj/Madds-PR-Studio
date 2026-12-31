@@ -2072,3 +2072,41 @@ dialog.salary-report::backdrop{background:#05091699;backdrop-filter:blur(4px)}
 
 .salary-report label.approval-option{display:flex;align-items:center;gap:.4rem}
 .salary-report .approval-option input[type=checkbox]{width:1rem;flex:none}
+
+.push-actions{display:flex;flex-wrap:wrap;gap:.5rem}
+.push-actions [hidden]{display:none!important}
+.notification-panel [data-notification-status]{overflow-wrap:anywhere}
+.notification-panel [data-notification-status]:empty{display:none}
+
+.project-post-tasks .task-category{position:relative}
+.project-post-tasks .task-sort{display:flex;align-items:center;gap:.45rem;font-size:.85rem;font-weight:600;color:var(--theme-muted);margin:0}
+#app .project-post-tasks .task-sort select{font:inherit;width:11rem;min-height:2.25rem;padding:.35rem .55rem;border-radius:.6rem;cursor:pointer}
+@media(min-width:761px){
+ .project-post-tasks .task-sort{position:absolute;right:.55rem;top:.3rem}
+ #app [data-admin-page] .task-category[open]:has(>.task-sort)>summary{padding-right:15rem;min-height:2.9rem}
+}
+@media(max-width:760px){
+ .project-post-tasks .task-sort{margin-top:.5rem;justify-content:flex-end}
+ #app .project-post-tasks .task-sort select{min-height:2.6rem;max-width:80%}
+}
+
+.limit-field {display:grid;gap:.32rem;min-width:0}
+.limit-heading {display:flex;align-items:center;gap:.25rem}
+.limit-heading label {margin:0;flex:0 1 auto}
+body .limit-heading button.limit-info {
+ display:grid;place-items:center;flex:none;width:1.8rem;height:1.8rem;min-height:0;
+ padding:0;border:0;border-radius:50%;background:transparent;box-shadow:none;
+ color:var(--theme-link);font:600 1.12rem/1 system-ui;touch-action:manipulation
+}
+body .limit-heading button.limit-info:is(:hover,:focus-visible,[aria-expanded=true]) {background:var(--theme-selection)}
+.limit-info[hidden],.limit-total[hidden] {display:none!important}
+.limit-tip {
+ position:fixed;inset:auto;margin:0;box-sizing:border-box;width:min(17rem,100vw - 20px);
+ padding:.65rem .8rem;border:1px solid var(--theme-border);border-radius:.8rem;
+ background:var(--theme-panel);color:var(--theme-text);box-shadow:0 6px 24px #0003;
+ font-size:.875rem;font-weight:400;line-height:1.45
+}
+.limit-total {grid-column:1/-1;font-size:.875rem;color:var(--theme-link);font-weight:600}
+@media(pointer:coarse){body .limit-heading button.limit-info {width:2.2rem;height:2.2rem}}
+
+@supports not selector(:popover-open){.limit-tip {display:none;z-index:1000}}

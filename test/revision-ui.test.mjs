@@ -225,7 +225,7 @@ test('team and task filters intersect and update dashboard counts',()=>{
 });
 
 test('only Instagram displays and submits the username limit',()=>{
- const ui=view(['commentLimitInput','syncProofSelector'],{});
+ const ui=view(['limitInput','commentLimitInput','syncProofSelector'],{limitFieldId:0});
  assert.match(ui.commentLimitInput(),/disabled/);
  assert.match(ui.commentLimitInput({portal:'Instagram',comments_per_id:3}),/value="3"/);
  const label={style:{}};
@@ -253,9 +253,16 @@ test('project controls reflect active, paused and stopped states',()=>{
  const task={id:1,campaign:10,task_key:'demo',portal:'Instagram',title:'Demo',comments_per_id:1,submission_limit:1};
  const project={id:10};
  const state={campaigns:[project],engagementTasks:[task],engagementSubmissions:[],today:'2026-12-19'};
- const ui=view(['projectPostTasks','taskGroups','assignmentTaskKey','taskGroupStatus','sortedTaskGroups','taskGroupCounts','taskEnd'],{state,clockOffset:0,taskExpiry:String,displayDate:String,escape:String,platformKey:String,socialLogo:String,salaryMoney:String,empty:String});
+ const ui=view(['projectPostTasks','taskGroups','assignmentTaskKey','taskGroupStatus','sortedTaskGroups','taskGroupCounts','taskEnd'],{state,taskSectionSort:new Map(),clockOffset:0,taskExpiry:String,displayDate:String,escape:String,platformKey:String,socialLogo:String,salaryMoney:String,empty:String});
  const render=()=>ui.projectPostTasks(project);
  assert.match(render(),/>Pause</);
+ state.engagementTasks.push({...task,id:2,task_key:'other',title:'Another task'});
+ assert.match(render(),/data-task-sort="10:active"/);
+ ui.taskSectionSort.set('10:active','oldest');
+ assert.match(render(),/oldest" selected[\s\S]*Demo[\s\S]*Another task/);
+ ui.taskSectionSort.set('10:active','newest');
+ assert.match(render(),/newest" selected[\s\S]*Another task[\s\S]*Demo/);
+ state.engagementTasks.pop();
  assert.match(render(),/>Stop</);
  assert.match(render(),/data-delete-task/);
  task.task_state='Paused';
@@ -378,13 +385,15 @@ test('all-project workload includes only live slots and actionable corrections',
 test('live preview uses selected members, default or custom pay and Instagram capacity',()=>{
  const panel={dataset:{price:200},append(note){this.note=note.textContent}};
  const input=value=>({value,validity:{valid:true}});
- const form={querySelector:()=>panel,elements:{submissionLimit:input(2),taskPay:input(''),portal:input('Instagram'),commentsPerId:input(1)}};
+ const calculation={};
+ const form={querySelector:key=>key==='[data-limit-total]'?calculation:panel,elements:{submissionLimit:input(2),taskPay:input(''),portal:input('Instagram'),commentsPerId:input(1)}};
  const members=Array.from({length:5},(_,id)=>({id,instagram:['user'+id]}));
  const boxes=members.map(({id})=>({value:String(id),checked:true,dataset:{open:'3'}}));
  const ui=view(['assignmentPreview'],{state:{members},salaryMoney:String,document:{createElement:()=>({})}});
  ui.assignmentPreview(form,boxes);
  assert.match(panel.textContent,/5 members × 2 each = 10 submissions · 20 est. · Max 1 per username/);
  assert.match(panel.note,/5 of 10/);
+ assert.equal(calculation.textContent,'2 IDs × 1 comment = 2 submissions per member');
  boxes[0].checked=false;
  form.elements.taskPay.value='2.50';
  ui.assignmentPreview(form,boxes);
@@ -529,4 +538,32 @@ test('assigned comment cards collapse only completed uploads and retain copy con
  assert.match(ui.extractedComment({...proof,ai_scan:'comment_matched'}),/Comment matched/);
  assert.match(ui.extractedComment({...proof,ai_scan:'comment_unverified'}),/Username unverified/);
  assert.match(ui.extractedComment({...proof,comment_text:null,ai_scan:'unavailable'}),/Manual verification required/);
+});
+
+test('task sorting keeps categories separate and preserves the original order',()=>{
+ const ui=view(['sortedTaskGroups'],{});
+ const rows=['Reel 10','Reel 2','Review'].map((title,id)=>({task:{title,id},summary:{
+  category:id===2?'review':'active',approved:id*2,pending:id,corrections:0,target:5,end:id+1,firstPending:''}}));
+ for(const order of ['name','pending','progress','newest'])assert.deepEqual(ui.sortedTaskGroups(rows,'active',order),[rows[1],rows[0]]);
+ for(const order of ['remaining','oldest','deadline','default'])assert.deepEqual(ui.sortedTaskGroups(rows,'active',order),rows.slice(0,2));
+ assert.deepEqual(ui.sortedTaskGroups(rows,'review','name'),[rows[2]]);
+ assert.equal(rows[0].task.title,'Reel 10');
+});
+
+test('proof retry keeps assignment fields and only converts once on a decoder token',async()=>{
+ const token='a'.repeat(48);
+ const failure={status:422,pngRetry:token};
+ const fields=new FormData();
+ fields.set('assignedComment','slot');
+ fields.set('screenshotFile',new Blob(['original'],{type:'image/jpeg'}),'proof.jpg');
+ const calls=[];
+ const ctx={request:async(action,data)=>{
+  calls.push([action,data.get('assignedComment'),data.get('screenshotFile').type,data.get('pngRetry')]);
+  throw calls.length===1?{status:422}:failure;
+ },screenshotPng:async()=>new Blob(['converted'],{type:'image/png'})};
+ runInNewContext(source.slice(source.indexOf('async function submitScreenshot('),source.indexOf('function request(')),ctx);
+ await assert.rejects(ctx.submitScreenshot('submitEngagement',fields,{}));
+ assert.equal(calls.length,1);
+ await assert.rejects(ctx.submitScreenshot('editEngagement',fields,{}));
+ assert.deepEqual(calls.slice(1),[['editEngagement','slot','image/jpeg',null],['editEngagement','slot','image/png',token]]);
 });

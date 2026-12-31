@@ -110,6 +110,43 @@ async function withLoading(work,label){
  const finish=beginLoading(label);
  try{return await work();}finally{finish();}
 }
+async function screenshotPng(file){
+ const url=URL.createObjectURL(file);
+ let canvas;
+ try{
+  const image=new Image();
+  image.src=url;
+  try{await image.decode()}catch{throw new Error('This device cannot open this screenshot. Export it as PNG or JPG.')}
+  const w=image.naturalWidth,h=image.naturalHeight;
+  if(!w||!h)throw new Error("Empty screenshot. Take a new screenshot.");
+  if(w*h>40000000)throw new Error('Screenshot exceeds 40 megapixels. Crop to the username and full comment.');
+  const scale=Math.min(1,Math.sqrt(4200000/(w*h)),6400/Math.max(w,h));
+  if(scale<1&&Math.min(w,h)*scale<480)throw new Error('Crop this long screenshot around the username and full comment.');
+  canvas=document.createElement('canvas');
+  canvas.width=Math.floor(w*scale);
+  canvas.height=Math.floor(h*scale);
+  const context=canvas.getContext('2d');
+  if(!context)throw new Error('Cannot open this image. Try a cropped PNG or JPG.');
+  context.imageSmoothingQuality='high';
+  context.drawImage(image,0,0,canvas.width,canvas.height);
+  const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+  if(!png||png.size>15*1024*1024)throw new Error('Could not convert this screenshot to a PNG under 15 MB. Crop the image and retry.');
+  return png;
+ }finally{if(canvas)canvas.width=canvas.height=0;URL.revokeObjectURL(url);}
+}
+
+async function submitScreenshot(action,fields,button){
+ try{return await request(action,fields)}
+ catch(error){
+  if(error.status!==422||!/^[a-f0-9]{48}$/.test(error.pngRetry||''))throw error;
+  button.textContent='Retrying as PNG…';
+  const png=await screenshotPng(fields.get('screenshotFile'));
+  fields.set('screenshotFile',png,'proof.png');
+  fields.set('pngRetry',error.pngRetry);
+  return request(action,fields);
+ }
+}
+
 function request(path,data,signal){
  const send=()=>sendRequest(path,data,signal);
  if(path==='revision'||path==='saveDraft')return send();
@@ -127,14 +164,14 @@ async function sendRequest(path, data, signal, portal=selectedRole) {
  if((path==='state'&&!state)||Date.now()-lastInteraction<60000)headers['X-PR-Activity']='1';
  const multipart=data instanceof FormData;
  const response = await fetch('/api/'+path, data === undefined ? {headers,signal} : {
-  method:'POST', headers:multipart?headers:{...headers,'Content-Type':'application/json'}, body:multipart?data:JSON.stringify(data)
+  method:'POST', signal:path==='notifications'?signal:undefined, headers:multipart?headers:{...headers,'Content-Type':'application/json'}, body:multipart?data:JSON.stringify(data)
  });
  if(!response.headers.get('content-type')?.includes('application/json')){
   const reason=data===undefined?'The server is still starting.':'The server did not confirm this request. Check its status before trying again.';
   throw Object.assign(new Error(reason),{status:response.ok?503:response.status});
  }
  const payload = await response.json();
- if (!response.ok) throw Object.assign(new Error(payload.error),{status:response.status});
+ if (!response.ok) throw Object.assign(new Error(payload.error),{status:response.status,pngRetry:payload.pngRetry});
  return payload;
 }
 const alertTimers=new WeakMap();
@@ -384,9 +421,69 @@ function projectTeam(project){
  const selector='<label>Filter by member<select data-member-filter="'+project.id+'"><option value="">All project members</option>'+options(members,m=>m.id,m=>m.name+' ('+(m.email||'ID '+m.id)+')')+'</select></label>';
  return '<section class="project-team">'+((members.length||state.tasks.some(t=>t.campaign===project.id&&t.status==='Approved')||reviewablePosts(project.id).length)?'<details class="member-progress"><summary>Member progress <span>('+members.length+')</span></summary>'+selector+'<div data-member-results>'+memberProgress(project)+'</div></details>':empty('No members assigned to this project.'))+'</section>';
 }
+let activeHelp;
+function closeLimitHelp(){
+ if(!activeHelp)return;
+ const {button,tip}=activeHelp;
+ activeHelp=null;
+ button.setAttribute('aria-expanded','false');
+ if(tip.hidePopover)tip.hidePopover();
+ else tip.style.display='none';
+}
+function openLimitHelp(button,pinned=false){
+ if(activeHelp?.button===button){
+  if(pinned)activeHelp.pinned=true;
+  return;
+ }
+ closeLimitHelp();
+ const tip=button.nextElementSibling;
+ if(tip.showPopover)tip.showPopover();
+ else tip.style.display='block';
+ activeHelp={button,tip,pinned};
+ button.setAttribute('aria-expanded','true');
+ const rect=button.getBoundingClientRect();
+ tip.style.left=Math.max(10,Math.min(innerWidth-tip.offsetWidth-10,rect.left+rect.width/2-tip.offsetWidth/2))+'px';
+ tip.style.top=(rect.bottom+tip.offsetHeight+12>innerHeight?rect.top-tip.offsetHeight-5:rect.bottom+5)+'px';
+}
+document.addEventListener('pointerover',event=>{
+ if(event.pointerType==='mouse'&&event.target.matches('.limit-info'))openLimitHelp(event.target);
+});
+document.addEventListener('pointerout',event=>{
+ if(event.target===activeHelp?.button&&!activeHelp.pinned&&event.pointerType==='mouse')closeLimitHelp();
+});
+document.addEventListener('focusin',event=>{
+ if(event.target.matches('.limit-info:focus-visible'))openLimitHelp(event.target);
+});
+document.addEventListener('focusout',event=>{
+ if(event.target===activeHelp?.button)closeLimitHelp();
+});
+document.addEventListener('click',event=>{
+ if(!event.target.matches('.limit-info')||(activeHelp?.button===event.target&&activeHelp.pinned))closeLimitHelp();
+ else openLimitHelp(event.target,true);
+},true);
+document.addEventListener('keydown',event=>{
+ if(activeHelp&&event.key==='Escape'){event.preventDefault();event.stopPropagation();closeLimitHelp()}
+},true);
+document.addEventListener('scroll',closeLimitHelp,true);
+window.addEventListener('resize',closeLimitHelp);
+
+let limitFieldId=0;
+function limitInput(name,title,hint,attributes,hidden=false){
+ const id='task-limit-'+(++limitFieldId);
+ return '<div class="limit-field"'+(hidden?' style="display:none"':'')+'>'+
+  '<div class="limit-heading"><label for="'+id+'">'+title+'</label>'+
+  '<button type="button" class="limit-info"'+(name==='submissionLimit'?' hidden':'')+' aria-label="About '+title+'" aria-describedby="'+id+'-tip" aria-expanded="false">ⓘ</button>'+
+  '<span id="'+id+'-tip" class="limit-tip" role="tooltip" popover="manual">'+hint+'</span></div>'+
+  '<input id="'+id+'" name="'+name+'" '+attributes+' required></div>';
+}
+function submissionLimitInput(attributes){
+ return limitInput('submissionLimit','Submissions per member','The fewest Instagram accounts each member needs to complete the task. They can use more IDs if they prefer.',attributes);
+}
 function commentLimitInput(task){
  const enabled=task?.portal==='Instagram';
- return '<label'+(enabled?'':' style="display:none"')+'>Comments per username<input name="commentsPerId" type="number" min="1" max="1000000" required value="'+(enabled?task.comments_per_id:1)+'"'+(enabled?'':' disabled')+'></label>';
+ return limitInput('commentsPerId','Max comments per ID','The most comments a member can submit from one Instagram account for this task.',
+  'type="number" min="1" max="1000000" value="'+(enabled?task.comments_per_id:1)+'"'+(enabled?'':' disabled'),!enabled)+
+  '<output class="limit-total" data-limit-total hidden></output>';
 }
 function proofSelector(){
  return '<label>Required proof<select name="submissionMode" required><option value="screenshot">Screenshot</option><option value="link_only">Link only</option><option value="both">Link and screenshot</option></select></label>';
@@ -396,11 +493,17 @@ function syncProofSelector(fields){
  const instagram=fields.portal.value==='Instagram';
  if(fields.submissionLimit){
   const field=fields.submissionLimit;
-  field.closest('label').firstChild.textContent=instagram&&!field.hasAttribute('data-legacy')?'Minimum usernames per member':'Submissions per member';
+  const heading=field.previousElementSibling;
+  const show=instagram&&!field.hasAttribute('data-legacy');
+  const title=show?'Minimum IDs':'Submissions per member';
+  heading.querySelector('label').textContent=title;
+  const help=heading.querySelector('button');
+  help.hidden=!show;
+  help.setAttribute('aria-label','About '+title);
  }
  if(fields.commentsPerId){
   fields.commentsPerId.disabled=!instagram;
-  fields.commentsPerId.closest('label').style.display=instagram?'':'none';
+  fields.commentsPerId.closest('.limit-field').style.display=instagram?'':'none';
  }
  fields.submissionMode.querySelector('[value="both"]').disabled=instagram;
  if(instagram&&fields.submissionMode.value==='both')fields.submissionMode.value='screenshot';
@@ -436,7 +539,7 @@ function urgentTaskForm(project){
  const base='<input type="hidden" name="campaign" value="'+project.id+'">';
  const deadline=expiryFields(dateField('Deadline (India time)',{name:'deadline',type:'datetime-local'}))+taskRecipients(project);
  const link=base+'<input type="hidden" name="kind" value="link">'+textarea('Client instructions','title',1500)+select('Platform','portal',options(state.portals,p=>p,p=>p))+deadline;
- const post=base+'<input type="hidden" name="kind" value="post">'+input('Task name','title','maxlength="160"')+taskInstructionsField()+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" required')+proofSelector()+'<label '+(state.user?.tabs&&!state.user.tabs.includes('Finance')?'hidden':'')+'>Task pay per approved proof (Rs)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" placeholder="Default Rs 2.50"></label>'+input('Submissions per member','submissionLimit','type="number" min="1" max="1000000" value="1"')+commentLimitInput()+deadline+assignmentSummary(project)+commentEditor();
+ const post=base+'<input type="hidden" name="kind" value="post">'+input('Task name','title','maxlength="160"')+taskInstructionsField()+select('Platform','portal',options(state.portals,p=>p,p=>p))+input('Target post URL','targetUrl','type="url" maxlength="1800" placeholder="https://" required')+proofSelector()+'<label '+(state.user?.tabs&&!state.user.tabs.includes('Finance')?'hidden':'')+'>Task pay per approved proof (Rs)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" placeholder="Default Rs 2.50"></label>'+submissionLimitInput('type="number" min="1" max="1000000" value="1"')+commentLimitInput()+deadline+assignmentSummary(project)+commentEditor();
  return '<details class="urgent-create"><summary>Add urgent task</summary><div class="urgent-task-choices"><section><h3>Link request</h3>'+form('urgentTask',link,'Assign link request')+'</section><section><h3>Post proof request</h3>'+form('urgentTask',post,'Assign post request')+'</section></div></details>';
 }
 function engagementMode(task){
@@ -925,6 +1028,11 @@ function assignmentPreview(form,boxes){
  const perId=Number(commentsPerId.value);
  const byUsername=instagram&&!submissionLimit.hasAttribute?.('data-legacy');
  const limit=units*(byUsername?perId:1);
+ const calculation=form.querySelector('[data-limit-total]');
+ if(calculation){
+  calculation.hidden=!byUsername||!commentsPerId.validity.valid||limit<=0||limit>1000000;
+  calculation.textContent=calculation.hidden?'':units+' ID'+(units===1?'':'s')+' × '+perId+' comment'+(perId===1?'':'s')+' = '+limit+' submission'+(limit===1?'':'s')+' per member';
+ }
  const members=new Map(state.members.map(m=>[String(m.id),m]));
  let selected=0,capacity=0;
  const owners=new Set();
@@ -1081,7 +1189,7 @@ function postTaskFields(project,assignments=[]){
   (counts.size?'<small>Changing the link updates it for everyone. Existing proofs and approved pay stay on this task.</small>':'')+
   expiryFields('<div class="task-field-pair">'+dates+'</div>',task)+
   '<div class="task-field-pair"><label '+(state.user?.tabs&&!state.user.tabs.includes('Finance')?'hidden':'')+'>Pay per approval (₹)<input name="taskPay" type="number" min="0.01" max="100000" step="0.01" value="'+price+'" placeholder="Default '+salaryMoney((project.pay_paise??250)/100)+'"></label>'+
-  input('Submissions per member','submissionLimit','type="number" min="'+minLimit+'" max="1000000" value="'+(task?.username_limit??task?.submission_limit??1)+'"'+(task&&!task.username_limit?' data-legacy':''))+'</div>'+
+  submissionLimitInput('type="number" min="'+minLimit+'" max="1000000" value="'+(task?.username_limit??task?.submission_limit??1)+'"'+(task&&!task.username_limit?' data-legacy':''))+'</div>'+
   commentLimitInput(task)+(task?'':'</div>')+
   taskRecipients(project,assignments,counts)+assignmentSummary(project)+commentEditor(assignments);
 }
@@ -1143,8 +1251,24 @@ function taskGroupStatus(group,now=Date.now()+clockOffset){
  const expired=now>=end&&approved<target&&!project.stopped&&tasks.every(task=>task.task_state!=='Stopped');
  return {category,pending,corrections,approved,target,available:available.length>0,expired,end,completedAt,firstPending,label};
 }
-function sortedTaskGroups(groups,category){
+const taskSectionSort=new Map();
+function sortedTaskGroups(groups,category,order='default'){
+ const remaining=s=>Math.max(0,s.target-s.approved-s.pending-s.corrections);
  return groups.filter(group=>group.summary.category===category).sort((a,b)=>{
+  let diff=0;
+  switch(order){
+   case 'newest': case 'oldest': {
+    const created=g=>g.task.created||'';
+    diff=(created(a).localeCompare(created(b))||a.task.id-b.task.id)*(order==='newest'?-1:1);
+    break;
+   }
+   case 'name':diff=a.task.title.localeCompare(b.task.title,undefined,{numeric:true,sensitivity:'base'});break;
+   case 'deadline':diff=a.summary.end-b.summary.end;break;
+   case 'remaining':diff=remaining(b.summary)-remaining(a.summary);break;
+   case 'pending':diff=b.summary.pending-a.summary.pending;break;
+   case 'progress':diff=b.summary.approved/b.summary.target-a.summary.approved/a.summary.target;break;
+  }
+  if(diff)return diff;
   if(category==='review')return a.summary.firstPending.localeCompare(b.summary.firstPending)||a.summary.end-b.summary.end;
   return (category==='active'?a.summary.end-b.summary.end:b.summary.completedAt-a.summary.completedAt)||a.task.title.localeCompare(b.task.title,undefined,{numeric:true});
  });
@@ -1190,8 +1314,13 @@ function projectPostTasks(project){
    '<div class="post-task-actions">'+controls+review+(menu?'<details class="task-action-menu"><summary aria-label="More actions for '+escape(task.title)+'">⋯</summary><div>'+menu+'</div></details>':'')+'</div></li>';
  };
  const sections=[['active','Active tasks'],['review','Needs review'],['completed','Completed tasks']].map(([category,label])=>{
-  const items=sortedTaskGroups(groups,category);
-  return '<details class="task-category" data-task-category="'+category+'" '+(category==='completed'?'':'open')+'><summary>'+label+' ('+items.length+')</summary>'+(items.length?'<ul>'+items.map(row).join('')+'</ul>':empty('No '+label.toLowerCase()+'.'))+'</details>';
+  const key=project.id+':'+category;
+  const order=taskSectionSort.get(key)||'default';
+  const items=sortedTaskGroups(groups,category,order);
+  const choices={default:'Default',newest:'Newest first',oldest:'Oldest first',name:'Name A–Z',deadline:'Earliest expiry',remaining:'Most remaining',pending:'Most submitted',progress:'Highest approval %'};
+  const sort=items.length<2?'':'<label class="task-sort">Sort<select aria-label="Sort '+label.toLowerCase()+'" data-task-sort="'+key+'" data-sort-project="'+project.id+'">'+
+   Object.entries(choices).map(([value,text])=>'<option value="'+value+'"'+(order===value?' selected':'')+'>'+text+'</option>').join('')+'</select></label>';
+  return '<details class="task-category" data-task-category="'+category+'" '+(category==='completed'?'':'open')+'><summary>'+label+' ('+items.length+')</summary>'+sort+(items.length?'<ul>'+items.map(row).join('')+'</ul>':empty('No '+label.toLowerCase()+'.'))+'</details>';
  }).join('');
  return '<section class="project-post-tasks"><h3>Post tasks ('+groups.length+')</h3>'+sections+'</section>';
 }
@@ -2033,7 +2162,7 @@ app.addEventListener('toggle',event=>{
  if(event.target.matches('[data-post-task]'))void recordTaskOpen('post',event.target.dataset.postTask);
  if(event.target.matches('[data-link-task]'))void recordTaskOpen('link',event.target.dataset.linkTask);
  const form=event.target.querySelector(':scope > form');
- if(form)syncMemberSelection(form);
+ if(form){syncProofSelector(form.elements);syncMemberSelection(form)}
  if(event.target.matches('.urgent-create'))for(const request of event.target.querySelectorAll('form'))syncMemberSelection(request);
 },true);
 function submissionLimits(project,proofLabel='links'){
@@ -2900,6 +3029,20 @@ document.addEventListener('change',async event=>{
  }
  if(event.target.matches('[data-pay-id]')){togglePayment(event.target);return;}
  if(event.target.id==='pay-status'){salaryFilter=event.target.value;filterPayroll();return;}
+ if(event.target.matches('[data-task-sort]')){
+  const select=event.target;
+  const section=select.closest('[data-task-category]');
+  const project=state.campaigns.find(p=>String(p.id)===select.dataset.sortProject);
+  if(!project)return;
+  taskSectionSort.set(select.dataset.taskSort,select.value);
+  const template=document.createElement('template');
+  template.innerHTML=projectPostTasks(project);
+  const updated=template.content.querySelector('[data-task-category="'+section.dataset.taskCategory+'"]');
+  updated.open=true;
+  section.replaceWith(updated);
+  updated.querySelector('[data-task-sort]')?.focus({preventScroll:true});
+  return;
+ }
  if(event.target.matches('[data-salary-month]')){salaryMonth=event.target.validity.valid?event.target.value:'';render();return;}
  if(event.target.hasAttribute('data-member-filter')){
   const project=state.campaigns.find(p=>String(p.id)===event.target.dataset.memberFilter);
@@ -3116,34 +3259,14 @@ app.addEventListener('submit',async event=>{
     button.textContent='Verifying screenshot…';
     form.inert=true;
     if(/image\/hei[cf]/i.test(file.type)||/\.hei[cf]$/i.test(file.name)){
-     const url=URL.createObjectURL(file);
-     try{
-      const image=new Image();
-      image.src=url;
-      try{await image.decode()}catch{throw new Error('This device cannot open this HEIC image. Export it as PNG or JPG.')}
-      const w=image.naturalWidth,h=image.naturalHeight;
-      if(w*h>40000000)throw new Error('Screenshot exceeds 40 megapixels. Crop to the username and full comment.');
-      const scale=Math.min(1,Math.sqrt(4200000/(w*h)),6400/Math.max(w,h));
-      if(scale<1&&Math.min(w,h)*scale<480)throw new Error('Crop this long screenshot around the username and full comment.');
-      const canvas=document.createElement('canvas');
-      canvas.width=Math.floor(w*scale);
-      canvas.height=Math.floor(h*scale);
-      const context=canvas.getContext('2d');
-      if(!context)throw new Error('Cannot open this image. Try a cropped PNG or JPG.');
-      context.imageSmoothingQuality='high';
-      context.drawImage(image,0,0,canvas.width,canvas.height);
-      const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
-      canvas.width=canvas.height=0;
-      if(!png||png.size>15*1024*1024)throw new Error('Could not convert this HEIC to a PNG under 15 MB. Crop the image and retry.');
-      fields.set('screenshotFile',png,'proof.png');
-     }finally{URL.revokeObjectURL(url);}
+     fields.set('screenshotFile',await screenshotPng(file),'proof.png');
     }
     payload=fields;
    }
    delete data.screenshotFile;
   }
   if(action==='submitBatch'){await flushDraft();form.inert=true;}
-  const result=await request(action,payload);
+  const result=isProof&&payload instanceof FormData?await submitScreenshot(action,payload,button):await request(action,payload);
   if(reports.length){
    let completed=0;
    const incomplete=[];

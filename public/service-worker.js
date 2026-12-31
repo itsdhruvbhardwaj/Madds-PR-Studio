@@ -29,7 +29,7 @@ self.addEventListener('push',event=>{
   let data;try{data=event.data.json()}catch{return}
   if(typeof data.id!=='string'||typeof data.title!=='string'||typeof data.body!=='string')return;
   const vibrate=data.urgent===true?[200,120,200,120,200]:data.kind==='assigned'?[180,120,180]:[180];
-  event.waitUntil(self.registration.showNotification(data.title,{body:data.body,tag:data.id,icon:'/icon-192.png',badge:'/notification-badge.png',vibrate,data:{id:data.id}}));
+  event.waitUntil(self.registration.showNotification(data.title,{body:data.body,tag:data.id,icon:'/icon-192.png',badge:'/notification-badge.png',vibrate,data:data.kind==='device-test'?{}:{id:data.id}}));
 });
 
 self.addEventListener('notificationclick',event=>{
