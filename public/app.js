@@ -489,6 +489,24 @@ function commentLimitInput(task){
 function proofSelector(){
  return '<label>Required proof<select name="submissionMode" required><option value="screenshot">Screenshot</option><option value="link_only">Link only</option><option value="both">Link and screenshot</option></select></label>';
 }
+function syncVoting(form){
+ const fields=form.elements;
+ const voting=fields.taskType.value==='voting';
+ if(voting){
+  fields.portal.value='Instagram';
+  fields.submissionMode.value='screenshot';
+ }
+ fields.portal.disabled=voting||fields.portal.hasAttribute('data-platform-locked');
+ syncProofSelector(fields);
+ fields.taskPay.disabled=fields.submissionLimit.disabled=voting;
+ if(voting)fields.commentsPerId.disabled=true;
+ fields.portal.closest('.task-field-pair').hidden=voting;
+ fields.taskPay.closest('.task-field-pair').hidden=voting;
+ fields.commentsPerId.closest('.limit-field').hidden=voting;
+ form.querySelector('[data-vote-note]').hidden=!voting;
+ form.querySelector('[data-limit-total]').hidden=true;
+ syncMemberSelection(form);
+}
 function syncProofSelector(fields){
  if(!fields?.submissionMode)return;
  const instagram=fields.portal.value==='Instagram';
@@ -552,6 +570,10 @@ function commentName(proof){
  return proof.username?'<span class="proof-username">'+escape(proof.username)+'</span>':'';
 }
 function extractedComment(proof){
+ if(proof.task_key?.startsWith('vote-')&&state.user.role==='admin'){
+  const count=/^vote_count:(\d+)$/.exec(proof.ai_scan)?.[1];
+  return '<small>'+(count?'AI estimate · '+count+' visible for this ID':'Count unavailable')+' · Verify screenshot</small>';
+ }
  const labels={pending:'AI scan pending',not_found:'AI did not find the selected username',uncertain:'AI could not confirm the comment',unavailable:'AI scan unavailable'};
  const note=state.user.role==='admin'&&labels[proof.ai_scan]&&proof.status==='Submitted'
   ?'<div class="scan-note">'+labels[proof.ai_scan]+'. Check the screenshot before approving.</div>':'';
@@ -628,7 +650,7 @@ function engagementEntry(task,prior=null,assigned=''){
  const used=account=>account.usage[task.task_key]||0;
  const exhausted=accounts.filter(account=>used(account)>=limit);
  let fields='';
- if(prior?.username&&['Submitted','Changes requested'].includes(prior.status)&&task.portal==='Instagram'){
+ if(!task.task_key?.startsWith('vote-')&&prior?.username&&['Submitted','Changes requested'].includes(prior.status)&&task.portal==='Instagram'){
   const options=accounts.filter(a=>key(a.username)!==key(prior.username)).map(a=>
    '<option value="'+escape(a.username)+'" '+(used(a)>=limit?'disabled':'')+'>'+escape(a.username)+' ('+used(a)+'/'+limit+' used)</option>').join('');
   fields='<label>Instagram account<select required name="username" data-original-account="'+escape(prior.username)+'"><option selected value="'+escape(prior.username)+'">'+escape(prior.username)+' (current)</option>'+options+'</select></label>'+(engagementMode(task)==='link_only'?'':'<small>Changing accounts requires a new screenshot.</small>');
@@ -638,9 +660,10 @@ function engagementEntry(task,prior=null,assigned=''){
   const choices=accounts.map(account=>{
    if(task.portal!=='Instagram')return '<option value="'+escape(account.username)+'">'+escape(account.username)+'</option>';
    const count=used(account);
+   if(task.task_key?.startsWith('vote-'))return '<option value="'+escape(account.username)+'" '+(count?'disabled':'')+'>'+escape(account.username)+(count?' (proof submitted)':'')+'</option>';
    return '<option value="'+escape(account.username)+'" '+(count>=limit?'disabled':'')+'>'+escape(account.username)+' ('+count+'/'+limit+' used)</option>';
   }).join('');
-  const picker=choices?select('Comment from account','username',choices).replace('Choose comment from account','Choose username'):'';
+  const picker=choices?select(task.task_key?.startsWith('vote-')?'Instagram ID':'Comment from account','username',choices).replace('Choose comment from account','Choose username'):'';
   if(exhausted.length===accounts.length){
    const help='Add '+(accounts.length?'another username':'a username')+' for '+escape(task.portal)+' in your profile to submit proof.';
    return '<div class="comment-unavailable">'+picker+'<p>'+help+'</p><button type="button" class="secondary" data-tab="Profile">Open profile</button></div>';
@@ -653,7 +676,7 @@ function engagementEntry(task,prior=null,assigned=''){
  if(mode!=='link_only')fields+='<label class="comment-image">Screenshot proof<span class="proof-upload">'+proofIcon('upload')+
   '<span><strong>Upload screenshot</strong><small>PNG, JPG, WebP or supported HEIC &middot; Max 15 MB · 40 MP</small></span>'+
   '<input type="file" name="screenshotFile" accept="image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif,.jpg,.jpeg,.png,.webp" '+(keepImage?'':'required data-new-proof')+'></span></label>'+
-  '<small class="proof-note">'+proofIcon('info')+(keepImage?'Leave blank to keep the current proof with the same account.':assigned?'Show the full assigned comment and your Instagram username.':'Show your username and full comment. '+(task.portal==='Instagram'?'An admin will review the screenshot if the username cannot be verified.':'An admin will check the screenshot.'))+'</small>';
+  '<small class="proof-note">'+proofIcon('info')+(keepImage?'Leave blank to keep the current proof with the same account.':task.task_key?.startsWith('vote-')?'Show your Instagram ID and all eligible comments together in one readable screenshot.':assigned?'Show the full assigned comment and your Instagram username.':'Show your username and full comment. '+(task.portal==='Instagram'?'An admin will review the screenshot if the username cannot be verified.':'An admin will check the screenshot.'))+'</small>';
  if(assigned)fields='<input type="hidden" name="assignedComment" value="'+escape(assigned)+'">'+fields;
  if(prior?.assigned_comment)fields='<div class="comment-slot">'+copyableComment(prior.assigned_comment)+'</div>'+fields;
  const id=prior?'name="submission" value="'+prior.id+'"':'name="task" value="'+task.id+'"';
@@ -763,6 +786,7 @@ function proofDate(value,time=false){
   ...(time?{hour:'numeric',minute:'2-digit',hour12:true}:{year:'numeric'})}).replace(/am|pm/g,m=>m.toUpperCase());
 }
 function deleteProofForm(item,label='Delete submission'){
+ if(item.task_key?.startsWith('vote-'))return '';
  if(item.status==='Approved')return '';
  return form('deleteEngagement','<input type="hidden" name="submission" value="'+item.id+'"><input type="hidden" name="proofHash" value="'+escape(item.evidence_hash)+'">',label);
 }
@@ -783,7 +807,7 @@ function taskProofHistory(task,submissions,project){
    item.username?'<strong>'+escape(item.username)+'</strong>':'&mdash;',
    comment,
    image+link+(item.duplicate?'<small class="warning">Possible duplicate</small>':''),
-   badge(item.status)+(item.feedback?'<small>'+escape(item.feedback)+'</small>':'')+
+   badge(item.status)+(item.voting_paise?' · '+salaryMoney(item.voting_paise/100):'')+(item.feedback?'<small>'+escape(item.feedback)+'</small>':'')+
     (correctionOpen(item)?'<small>Correct by '+escape(proofDate(Number(item.correction_until),true))+' IST</small>':''),
    edit||item.status!=='Approved'?'<div class="proof-actions">'+edit+deleteProofForm(item,'Delete')+'</div>':'&mdash;'
   ];
@@ -795,7 +819,11 @@ function taskProofHistory(task,submissions,project){
 }
 function proofProgress(task,submissions){
  const used=submissions.filter(item=>item.status!=='Rejected').length;
- const remaining=Math.max(0,task.submission_limit-used);
+ let remaining=Math.max(0,task.submission_limit-used);
+ if(task.task_key?.startsWith('vote-')){
+  remaining=state.commentAccounts?state.commentAccounts.filter(a=>a.platform==='Instagram'&&!a.usage[task.task_key]).length:
+   Math.max(0,task.submission_limit-submissions.length);
+ }
  const revisions=submissions.filter(item=>item.status==='Changes requested').length;
  return {remaining,revisions,done:!remaining&&!revisions};
 }
@@ -811,9 +839,10 @@ function engagementTaskCards(tasks,project){
  return active.concat(completed).join('');
 }
 function engagementTaskCard(task,project,submissions,remaining,revision,done){
+ const voting=task.task_key?.startsWith('vote-');
  const history=taskProofHistory(task,submissions,project);
  const open=!project.stopped&&taskWindowOpen(task,project);
- const canSubmit=open&&remaining>0;
+ const canSubmit=open&&(remaining>0||voting&&!submissions.length);
  const submissionForm=canSubmit?(task.assigned_comments?'':engagementEntry(task)):'<p class="task-limit-message">'+(project.stopped?'This campaign is stopped.':'The submission window for this task has ended.')+'</p>';
  const instructions=task.instructions?'<div class="task-note">'+proofIcon('bulb')+'<div><h4>Task Instructions</h4><p>'+escape(task.instructions)+'</p></div></div>':'';
  const expires=task.expires_at||task.urgent_deadline?proofDate(taskEnd(task),true):(task.end_date||task.due?proofDate(task.end_date||task.due):'');
@@ -821,7 +850,7 @@ function engagementTaskCard(task,project,submissions,remaining,revision,done){
  const postLink='href="'+escape(task.target_url)+'" target="_blank" rel="noopener noreferrer"';
  const logo=socialLogo(task.portal);
  const assignedPost=`<a class="proof-post" ${postLink}>${logo}Open ${portal} Post${proofIcon('open')}</a>`;
- const submit=done?'<p class="task-finished">'+proofIcon('check')+'You have completed this task.</p>':
+ const submit=done&&!(voting&&!submissions.length)?'<p class="task-finished">'+proofIcon('check')+'You have completed this task.</p>':
   revision&&(!remaining||!open)?'':
   `<section class="proof-submit">
   <div class="proof-intro"><span class="cloud-mark">${proofIcon('upload')}</span>
@@ -833,11 +862,11 @@ function engagementTaskCard(task,project,submissions,remaining,revision,done){
  </section>`;
  return `<details name="post-tasks" data-task-end="${taskCardEnd(task,project)}" data-post-task="${task.id}" class="proof-card${revision?' needs-changes':''}">
   <summary class="task-overview">
-   <div class="proof-top"><span>${logo}${portal} task</span>${expires?'<time title="India Standard Time">'+proofIcon('clock')+' Expires '+expires+'</time>':''}</div>
+   <div class="proof-top"><span>${logo}${portal} ${voting?"voting ":""}task</span>${expires?'<time title="India Standard Time">'+proofIcon('clock')+' Expires '+expires+'</time>':''}</div>
    <h3><span class="task-name">${escape(task.title)}</span>${proofIcon('down')}</h3>
-   <p class="proof-description">${task.username_limit?task.submission_limit+' submission'+(task.submission_limit===1?'':'s')+' · Max '+task.comments_per_id+' per username':task.portal==='Instagram'?task.comments_per_id+' comment'+(task.comments_per_id===1?'':'s')+' per username':task.submission_limit+' submission'+(task.submission_limit===1?'':'s')+' per member'}.</p>
-   <div class="proof-stats"><span>${proofIcon('wallet')}<b>${salaryMoney((task.effective_pay_paise??250)/100)}</b> per approval</span>
-    <strong class="${done?'task-status-completed':revision?'task-status-revision':'task-status-remaining'}">${proofIcon(done?'check':'clock')}${done?'Completed':revision?'Changes requested':remaining+' submission'+(remaining===1?'':'s')+' left'}</strong></div>
+   <p class="proof-description">${voting?'One screenshot per Instagram ID · Up to ₹15 per proof':task.username_limit?task.submission_limit+' submission'+(task.submission_limit===1?'':'s')+' · Max '+task.comments_per_id+' per username':task.portal==='Instagram'?task.comments_per_id+' comment'+(task.comments_per_id===1?'':'s')+' per username':task.submission_limit+' submission'+(task.submission_limit===1?'':'s')+' per member'}.</p>
+   <div class="proof-stats"><span>${proofIcon('wallet')}${voting?'<b>₹1</b> per comment':'<b>'+salaryMoney((task.effective_pay_paise??250)/100)+'</b> per approval'}</span>
+    <strong class="${done?'task-status-completed':revision?'task-status-revision':'task-status-remaining'}">${proofIcon(done?'check':'clock')}${voting&&!remaining&&!submissions.length?'No available IDs':done?'Completed':revision?'Changes requested':remaining+' submission'+(remaining===1?'':'s')+' left'}</strong></div>
   </summary>
   <section class="task-content">${assignedPost}${instructions}</section>
   ${revision?'<p class="task-finished">Changes requested. Open Submission History to review feedback and edit your proof.</p>':''}
@@ -946,7 +975,7 @@ function commentEditor(rows=[]){
 function planComments(form,clean=false){
  const section=form.querySelector('.comment-plan');
  if(!section)return;
- section.hidden=form.elements.portal.value!=='Instagram';
+ section.hidden=form.elements.taskType?.value==='voting'||form.elements.portal.value!=='Instagram';
  const body=section.querySelector('[data-plan-body]');
  body.hidden=!section.querySelector('[data-assign-comments]').checked;
  if(section.hidden||body.hidden)return;
@@ -1022,6 +1051,11 @@ function assignmentSummary(project){
 }
 function assignmentPreview(form,boxes){
  const panel=form.querySelector('[data-assignment-summary]');
+ if(form.elements.taskType?.value==='voting'){
+  const count=Array.from(boxes).filter(box=>box.checked).length;
+  panel.textContent=count+' member'+(count===1?'':'s')+' · One proof per Instagram ID · Manual approval';
+  return;
+ }
  const {taskPay,submissionLimit,portal,commentsPerId}=form.elements;
  const units=submissionLimit.validity.valid?Number(submissionLimit.value):0;
  const price=taskPay.value===''?Number(panel.dataset.price):Math.round(Number(taskPay.value)*100);
@@ -1182,7 +1216,10 @@ function postTaskFields(project,assignments=[]){
  const price=task?.pay_paise==null?'':(task.pay_paise/100).toFixed(2);
  return '<input type="hidden" name="campaign" value="'+project.id+'">'+
   (task?'<input type="hidden" name="taskKey" value="'+escape(task.task_key)+'">':'')+
-  (task?'':'<div class="post-fields">')+input('Task name','title','maxlength="160" value="'+escape(task?.title||'')+'"')+
+  (task?'':'<div class="post-fields">')+
+  '<label>Task type<select name="taskType" '+(task?'disabled':'')+'><option value="regular">Regular</option><option value="voting" '+(task?.task_key?.startsWith('vote-')?'selected':'')+'>Voting</option></select></label>'+
+  '<small data-vote-note hidden>Instagram voting · One screenshot per ID. Reviewers approve ₹1 per eligible comment, up to ₹15 per proof.</small>'+
+  input('Task name','title','maxlength="160" value="'+escape(task?.title||'')+'"')+
   taskInstructionsField(task)+
   '<div class="task-field-pair">'+select('Platform','portal',options(state.portals,p=>p,p=>p))+
   proofSelector()+'</div>'+
@@ -1239,7 +1276,7 @@ function taskGroupStatus(group,now=Date.now()+clockOffset){
  const open=tasks.filter(task=>!task.member_archived_at&&!project.stopped&&task.task_state!=='Stopped'&&now<deadline(task));
  const available=open.filter(task=>{
   const reviews=byTask.get(task.id)||[];
-  return reviews.some(proof=>proof.status==='Changes requested')||reviews.filter(proof=>proof.status!=='Rejected').length<(post?Number(task.submission_limit||1):1);
+  return reviews.some(proof=>proof.status==='Changes requested')||reviews.filter(proof=>task.task_key?.startsWith('vote-')||proof.status!=='Rejected').length<(post?Number(task.submission_limit||1):1);
  });
  const category=pending||corrections?'review':available.length?'active':'completed';
  const ends=tasks.map(deadline).filter(Number.isFinite);
@@ -1310,7 +1347,7 @@ function projectPostTasks(project){
    summary.category==='completed'&&projectOpen?'<button type="button" class="secondary" data-duplicate-task="'+task.id+'">Duplicate task</button>':''
   ].join('');
   return '<li class="platform-'+platformKey(task.portal)+'"><span class="task-platform-mark">'+socialLogo(task.portal)+'</span>'+
-   '<div><strong>'+escape(task.title)+' <span class="task-lifecycle">'+summary.label+'</span></strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+'</small><small>'+group.tasks.length+' members · '+(task.username_limit?task.submission_limit+' per member · Max '+task.comments_per_id+' per username · ':'')+summary.target+' submissions'+(state.user?.tabs&&!state.user.tabs.includes('Finance')?'':' · '+salaryMoney(rate/100)+' each · '+salaryMoney(estimate/100)+' est.')+'</small>'+(task.assigned_comments?commentTracking(group):'')+'</div>'+
+   '<div><strong>'+escape(task.title)+' <span class="task-lifecycle">'+summary.label+'</span></strong><small>'+escape(task.portal)+' &middot; '+escape(dates)+'</small><small>'+group.tasks.length+' members · '+(task.username_limit?task.submission_limit+' per member · Max '+task.comments_per_id+' per username · ':'')+(task.task_key?.startsWith('vote-')?'Voting · One proof per ID · Manual approval':summary.target+' submissions'+(state.user?.tabs&&!state.user.tabs.includes('Finance')?'':' · '+salaryMoney(rate/100)+' each · '+salaryMoney(estimate/100)+' est.'))+'</small>'+(task.assigned_comments?commentTracking(group):'')+'</div>'+
    '<div class="task-assignment-info">'+summary.approved+' / '+summary.target+' approved · '+Math.round(100*summary.approved/summary.target)+'%<progress aria-label="Approved submissions" value="'+summary.approved+'" max="'+summary.target+'"></progress><small>'+summary.pending+' submitted · '+Math.max(0,summary.target-summary.approved-summary.pending-summary.corrections)+' '+(summary.available?'remaining':'unfilled')+(summary.corrections?' · '+summary.corrections+' corrections':'')+'</small></div>'+
    '<div class="post-task-actions">'+controls+review+(menu?'<details class="task-action-menu"><summary aria-label="More actions for '+escape(task.title)+'">⋯</summary><div>'+menu+'</div></details>':'')+'</div></li>';
  };
@@ -1361,8 +1398,8 @@ function openTaskEditor(id,extend=false){
   fields.expiryMode.value='hours';
   changeExpiryMode(fields.expiryMode);
  }
- syncProofSelector(fields);
- syncMemberSelection(taskForm);
+ fields.portal.toggleAttribute('data-platform-locked',fields.portal.disabled);
+ syncVoting(taskForm);
  dialog.querySelector('[data-cancel-task-edit]').addEventListener('click',()=>dialog.close());
  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
  app.append(dialog);
@@ -1387,8 +1424,8 @@ function duplicatePostTask(id,button){
  fields.taskPay.value=task.pay_paise==null?'':(task.pay_paise/100).toFixed(2);
  fields.submissionLimit.value=task.username_limit||task.submission_limit||1;
  fields.commentsPerId.value=task.portal==='Instagram'&&!task.username_limit?1:task.comments_per_id||1;
- syncProofSelector(fields);
- syncMemberSelection(taskForm);
+ fields.taskType.value=task.task_key.startsWith('vote-')?'voting':'regular';
+ syncVoting(taskForm);
  taskForm.dataset.edited='true';
  editor.open=true;
  fields.title.focus();
@@ -1597,9 +1634,12 @@ function assignmentTaskSelector(groups){
 function reviewDecision(action,id,status,deleted=false,proof=null){
  const choices=['Approved','Changes requested','Rejected'].filter(value=>value!==status&&!(deleted&&value==='Changes requested'));
  const hash=proof?'<input type="hidden" name="proofHash" value="'+escape(proof.evidence_hash)+'">':'';
+ const voting=proof?.task_key?.startsWith('vote-');
+ const amount=voting?(status==='Approved'?'<strong>Voting · ₹'+Number(proof.voting_paise)/100+' approved</strong>':
+  '<label class="vote-amount">Voting · Approval amount (₹)<input name="approvalAmount" type="number" min="1" max="15" step="1" inputmode="numeric" placeholder="₹1–15"><small>₹1 per verified comment · Max ₹15</small></label>'):'';
  const quick=status==='Submitted'?'<button type="button" data-approve>Approve</button>':'';
  const previous='<input type="hidden" name="previousStatus" value="'+escape(status)+'">';
- return form(action,previous+hash+'<input type="hidden" name="submission" value="'+id+'">'+quick+'<select required name="status" aria-label="New status"><option value="">Choose status</option>'+options(choices,x=>x,x=>x)+'</select><input hidden disabled name="feedback" maxlength="1500" aria-label="Feedback" placeholder="Required feedback">','Save');
+ return form(action,previous+hash+amount+'<input type="hidden" name="submission" value="'+id+'">'+quick+'<select required name="status" aria-label="New status"><option value="">Choose status</option>'+options(choices,x=>x,x=>x)+'</select><input hidden disabled name="feedback" maxlength="1500" aria-label="Feedback" placeholder="Required feedback">','Save');
 }
 const listPages={posts:0,links:0,progress:0};
 function listPage(items,key){
@@ -1709,6 +1749,8 @@ function assignmentResults(){
  const available=groups.flatMap(group=>[...group.tasks,...group.proofs.filter(proof=>proof.name)]);
  const groupSelect='<label>Team / group<select data-assignment-filter="group"><option value="">All teams</option>'+state.teamGroups.map(g=>'<option value="'+g.id+'" '+(String(g.id)===assignmentGroup?'selected':'')+'>'+escape(g.name)+'</option>').join('')+'</select></label>';
  const titleSelect=assignmentTaskSelector(groups);
+ const votingSelected=groups.find(g=>g.key===assignmentTitle)?.task.task_key?.startsWith('vote-');
+ const votingHelp=votingSelected?'<p class="vote-review-note"><strong>Instagram voting</strong> · Verify the visible comments for each ID. Enter ₹1 per eligible comment, up to ₹15 per proof. AI counts are estimates.</p>':'';
  const members=[...new Map(available.filter(row=>matchesAssignment(row,false)).map(task=>[task.member,task.name])).entries()];
  if(!members.some(([id])=>String(id)===assignmentMember))assignmentMember='';
  const memberSelect='<label>Member<select data-assignment-filter="member"><option value="">All members</option>'+members.map(([id,name])=>'<option value="'+id+'" '+(String(id)===assignmentMember?'selected':'')+'>'+escape(name)+'</option>').join('')+'</select></label>';
@@ -1730,7 +1772,7 @@ function assignmentResults(){
  }).join('');
  const correctionHint=assignmentStatus==='Submitted'&&proofs.some(proof=>proof.status==='Changes requested')?' Requested changes are available under Needs review.':'';
  const table=rows?'<div class="table-scroll"><table class="workspace-table review-grid"><thead><tr><th class="row-number" scope="col">#</th><th>Project</th><th>Task</th><th>Member</th><th>Platform</th><th class="review-status-heading">Status</th><th>Proof</th><th>Change status</th></tr></thead><tbody>'+rows+'</tbody></table></div>':empty('No task submissions match these filters.'+correctionHint);
- const summary='<section class="panel"><div class="assignment-filters">'+projectSelect+groupSelect+titleSelect+memberSelect+statusSelect+sortSelect+'</div><div class="assignment-summary"><p><strong>'+statusCount+' '+(assignmentStatus==='All statuses'?'matching':assignmentStatus.toLowerCase())+'</strong> &middot; '+proofs.length+' task submissions</p><button type="button" class="secondary" data-member-report '+(assignmentMember?'':'disabled title="Select a member first"')+'>Download member breakdown (.xlsx)</button></div>'+legend+posts.nav+table+posts.bottomNav+'</section>';
+ const summary='<section class="panel"><div class="assignment-filters">'+projectSelect+groupSelect+titleSelect+memberSelect+statusSelect+sortSelect+'</div>'+votingHelp+'<div class="assignment-summary"><p><strong>'+statusCount+' '+(assignmentStatus==='All statuses'?'matching':assignmentStatus.toLowerCase())+'</strong> &middot; '+proofs.length+' task submissions</p><button type="button" class="secondary" data-member-report '+(assignmentMember?'':'disabled title="Select a member first"')+'>Download member breakdown (.xlsx)</button></div>'+legend+posts.nav+table+posts.bottomNav+'</section>';
  const linkTasks=state.tasks.filter(row=>matchesAssignment(row)).filter(task=>!assignmentProject||String(task.campaign)===assignmentProject).filter(task=>!assignmentMember||String(task.member)===assignmentMember);
  const linkTasksById=new Map(linkTasks.map(task=>[task.id,task]));
  const links=listPage(sortAssignmentSubmissions(state.submissions.filter(item=>linkTasksById.has(item.task)&&matchesAssignmentStatus(item)),assignmentSort,item=>linkTasksById.get(item.task)?.title),'links');
@@ -2163,7 +2205,8 @@ app.addEventListener('toggle',event=>{
  if(event.target.matches('[data-post-task]'))void recordTaskOpen('post',event.target.dataset.postTask);
  if(event.target.matches('[data-link-task]'))void recordTaskOpen('link',event.target.dataset.linkTask);
  const form=event.target.querySelector(':scope > form');
- if(form){syncProofSelector(form.elements);syncMemberSelection(form)}
+ if(form?.elements.taskType)syncVoting(form);
+ else if(form){syncProofSelector(form.elements);syncMemberSelection(form)}
  if(event.target.matches('.urgent-create'))for(const request of event.target.querySelectorAll('form'))syncMemberSelection(request);
 },true);
 function submissionLimits(project,proofLabel='links'){
@@ -2311,8 +2354,38 @@ function payrollPeriod(rows){
  const picker=`<label>Salary month<select data-salary-month>${months.map(m=>`<option value="${escape(m)}" ${m===month?'selected':''}>${new Date(m+'-01T00:00:00Z').toLocaleDateString('en-IN',{month:'long',year:'numeric',timeZone:'UTC'})}</option>`).join('')}</select></label>`;
  return {month,picker,closed:month<=state.closedThrough};
 }
+async function drawSalaryQr(canvas,qr){
+ const bytes=Uint8Array.from(atob(qr.split(',')[1]),c=>c.charCodeAt(0));
+ const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}));
+ try{
+  canvas.width=bitmap.width;
+  canvas.height=bitmap.height;
+  canvas.getContext('2d').drawImage(bitmap,0,0);
+ }finally{bitmap.close();}
+}
+async function confirmSalaryClaim(data){
+ const dialog=document.createElement('dialog');
+ dialog.className='member-dialog payout-dialog';
+ dialog.setAttribute('aria-labelledby','confirm-claim-title');
+ dialog.innerHTML='<h2 id="confirm-claim-title">Confirm salary claim</h2>'+
+  '<p>'+displayDate(data.month)+' &middot; '+escape(data.preference)+'</p>'+
+  '<strong class="salary-amount">'+salaryMoney(Number(data.expectedPaise)/100)+'</strong>'+
+  (data.qr?'<canvas role="img" aria-label="Your UPI payment QR"></canvas><p>Check that this QR belongs to your receiving account.</p>':'<p>You selected cash payment.</p>')+
+  '<div class="dialog-actions"><button type="button" class="secondary" autofocus>Cancel</button><button type="button" data-confirm-claim>Confirm Claim</button></div>';
+ if(data.qr)await drawSalaryQr(dialog.querySelector('canvas'),data.qr);
+ dialog.querySelector('button').onclick=()=>dialog.close();
+ dialog.querySelector('[data-confirm-claim]').onclick=()=>dialog.close('confirm');
+ document.body.append(dialog);
+ return new Promise(resolve=>{
+  dialog.onclose=()=>{dialog.remove();resolve(dialog.returnValue==='confirm');};
+  dialog.showModal();
+ });
+}
 function claimFields(month,paise){
- return '<input type="hidden" name="expectedPaise" value="'+paise+'"><input type="hidden" name="month" value="'+escape(month)+'"><div class="pay-grid">'+select('Bank','bank',options(state.salaryBanks,x=>x,x=>x))+'<label hidden>Other bank name<input disabled name="otherBank" maxlength="100"></label>'+input('Account holder','holder','maxlength="120"')+input('Account number','accountNumber','inputmode="numeric" pattern="[0-9]{6,24}" maxlength="24"')+input('IFSC','ifsc','pattern="[A-Za-z]{4}0[A-Za-z0-9]{6}" maxlength="11"')+input('Branch','branch','maxlength="120"')+'</div>';
+ return '<input type="hidden" name="expectedPaise" value="'+paise+'"><input type="hidden" name="month" value="'+escape(month)+'">'+
+  '<fieldset class="payout-choice"><legend>Payment preference</legend>'+
+  ['UPI','Cash'].map(method=>'<label><input type="radio" name="preference" required value="'+method+'">'+method+'</label>').join('')+
+  '</fieldset><div class="qr-zone" hidden><label>Upload your UPI QR screenshot<input type="file" data-qr-file accept="image/png,image/jpeg,image/webp" disabled></label><small>Use your receive-money QR. Crop out balances and unrelated details. PNG, JPG or WebP up to 10 MB.</small><canvas hidden role="img" aria-label="Your payment QR preview"></canvas></div>';
 }
 function reportFields(){
  return '<label>Receipt image (optional)<input type="file" accept="image/png,image/jpeg,image/webp" data-receipt></label><small>Crop out unrelated bank details.</small><label>Email message (optional)<textarea data-note maxlength="500" rows="2" placeholder="Add a personal note"></textarea></label>';
@@ -2355,7 +2428,7 @@ function reportTools(r,c){
 function reportSelection(root){
  return {note:root.querySelector('[data-note]')?.value.trim(),file:root.querySelector('[data-receipt]')?.files[0]};
 }
-async function reportInput({note,file}){
+async function reportInput({note,file},kind="receipt"){
  if(!file)return {note};
  if(file.size>10*1024*1024||!['image/jpeg','image/png','image/webp'].includes(file.type))throw Error('Choose a PNG, JPG or WebP under 10 MB.');
  const image=await createImageBitmap(file);
@@ -2369,7 +2442,7 @@ async function reportInput({note,file}){
   ctx.fillRect(0,0,canvas.width,canvas.height);
   ctx.drawImage(image,0,0,canvas.width,canvas.height);
   const receipt=canvas.toDataURL('image/jpeg',.92);
-  if(receipt.length>2000000)throw Error('Crop the receipt and try again.');
+  if(receipt.length>2000000)throw Error('Crop the '+kind+' and try again.');
   return {note,receipt};
  }finally{image.close();}
 }
@@ -2406,7 +2479,8 @@ async function handleReport(button){
 }
 function paymentDetail(c){
  if(!c)return '';
- return `<details><summary>Details</summary>Claimed ${displayDate(c.date)}${c.paidOn?`<br>Paid ${displayDate(c.paidOn)}<br>${escape(c.method)} &middot; ${escape(c.reference)}`:c.status==='Paid'?'<br>Historical payment, reference unavailable.':''}</details>${state.salaryReports&&c.status==='Paid'?'<span class="salary-report" data-claim="'+escape(c.id)+'">'+reportButton('download','Download PDF')+'</span>':''}`;
+ const scan=c.preference==='UPI'&&c.status==='In progress'&&state.user.role==='admin';
+ return (scan?'<button type="button" data-salary-qr="'+escape(c.id)+'">View UPI QR</button>':c.preference?'<strong class="pay-method">'+escape(c.preference)+'</strong>':'')+`<details><summary>Details</summary>Claimed ${displayDate(c.date)}${c.paidOn?`<br>Paid ${displayDate(c.paidOn)}<br>${escape(c.method)} &middot; ${escape(c.reference)}`:c.status==='Paid'?'<br>Historical payment, reference unavailable.':''}</details>${state.salaryReports&&c.status==='Paid'?'<span class="salary-report" data-claim="'+escape(c.id)+'">'+reportButton('download','Download PDF')+'</span>':''}`;
 }
 function salaryClaimControl(){
  const enabled=!state.claimsPaused;
@@ -2437,12 +2511,12 @@ function adminSalary(){
    else action='Access revoked';
   }
   const selectable=status==='Claimed'&&claim;
-  const pay=selectable?`<label><input type="checkbox" data-pay-id="${id}" data-paise="${Math.round(claim.amount*100)}" aria-label="Record payment for ${escape(r.name)}"> Paid externally</label>
+  const pay=selectable?`<label><input type="checkbox" data-pay-id="${id}" data-preference="${escape(claim.preference||'')}" data-paise="${Math.round(claim.amount*100)}" aria-label="Record payment for ${escape(r.name)}"> Paid externally</label>
    <input hidden disabled maxlength="80" placeholder="UTR / receipt no." aria-label="Reference for ${escape(r.name)}" data-pay-reference>
    ${claim.months.length>1?`<strong>Entire claim ${salaryMoney(claim.amount)} (${claim.months.map(displayDate).join(', ')})</strong>`:''}`:'';
   return `<tr data-person="${escape(r.name+' '+(r.email||''))}" data-pay-status="${status}"><td>${i+1}</td><th scope="row">${escape(r.name)}${r.archived_at?' (archived)':''}<small>${escape(r.email||'')}</small></th><td>${r.approved}</td><td>${salaryMoney(r.paise/100)}</td><td>${badge(status)}</td><td>${pay}${state.salaryReports&&selectable?statementDialog(r,claim,'extra',reportFields()+'<div class="statement-actions"><button type="button" data-statement-close>Done</button></div>'):''}${action}${reportTools(r,claim)}</td></tr>`;
  }).join('');
- const settle=totals.pending?form('markSalaryPaid',`<div class="pay-tools"><label>Payment date<input type="date" name="date" required max="${state.today}" value="${state.today}"></label>${select('Method','method',options(['Bank transfer','UPI','Cash','Other'],x=>x,x=>x))}</div><small>Only select completed transfers. Each needs a unique reference. No money is sent.</small>${state.salaryReports?'<label><input type="checkbox" name="emailStatements"> Email each selected member their statement after recording payment</label>'+approvalOption()+'<small>Keep this tab open until processing finishes. Attached receipts are saved even when email is off.</small>':''}`,'Mark selected paid'):'';
+ const settle=totals.pending?form('markSalaryPaid',`<div class="pay-tools"><label>Payment date<input type="date" name="date" required max="${state.today}" value="${state.today}"></label>${state.claims.some(c=>!c.preference&&c.status==='In progress')?select('Legacy payment method','method',options(['Bank transfer','UPI','Cash','Other'],x=>x,x=>x)).replace(' required',''):''}</div><small>Only select completed transfers. Each needs a unique reference. No money is sent.</small>${state.salaryReports?'<label><input type="checkbox" name="emailStatements"> Email each selected member their statement after recording payment</label>'+approvalOption()+'<small>Keep this tab open until processing finishes. Attached receipts are saved even when email is off.</small>':''}`,'Mark selected paid'):'';
  return panel('Monthly payroll',salaryClaimControl()+filters+'<div class="pay-cards">'+cards+'</div><small>Totals cover the whole month. Target payout dates are the 5th through 7th.</small>')+
  panel('Members',`<div class="pay-tools"><button class="secondary" data-salary-sheet="${month}" ${totals.pending?'':'disabled'}>Pending payments (.xlsx)</button><button class="secondary" data-salary-sheet="">All claims (.xlsx)</button></div>
  <div class="table-scroll"><table class="workspace-table pay-table"><thead><tr><th>#</th><th>Member</th><th>Approved</th><th>Earned</th><th>Status</th><th>Action</th></tr></thead><tbody>${body}</tbody></table></div><p id="pay-empty" hidden>No matching earnings.</p>${settle}`);
@@ -2459,6 +2533,27 @@ function filterPayroll(){
  }
  app.querySelector('#pay-empty').hidden=!!n;
 }
+app.addEventListener('click',async event=>{
+ const button=event.target.closest('[data-salary-qr]');
+ if(!button)return;
+ const claim=state.claims.find(c=>c.id===button.dataset.salaryQr);
+ if(!claim)return;
+ button.disabled=true;
+ try{
+  const {qr}=await request('salary-qr?id='+encodeURIComponent(claim.id));
+  if(!button.isConnected)return;
+  const dialog=document.createElement('dialog');
+  dialog.className='member-dialog payout-dialog';
+  dialog.setAttribute('aria-label','UPI payment');
+  dialog.innerHTML='<h2>'+escape(claim.name)+'</h2><small>'+claim.months.map(displayDate).join(', ')+'</small><strong class="salary-amount">'+salaryMoney(claim.amount)+'</strong><canvas role="img" aria-label="UPI payment QR"></canvas><p>Scan in your UPI app. Verify the recipient and amount before paying. After payment, select Paid externally and enter the UTR.</p><button type="button">Close</button>';
+  await drawSalaryQr(dialog.querySelector('canvas'),qr);
+  dialog.querySelector('button').onclick=()=>dialog.close();
+  dialog.onclose=()=>dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+ }catch(error){message(error.message);}
+ finally{button.disabled=false;}
+});
 function togglePayment(box){
  const ref=box.closest('td').querySelector('[data-pay-reference]');
  ref.hidden=ref.disabled=!box.checked;
@@ -2472,16 +2567,14 @@ function salary(){
  const amount=record?.amount||0;
  const prior=state.claims.find(c=>c.months.includes(month));
  const status=prior?.status||(!closed?'Open for approvals':amount?(state.claimsPaused?'Claims paused':'Ready to claim'):'No earnings');
- const bank=state.reuseBank;
- const reuse=bank?form('claimSalary',`<input type="hidden" name="month" value="${month}"><input type="hidden" name="expectedPaise" value="${Math.round(amount*100)}"><input type="hidden" name="reuse" value="${escape(bank.id)}"><small>${escape(bank.bank)} ending ${escape(bank.ending)}</small>`,'Claim using saved bank'):'';
- const claim=!state.claimsPaused&&closed&&!prior&&amount>0?reuse+'<details><summary>Use new bank details</summary>'+form('claimSalary',claimFields(month,Math.round(amount*100)),'Submit claim for '+salaryMoney(amount))+'</details>':'';
+ const claim=!state.claimsPaused&&closed&&!prior&&amount>0?form('claimSalary',claimFields(month,Math.round(amount*100)),'Claim '+salaryMoney(amount)):'';
  const projects=state.salaryProjects.filter(r=>r.month===month);
  const breakdown=projects.map(r=>`<tr><th>${escape(r.title)}</th><td>${r.approved}</td><td>${salaryMoney(r.paise/100)}</td></tr>`).join('');
  const balance=Math.round(amount*100)-projects.reduce((sum,r)=>sum+Number(r.paise),0);
  const history=state.claims.map(c=>`<tr><th>${c.months.map(displayDate).join(', ')}</th><td>${salaryMoney(c.amount)}</td><td>${badge(c.status)}${paymentDetail(c)}</td></tr>`).join('');
  const rows=state.salary.map(r=>`<tr><th>${displayDate(r.month)}</th><td>${r.approved}</td><td>${salaryMoney(r.amount)}</td></tr>`).join('');
  const table=(titles,content)=>'<div class="table-scroll"><table class="workspace-table"><thead><tr>'+titles.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+content+'</tbody></table></div>';
- return panel('Monthly earnings',picker+`<p>${record?.approved||0} approved &middot; ${status}</p><strong class="salary-amount">${salaryMoney(amount)}</strong><p>${state.claimsPaused?'New claims are temporarily paused. Your earnings and existing claims are unchanged.':'Claims open on the 2nd at midnight IST.'} Target payments on the 5th to 7th. Later approvals roll into the current month.</p>`+claim+
+ return panel('Monthly earnings',picker+`<div class="salary-hero"><div><small>${record?.approved||0} approvals</small><strong class="salary-amount">${salaryMoney(amount)}</strong></div>${badge(status)}</div><p>${state.claimsPaused?'New claims are temporarily paused. Your earnings and existing claims are unchanged.':'Claims open on the 2nd at midnight IST.'} Target payments on the 5th to 7th. Later approvals roll into the current month.</p>`+claim+
  (breakdown?table(['Project','Approved','Earned'],breakdown):'')+(balance?'<small>Difference from available project records '+salaryMoney(balance/100)+'</small>':''))+
  panel('Total earnings '+salaryMoney(state.salary.reduce((sum,r)=>sum+r.amount,0)),rows?table(['Month','Approved','Earned'],rows):empty('No earnings yet.'))+
  panel('Payment history',history?table(['Month','Amount','Status'],history):empty('No claims yet.'));
@@ -2580,7 +2673,7 @@ async function mountSubAdmins(root){
    <label>Google email<input type="email" name="email" required maxlength="254" autocomplete="off" placeholder="name@example.com" ${entry?'readonly':''} value="${escape(entry?.email||'')}"></label>
    <div class="access-row"><strong>Tab access</strong><label><input type="checkbox" data-all-tabs>Select all</label></div>
    <div class="access-grid">${tabs.map(name=>`<label><input type="checkbox" name="tabs" value="${escape(name)}" ${entry?.tabs.includes(name)?'checked':''}>${navigationIcon(name)}${escape(adminTabLabel(name))}</label>`).join('')}</div>
-   <small>Selected tabs allow management across all projects. Salary includes bank details. Finance includes pay rates. Only the owner can manage sub-admins.</small>
+   <small>Selected tabs allow management across all projects. Salary includes payment QR screenshots and historical bank details. Finance includes pay rates. Only the owner can manage sub-admins.</small>
    <div class="access-row"><button type="submit">${entry?'Save changes':'Add sub-admin'}</button>${entry?'<button type="button" class="secondary" data-cancel-access>Cancel</button>':''}</div>
   </form>`;
   root.innerHTML=`<section class="panel" data-access-editor></section>
@@ -2675,6 +2768,7 @@ function applyReview(action,review){
  const rows=post?state.engagementSubmissions:state.submissions;
  const tasks=post?state.engagementTasks:state.tasks;
  const item=rows.find(row=>row.id===review.id);
+ if(item&&post&&item.task_key?.startsWith("vote-"))item.voting_paise=review.voting_paise;
  if(item)Object.assign(item,{status:review.status,feedback:review.feedback,correction_until:review.correction_until});
  const task=tasks.find(row=>row.id===review.task);
  if(task)task.status=review.taskStatus;
@@ -3005,7 +3099,28 @@ document.addEventListener('click',async event=>{
  }
 });
 document.addEventListener('change',async event=>{
+ if(event.target.name==='preference'){
+  const zone=event.target.form.querySelector('.qr-zone');
+  const upload=zone.querySelector('input');
+  zone.hidden=upload.disabled=event.target.value!=='UPI';
+  upload.required=!zone.hidden;
+  if(zone.hidden){upload.value='';const canvas=zone.querySelector('canvas');canvas.width=0;canvas.hidden=true;}
+  return;
+ }
+ if(event.target.matches('[data-qr-file]')){
+  const input=event.target, file=input.files[0], preview=input.closest('.qr-zone').querySelector('canvas');
+  preview.hidden=true;
+  if(!file)return;
+  try{
+   const {receipt}=await reportInput({file},'UPI screenshot');
+   const canvas=document.createElement('canvas');
+   await drawSalaryQr(canvas,receipt);
+   if(input.files[0]===file){preview.width=canvas.width;preview.height=canvas.height;preview.getContext('2d').drawImage(canvas,0,0);preview.hidden=false;}
+  }catch(error){if(input.files[0]===file){input.value='';message(error.message);}}
+  return;
+ }
  if(event.target.name==='expiryMode')changeExpiryMode(event.target);
+ if(event.target.name==='taskType'){syncVoting(event.target.form);return}
  if(event.target.name==='portal')syncProofSelector(event.target.form?.elements);
  if(event.target.matches('[data-original-account]')&&event.target.form.elements.screenshotFile){
   const screenshot=event.target.form.elements.screenshotFile;
@@ -3059,7 +3174,6 @@ document.addEventListener('change',async event=>{
   event.target.closest('.project-team').querySelector('[data-member-results]').innerHTML=memberProgress(project,event.target.value);
  }
  if(event.target.matches('input[name="taskBased"]')){const form=event.target.form;const platformSection=form?.querySelector('[data-project-platforms]');if(platformSection)platformSection.hidden=event.target.checked;const target=form?.querySelector('[data-target-field] input[name="target"]');const wrapper=form?.querySelector('[data-target-field]');if(target){target.disabled=event.target.checked;target.required=!event.target.checked;if(wrapper)wrapper.hidden=event.target.checked;}}
- if(event.target.name==='bank'){const other=event.target.form.elements.otherBank;other.disabled=event.target.value!=='Other';other.required=!other.disabled;other.parentElement.hidden=other.disabled;}
  if(event.target.name==='platforms'){
   const limit=event.target.closest('.portal-setting')?.querySelector('[data-limit]');
   if(!limit)return;
@@ -3071,6 +3185,12 @@ document.addEventListener('change',async event=>{
   const approve=event.target.form.querySelector('[data-approve]');
   if(approve)approve.hidden=Boolean(event.target.value);
   const needed=['Changes requested','Rejected'].includes(event.target.value);
+  const amount=event.target.form.elements.approvalAmount;
+  if(amount){
+   amount.disabled=needed;
+   amount.closest('label').hidden=needed;
+   amount.required=event.target.value==='Approved';
+  }
   feedback.hidden=feedback.disabled=!needed;
   feedback.required=needed;
   if(needed)feedback.focus();else feedback.value='';
@@ -3135,6 +3255,10 @@ app.addEventListener('click',event=>{
  if(approve){
   if(pending)return;
   const form=approve.form;
+  if(form.elements.approvalAmount){
+   form.elements.approvalAmount.required=true;
+   if(!form.elements.approvalAmount.reportValidity())return;
+  }
   form.elements.status.value='Approved';
   form.requestSubmit();
   return;
@@ -3186,7 +3310,7 @@ app.addEventListener('submit',async event=>{
    if(!confirm('Revoke admin access for '+data.email+' and sign them out?'))return;
   }else if(!data.tabs.length)return message('Choose at least one tab.');
  }
- if(form.elements.submissionLimit&&form.elements.portal?.value==='Instagram'&&!form.elements.submissionLimit.hasAttribute('data-legacy')){
+ if(form.elements.taskType?.value!=='voting'&&form.elements.submissionLimit&&form.elements.portal?.value==='Instagram'&&!form.elements.submissionLimit.hasAttribute('data-legacy')){
   data.usernamesPerMember=data.submissionLimit;
   delete data.submissionLimit;
  }
@@ -3205,13 +3329,12 @@ app.addEventListener('submit',async event=>{
    const extra=box.closest('td').querySelector('[data-pay-extra]');
    const selection=extra?reportSelection(extra):{};
    if(data.emailStatements||selection.file||selection.note)reports.push({id:box.dataset.payId,selection});
-   data.payments.push({id:box.dataset.payId,paise:Number(box.dataset.paise),reference:ref.value.trim(),date:data.date,method:data.method});
+   data.payments.push({id:box.dataset.payId,paise:Number(box.dataset.paise),reference:ref.value.trim(),date:data.date,method:box.dataset.preference||data.method});
   }
   const total=data.payments.reduce((sum,item)=>sum+item.paise,0);
-  if(!confirm('Record '+selected.length+' completed payments totaling '+salaryMoney(total/100)+' via '+data.method+' on '+displayDate(data.date)+'? '+(data.emailStatements?'Email statements to all selected members. ':'')+'Confirm only after successful transfer.'))return;
+  if(!confirm('Record '+selected.length+' completed payments totaling '+salaryMoney(total/100)+' via '+[...new Set(data.payments.map(p=>p.method))].join(' / ')+' on '+displayDate(data.date)+'? '+(data.emailStatements?'Email statements to all selected members. ':'')+'Confirm only after successful transfer.'))return;
  }
- if(action==='archivedClaim'&&!confirm('Record a claim for this archived member using the supplied bank details?'))return;
- if(action==='claimSalary'&&data.reuse&&!confirm('Claim '+displayDate(data.month)+' using the account ending '+state.reuseBank.ending+'?'))return;
+ if(action==='archivedClaim'&&!confirm('Record a claim for this archived member using the selected payment preference?'))return;
  if(action==='teamGroup'||action==='urgentTask')data.members=Array.from(form.querySelectorAll('[name=members]:checked'),el=>el.value);
  if(action==='editProject'||action==='campaigns'){
   const enabledPlatforms=Array.from(form.querySelectorAll('[data-plan-platform]:checked'),el=>el.closest('.portal-setting').querySelector('[data-plan-limit]').dataset.planLimit);
@@ -3241,6 +3364,7 @@ app.addEventListener('submit',async event=>{
  if(action==='engagementTask'||action==='editEngagementTask'){
   // Locked fields and checked assignees with proofs are disabled in the editor.
   data.members=Array.from(form.querySelectorAll('[name=members]:checked'),box=>box.value);
+  if(form.elements.taskType)data.taskType=form.elements.taskType.value;
   data.portal=form.elements.portal.value;
   data.submissionMode=form.elements.submissionMode.value;
   if(data.urgentDeadline)data.endDate=data.urgentDeadline.slice(0,10);
@@ -3252,6 +3376,13 @@ app.addEventListener('submit',async event=>{
  const distribution=planComments(form);
  if(distribution?.error)return message(distribution.error);
  if(distribution)data.commentPlan=distribution.plan;
+ if(action==='reviewEngagement'&&data.status==='Approved'&&form.elements.approvalAmount){
+  if(!/^(?:[1-9]|1[0-5])$/.test(data.approvalAmount||'')){
+   form.elements.approvalAmount.focus();
+   return message('Enter ₹1 to ₹15 for this voting proof.');
+  }
+  if(!confirm('Approve voting proof #'+data.submission+' and credit ₹'+data.approvalAmount+'?'))return;
+ }
  const isReview=action==='reviewEngagement'||action==='review';
  if(action==='review')data.previousLink=state.submissions.find(row=>row.id===Number(data.submission))?.link;
  const isProof=action==='submitEngagement'||action==='editEngagement';
@@ -3263,6 +3394,12 @@ app.addEventListener('submit',async event=>{
  message('');
  try {
   let payload=data;
+  if(['claimSalary','archivedClaim'].includes(action)&&data.preference==='UPI'){
+   const file=form.querySelector('[data-qr-file]').files[0];
+   if(!file)throw Error('Upload your UPI QR screenshot.');
+   data.qr=(await reportInput({file},'UPI screenshot')).receipt;
+  }
+  if(action==='claimSalary'&&(!await confirmSalaryClaim(data)||!form.isConnected))return;
   if(isProof){
    const file=form.elements.screenshotFile?.files[0];
    if(file){
@@ -3312,6 +3449,7 @@ app.addEventListener('submit',async event=>{
   }
   if(action==='restoreMember'){message(data.email?'Member restored. They can sign in again.':'Member restored. Link an email to enable access.');return;}
   if(action==='setSalaryClaims'){message(data.mode==='off'?'Salary claims paused.':'Salary claims enabled.');return;}
+  if(action==='claimSalary'){message('Salary claim submitted for payment.');return;}
   if(action==='salaryReminder'){message('Salary reminder sent.');return;}
   if(action==='markSalaryPaid'){message('Payment records saved.'+reportSummary);return;}
   if(action==='archiveMember'){message('Member archived. Work and payment records are preserved.');return;}

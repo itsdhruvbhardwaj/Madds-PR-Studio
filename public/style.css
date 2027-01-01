@@ -2120,3 +2120,33 @@ body.team-theme .limit-heading button.secondary.limit-info:is(:hover,:focus-visi
 .claims-switch::before {content:"";width:.95rem;height:.95rem;border-radius:50%;background:currentColor}
 .claims-switch[aria-checked=true]::before {order:1}
 .claims-control button.claims-switch[aria-checked=false] {background:var(--theme-selection);color:var(--theme-text);border:1px solid var(--theme-border)}
+
+.task-field-pair[hidden],.limit-field[hidden],.vote-amount[hidden],[data-vote-note][hidden]{display:none!important}
+.vote-amount{font-size:.86rem;gap:.3rem;grid-column:1/-1}
+.vote-amount small,[data-vote-note]{color:var(--theme-muted);font-weight:400}
+
+/* Monthly claims */
+.salary-hero,.payout-choice label,.qr-zone,.pay-method {
+ border:1px solid var(--theme-border);border-radius:14px;padding:1rem;
+ background:color-mix(in srgb,var(--theme-link) 5%,var(--theme-panel));
+}
+.salary-hero {display:flex;align-items:center;justify-content:space-between;gap:.7rem;flex-wrap:wrap;margin-top:1rem}
+.salary-hero strong,.payout-dialog strong {display:block}
+.payout-choice {border:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;padding:0;margin:0;min-width:0}
+.payout-choice legend {font-weight:700;padding:0 0 .6rem}
+#app .payout-choice label {display:flex;align-items:center;gap:.6rem;cursor:pointer;margin:0;padding:.85rem}
+#app .payout-choice input {width:1.1rem;height:1.1rem;margin:0;accent-color:var(--theme-link)}
+#app .payout-choice label:has(:checked) {border-color:var(--theme-link);background:color-mix(in srgb,var(--theme-link) 13%,var(--theme-panel));color:var(--theme-link)}
+.qr-zone {border-style:dashed;min-width:0;overflow-wrap:anywhere}
+.qr-zone input {width:100%;min-width:0}
+.qr-zone [hidden],.qr-zone[hidden]{display:none!important}
+.qr-zone canvas,.payout-dialog canvas {display:block;width:auto;max-width:100%;max-height:42dvh;margin:1rem auto;border-radius:8px}
+dialog.payout-dialog {width:min(92vw,30rem);max-height:92dvh;padding:1.3rem;text-align:center;overflow:auto;color:var(--theme-text);background:var(--theme-panel);border:1px solid var(--theme-border);border-radius:20px}
+.payout-dialog::backdrop {background:#060a17b8}
+.payout-dialog h2 {margin:0;overflow-wrap:anywhere}
+.payout-dialog p {font-size:.93rem;line-height:1.5}
+.payout-dialog button {width:100%}
+.pay-method {display:inline-block;padding:.25rem .65rem;font-size:.85rem;color:var(--theme-link)}
+#app [data-salary-qr] {padding:.45rem .8rem;font-size:.9rem;white-space:nowrap}
+#app .pay-table td:has([data-pay-id]) > label {display:flex;gap:.45rem;align-items:center;font-size:.9rem}
+#app form[data-action=markSalaryPaid] {margin-top:1rem;padding:1rem;border-radius:16px;background:color-mix(in srgb,var(--theme-link) 6%,var(--theme-panel))}

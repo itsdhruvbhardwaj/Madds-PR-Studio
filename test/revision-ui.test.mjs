@@ -39,7 +39,7 @@ function view(names,context){
  const functions=names.map(name=>{
   const start=source.indexOf('function '+name+'(');
   assert.ok(start>=0);
-  return source.slice(start,source.indexOf('\n}',start)+2);
+  return source.slice(source.slice(start-6,start)==='async '?start-6:start,source.indexOf('\n}',start)+2);
  });
  runInNewContext(functions.join('\n'),context);
  return context;
@@ -578,4 +578,46 @@ test('owner can pause and resume global claims while delegates see status only',
  assert.match(ui.salaryClaimControl(),/Paused for all months/);
  state.user.owner=false;
  assert.doesNotMatch(ui.salaryClaimControl(),/<button/);
+});
+
+test('voting review requires manual pay and keeps regular review unchanged',()=>{
+ const ui=view(['reviewDecision','extractedComment','proofProgress'],{escape:String,form:(action,body)=>body,options:()=>'',state:{user:{role:'admin'},commentAccounts:[{platform:'Instagram',usage:{'vote-x':1}},{platform:'Instagram',usage:{}}]}});
+ const proof={task_key:'vote-x',ai_scan:'vote_count:8'};
+ const render=(p,status='Submitted')=>ui.reviewDecision('reviewEngagement',1,status,false,p);
+ assert.match(render(proof),/name="approvalAmount" type="number" min="1" max="15"/);
+ assert.doesNotMatch(render({task_key:'ig2-test'}),/approvalAmount/);
+ assert.match(render({...proof,voting_paise:800},'Approved'),/₹8 approved/);
+ assert.match(ui.extractedComment(proof),/8 visible/);
+ assert.equal(ui.proofProgress(proof,[{status:'Submitted'}]).remaining,1);
+});
+
+test('salary claims offer UPI or cash and restrict QR actions to pending admin review',()=>{
+ const state={user:{role:'team'}};
+ const ui=view(['claimFields','paymentDetail'],{state,escape:String,displayDate:String});
+ const html=ui.claimFields('2026-12',7500);
+ assert.match(html,/value="UPI"/);
+ assert.match(html,/value="Cash"/);
+ assert.match(html,/data-qr-file/);
+ assert.doesNotMatch(html,/bank|ifsc|accountNumber/i);
+ const claim={id:'a',status:'In progress',preference:'UPI'};
+ assert.doesNotMatch(ui.paymentDetail(claim),/data-salary-qr/);
+ state.user.role='admin';
+ assert.match(ui.paymentDetail(claim),/data-salary-qr="a"/);
+ assert.doesNotMatch(ui.paymentDetail({...claim,status:'Paid'}),/data-salary-qr/);
+ assert.doesNotMatch(ui.paymentDetail({...claim,preference:'Cash'}),/data-salary-qr/);
+});
+
+test('salary confirmation requires explicit approval and previews only UPI screenshots',async()=>{
+ for(const choice of ['Cash','UPI']){
+  const cancel={},confirm={},image={};
+  const dialog={setAttribute(){},querySelector:q=>q==='canvas'?image:q==='button'?cancel:confirm,
+   showModal(){},remove(){},close(value){this.returnValue=value;this.onclose();}};
+  const ui=view(['confirmSalaryClaim'],{drawSalaryQr:(canvas,qr)=>{canvas.src=qr;},document:{createElement:()=>dialog,body:{append(){}}},escape:String,displayDate:String,salaryMoney:String});
+  const result=ui.confirmSalaryClaim({month:'2026-12',expectedPaise:'4560',preference:choice,qr:choice==='UPI'?'preview':undefined});
+  assert.match(dialog.innerHTML,/2026-12.*45\.6/);
+  assert.equal(image.src,choice==='UPI'?'preview':undefined);
+  await Promise.resolve();
+  (choice==='Cash'?cancel:confirm).onclick();
+  assert.equal(await result,choice==='UPI');
+ }
 });
