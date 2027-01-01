@@ -437,7 +437,7 @@ test('monthly salary separates claims from unpaid balances and retains historica
   {member:4,month:'2026-12',paise:200,status:null}];
  const ctx={state:{today:'2027-01-04',closedThrough:'2026-12',claims:[],payroll:rows},
   salaryMonth:'',salaryFilter:'',salaryQuery:'',escape:String,displayDate:String,salaryMoney:String};
- const ui=view(['payrollTotals','payrollPeriod','reportButton','approvalOption','reportFields','statementDialog','reportTools','paymentDetail'],ctx);
+ const ui=view(['payrollTotals','payrollPeriod','reportButton','approvalOption','reportFields','statementDialog','reportTools','paymentDetail','paymentDialog'],ctx);
  assert.deepEqual({...ui.payrollTotals(rows)},{earned:750,claimed:550,unclaimed:200,paid:250,pending:300,outstanding:500});
  assert.equal(ui.payrollPeriod(rows).month,'2026-12');
  ctx.state.user={owner:false};
@@ -452,7 +452,10 @@ test('monthly salary separates claims from unpaid balances and retains historica
  const testDialog=ui.reportTools(rows[0],null);
  assert.match(testDialog,/aria-haspopup="dialog".*Test statement.*<dialog.*Preview Excel.*data-attach-excel checked/);
  assert.doesNotMatch(testDialog,/<details|Email member/);
- assert.match(ui.statementDialog(rows[0],paid,'extra',''),/data-statement-open hidden.*<dialog.*data-pay-extra/);
+ ctx.form=(action,fields,label)=>action+fields+label;
+ const payment=ui.paymentDialog(rows[1],{id:'b',months:['2026-12'],amount:3,preference:'UPI'});
+ assert.match(payment,/data-statement-open>Mark as paid.*data-payment-dialog.*markSalaryPaid.*data-receipt required.*Mark as paid &amp; email/);
+ assert.doesNotMatch(payment,/UTR|data-pay-reference|Paid externally/);
  ctx.state.user.owner=false;
  assert.doesNotMatch(ui.reportTools(rows[0],paid),/Send test/);
  assert.match(ui.paymentDetail({id:'a',status:'Paid'}),/Download PDF/);

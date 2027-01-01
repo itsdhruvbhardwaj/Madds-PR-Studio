@@ -2387,8 +2387,8 @@ function claimFields(month,paise){
   ['UPI','Cash'].map(method=>'<label><input type="radio" name="preference" required value="'+method+'">'+method+'</label>').join('')+
   '</fieldset><div class="qr-zone" hidden><label>Upload your UPI QR screenshot<input type="file" data-qr-file accept="image/png,image/jpeg,image/webp" disabled></label><small>Use your receive-money QR. Crop out balances and unrelated details. PNG, JPG or WebP up to 10 MB.</small><canvas hidden role="img" aria-label="Your payment QR preview"></canvas></div>';
 }
-function reportFields(){
- return '<label>Receipt image (optional)<input type="file" accept="image/png,image/jpeg,image/webp" data-receipt></label><small>Crop out unrelated bank details.</small><label>Email message (optional)<textarea data-note maxlength="500" rows="2" placeholder="Add a personal note"></textarea></label>';
+function reportFields(required=false){
+ return '<label>'+(required?'Payment receipt screenshot':'Receipt image (optional)')+'<input type="file" accept="image/png,image/jpeg,image/webp" data-receipt'+(required?' required':'')+'></label><small>Crop out unrelated bank details.</small><label>Email message (optional)<textarea data-note maxlength="500" rows="2" placeholder="Add a personal note"></textarea></label>';
 }
 function reportButton(mode,label){
  return '<button type="button" class="'+(['send','resend','test'].includes(mode)?'statement-primary':'secondary')+'" data-statement-mode="'+mode+'">'+label+'</button>';
@@ -2399,12 +2399,12 @@ function approvalOption(){
 }
 function statementDialog(r,c,kind,content){
  const test=kind==='test',extra=kind==='extra';
- const title=test?'Test statement':extra?'Receipt &amp; message':'Salary statement';
+ const title=test?'Test statement':extra?'Mark as paid':'Salary statement';
  const amount=salaryMoney(test?r.paise/100:c.amount);
  const periods=(test?[r.month]:c.months).map(displayDate).join(', ');
- const attributes=test?'data-preview="'+r.member+'" data-period="'+r.month+'"':extra?'data-pay-extra':'data-claim="'+escape(c.id)+'"';
- const detail=test?'Only you will receive this test. No payment will be recorded.':extra?'These details will be included when you record the payment.':'Payment details are included automatically.';
- return '<button type="button" class="secondary statement-open" aria-haspopup="dialog" data-statement-open '+(extra?'hidden':'')+'>'+title+'</button>'+
+ const attributes=test?'data-preview="'+r.member+'" data-period="'+r.month+'"':extra?'data-payment-dialog':'data-claim="'+escape(c.id)+'"';
+ const detail=test?'Only you will receive this test. No payment will be recorded.':extra?'Confirm only after paying. This records the payment and emails the statement and receipt. No money is transferred.':'Payment details are included automatically.';
+ return '<button type="button" class="'+(extra?'statement-primary':'secondary')+' statement-open" aria-haspopup="dialog" data-statement-open>'+title+'</button>'+
   '<dialog class="member-dialog salary-report" aria-label="'+title+'" '+attributes+'>'+
   '<div class="statement-heading"><strong>'+title+'</strong><button type="button" class="secondary" aria-label="Close" data-statement-close>&times;</button></div>'+
   '<div class="statement-summary"><div><strong>'+escape(r.name)+'</strong><small>'+escape(periods)+'</small></div><strong>'+amount+'</strong></div>'+
@@ -2491,6 +2491,13 @@ function salaryClaimControl(){
  </form>`:badge(label);
  return `<div class="claims-control"><div><strong>Salary claims</strong><small>${enabled?'All months · Claims open on the 2nd at midnight IST.':'Paused for all months. Existing claims can still be paid.'}</small></div>${toggle}</div>`;
 }
+function paymentDialog(r,claim){
+ const method=claim.preference?'<strong>'+escape(claim.preference)+'</strong>':select('Payment method','method',options(['Bank transfer','UPI','Cash','Other'],x=>x,x=>x));
+ const fields='<input type="hidden" name="claimId" value="'+escape(claim.id)+'">'+method+
+  '<label>Payment date<input type="date" required name="date" min="'+escape(claim.date)+'" max="'+state.today+'" value="'+state.today+'"></label>'+
+  reportFields(true)+approvalOption();
+ return statementDialog(r,claim,'extra',form('markSalaryPaid',fields,'Mark as paid &amp; email'));
+}
 function adminSalary(){
  const {month,picker,closed}=payrollPeriod(state.payroll);
  const rows=state.payroll.filter(r=>r.month===month);
@@ -2502,7 +2509,6 @@ function adminSalary(){
  const body=rows.map((r,i)=>{
   const claim=claims.get(r.claim_id);
   const status=r.status==='Paid'?'Paid':r.claim_id?'Claimed':'Unclaimed';
-  const id=escape(r.claim_id);
   const hidden=`<input type="hidden" name="member" value="${r.member}"><input type="hidden" name="month" value="${month}">`;
   let action=paymentDetail(claim);
   if(!claim&&closed&&!state.claimsPaused){
@@ -2511,25 +2517,18 @@ function adminSalary(){
    else action='Access revoked';
   }
   const selectable=status==='Claimed'&&claim;
-  const pay=selectable?`<label><input type="checkbox" data-pay-id="${id}" data-preference="${escape(claim.preference||'')}" data-paise="${Math.round(claim.amount*100)}" aria-label="Record payment for ${escape(r.name)}"> Paid externally</label>
-   <input hidden disabled maxlength="80" placeholder="UTR / receipt no." aria-label="Reference for ${escape(r.name)}" data-pay-reference>
-   ${claim.months.length>1?`<strong>Entire claim ${salaryMoney(claim.amount)} (${claim.months.map(displayDate).join(', ')})</strong>`:''}`:'';
-  return `<tr data-person="${escape(r.name+' '+(r.email||''))}" data-pay-status="${status}"><td>${i+1}</td><th scope="row">${escape(r.name)}${r.archived_at?' (archived)':''}<small>${escape(r.email||'')}</small></th><td>${r.approved}</td><td>${salaryMoney(r.paise/100)}</td><td>${badge(status)}</td><td>${pay}${state.salaryReports&&selectable?statementDialog(r,claim,'extra',reportFields()+'<div class="statement-actions"><button type="button" data-statement-close>Done</button></div>'):''}${action}${reportTools(r,claim)}</td></tr>`;
+  const pay=selectable?paymentDialog(r,claim):'';
+  return `<tr data-person="${escape(r.name+' '+(r.email||''))}" data-pay-status="${status}"><td>${i+1}</td><th scope="row">${escape(r.name)}${r.archived_at?' (archived)':''}<small>${escape(r.email||'')}</small></th><td>${r.approved}</td><td>${salaryMoney(r.paise/100)}</td><td>${badge(status)}</td><td>${pay}${action}${selectable?'':reportTools(r,claim)}</td></tr>`;
  }).join('');
- const settle=totals.pending?form('markSalaryPaid',`<div class="pay-tools"><label>Payment date<input type="date" name="date" required max="${state.today}" value="${state.today}"></label>${state.claims.some(c=>!c.preference&&c.status==='In progress')?select('Legacy payment method','method',options(['Bank transfer','UPI','Cash','Other'],x=>x,x=>x)).replace(' required',''):''}</div><small>Only select completed transfers. Each needs a unique reference. No money is sent.</small>${state.salaryReports?'<label><input type="checkbox" name="emailStatements"> Email each selected member their statement after recording payment</label>'+approvalOption()+'<small>Keep this tab open until processing finishes. Attached receipts are saved even when email is off.</small>':''}`,'Mark selected paid'):'';
  return panel('Monthly payroll',salaryClaimControl()+filters+'<div class="pay-cards">'+cards+'</div><small>Totals cover the whole month. Target payout dates are the 5th through 7th.</small>')+
  panel('Members',`<div class="pay-tools"><button class="secondary" data-salary-sheet="${month}" ${totals.pending?'':'disabled'}>Pending payments (.xlsx)</button><button class="secondary" data-salary-sheet="">All claims (.xlsx)</button></div>
- <div class="table-scroll"><table class="workspace-table pay-table"><thead><tr><th>#</th><th>Member</th><th>Approved</th><th>Earned</th><th>Status</th><th>Action</th></tr></thead><tbody>${body}</tbody></table></div><p id="pay-empty" hidden>No matching earnings.</p>${settle}`);
+ <div class="table-scroll"><table class="workspace-table pay-table"><thead><tr><th>#</th><th>Member</th><th>Approved</th><th>Earned</th><th>Status</th><th>Action</th></tr></thead><tbody>${body}</tbody></table></div><p id="pay-empty" hidden>No matching earnings.</p>`);
 }
 function filterPayroll(){
  let n=0;
  for(const row of app.querySelectorAll('[data-pay-status]')){
   row.hidden=!!((salaryFilter&&row.dataset.payStatus!==salaryFilter)||!row.dataset.person.toLowerCase().includes(salaryQuery.trim().toLowerCase()));
   if(!row.hidden)row.cells[0].textContent=++n;
-  else{
-   const box=row.querySelector('[data-pay-id]');
-   if(box?.checked){box.checked=false;togglePayment(box);}
-  }
  }
  app.querySelector('#pay-empty').hidden=!!n;
 }
@@ -2545,7 +2544,7 @@ app.addEventListener('click',async event=>{
   const dialog=document.createElement('dialog');
   dialog.className='member-dialog payout-dialog';
   dialog.setAttribute('aria-label','UPI payment');
-  dialog.innerHTML='<h2>'+escape(claim.name)+'</h2><small>'+claim.months.map(displayDate).join(', ')+'</small><strong class="salary-amount">'+salaryMoney(claim.amount)+'</strong><canvas role="img" aria-label="UPI payment QR"></canvas><p>Scan in your UPI app. Verify the recipient and amount before paying. After payment, select Paid externally and enter the UTR.</p><button type="button">Close</button>';
+  dialog.innerHTML='<h2>'+escape(claim.name)+'</h2><small>'+claim.months.map(displayDate).join(', ')+'</small><strong class="salary-amount">'+salaryMoney(claim.amount)+'</strong><canvas role="img" aria-label="UPI payment QR"></canvas><p>Scan in your UPI app. Verify the recipient and amount before paying. After payment, close this preview and choose Mark as paid.</p><button type="button">Close</button>';
   await drawSalaryQr(dialog.querySelector('canvas'),qr);
   dialog.querySelector('button').onclick=()=>dialog.close();
   dialog.onclose=()=>dialog.remove();
@@ -2554,13 +2553,6 @@ app.addEventListener('click',async event=>{
  }catch(error){message(error.message);}
  finally{button.disabled=false;}
 });
-function togglePayment(box){
- const ref=box.closest('td').querySelector('[data-pay-reference]');
- ref.hidden=ref.disabled=!box.checked;
- const extra=box.closest('td').querySelector('[data-pay-extra]');
- if(extra)extra.previousElementSibling.hidden=!box.checked;
- if(box.checked)ref.focus();
-}
 function salary(){
  const {month,picker,closed}=payrollPeriod(state.salary);
  const record=state.salary.find(r=>r.month===month);
@@ -2814,7 +2806,7 @@ function applySavedProof({proof,accountUsage,commentAccounts}){
  return true;
 }
 function editingWorkspace(){
- return pending||!!app.querySelector("dialog[open],[data-pay-id]:checked")||app.contains(document.activeElement)&&document.activeElement.matches('input,select,textarea')||
+ return pending||!!app.querySelector("dialog[open]")||app.contains(document.activeElement)&&document.activeElement.matches('input,select,textarea')||
   [...app.querySelectorAll('form[data-edited]')].some(form=>form.getClientRects().length>0)||[...app.querySelectorAll('details[open]:not(.proof-card):not(.task-category):not(.task-picker-group)')].some(details=>details.getClientRects().length>0);
 }
 async function refreshWorkspace(){
@@ -3152,7 +3144,6 @@ document.addEventListener('change',async event=>{
   app.querySelector('[data-assignment-filter="'+event.target.dataset.assignmentFilter+'"]')?.focus();
   return;
  }
- if(event.target.matches('[data-pay-id]')){togglePayment(event.target);return;}
  if(event.target.id==='pay-status'){salaryFilter=event.target.value;filterPayroll();return;}
  if(event.target.matches('[data-task-sort]')){
   const select=event.target;
@@ -3317,22 +3308,12 @@ app.addEventListener('submit',async event=>{
  if(action==='setSalaryClaims'&&!confirm(data.mode==='off'?'Pause new salary claims and reminders for all months? Existing claims can still be paid.':'Resume salary claims for all eligible months? Claims still open on the 2nd at midnight IST.'))return;
  if(['setSalaryClaims','claimSalary','archivedClaim','salaryReminder','markSalaryPaid'].includes(action))salaryMonth=app.querySelector('[data-salary-month]').value;
  const attachExcel=form.querySelector('[data-attach-excel]')?.checked;
- const reports=[];
  let reportSummary='';
+ let payment;
  if(action==='markSalaryPaid'){
-  const selected=[...app.querySelectorAll('[data-pay-id]:checked')];
-  if(!selected.length)return message('Select paid claims first.');
-  data.payments=[];
-  for(const box of selected){
-   const ref=box.closest('td').querySelector('[data-pay-reference]');
-   if(!ref.value.trim()){ref.focus();return message('Enter a reference for each payment.');}
-   const extra=box.closest('td').querySelector('[data-pay-extra]');
-   const selection=extra?reportSelection(extra):{};
-   if(data.emailStatements||selection.file||selection.note)reports.push({id:box.dataset.payId,selection});
-   data.payments.push({id:box.dataset.payId,paise:Number(box.dataset.paise),reference:ref.value.trim(),date:data.date,method:box.dataset.preference||data.method});
-  }
-  const total=data.payments.reduce((sum,item)=>sum+item.paise,0);
-  if(!confirm('Record '+selected.length+' completed payments totaling '+salaryMoney(total/100)+' via '+[...new Set(data.payments.map(p=>p.method))].join(' / ')+' on '+displayDate(data.date)+'? '+(data.emailStatements?'Email statements to all selected members. ':'')+'Confirm only after successful transfer.'))return;
+  payment=state.claims.find(c=>c.id===data.claimId&&c.status==='In progress');
+  if(!payment)return message('Refresh payroll to check this claim.');
+  data.payments=[{id:payment.id,paise:Math.round(payment.amount*100),method:payment.preference||data.method,date:data.date,reference:'PAY-'+payment.id}];
  }
  if(action==='archivedClaim'&&!confirm('Record a claim for this archived member using the selected payment preference?'))return;
  if(action==='teamGroup'||action==='urgentTask')data.members=Array.from(form.querySelectorAll('[name=members]:checked'),el=>el.value);
@@ -3394,6 +3375,15 @@ app.addEventListener('submit',async event=>{
  message('');
  try {
   let payload=data;
+  let receipt;
+  if(payment){
+   const selection=reportSelection(form);
+   if(!selection.file)throw Error('Attach the payment receipt first.');
+   form.inert=true;
+   button.textContent='Preparing receipt…';
+   receipt=await reportInput(selection);
+   button.textContent='Recording payment…';
+  }
   if(['claimSalary','archivedClaim'].includes(action)&&data.preference==='UPI'){
    const file=form.querySelector('[data-qr-file]').files[0];
    if(!file)throw Error('Upload your UPI QR screenshot.');
@@ -3415,22 +3405,15 @@ app.addEventListener('submit',async event=>{
   }
   if(action==='submitBatch'){await flushDraft();form.inert=true;}
   const result=isProof&&payload instanceof FormData?await submitScreenshot(action,payload,button):await request(action,payload);
-  if(reports.length){
-   let completed=0;
-   const incomplete=[];
-   for(const [i,item] of reports.entries()){
-    if(i&&data.emailStatements)await new Promise(resolve=>setTimeout(resolve,550));
-    button.textContent='Processing statement '+(i+1)+' of '+reports.length;
-    try{
-     const reply=await sendRequest('salary-report',{mode:data.emailStatements?'send':'save',id:item.id,attachExcel,...await reportInput(item.selection)});
-     if(['accepted','saved'].includes(reply.delivery)){completed++;continue;}
-    }catch(error){
-     incomplete.push((state.claims.find(c=>c.id===item.id)?.name||item.id)+' ('+error.message+')');
-     continue;
-    }
-    incomplete.push(state.claims.find(c=>c.id===item.id)?.name||item.id);
+  if(payment){
+   button.textContent='Sending statement…';
+   try{
+    const reply=await sendRequest('salary-report',{mode:'send',id:payment.id,attachExcel,...receipt});
+    reportSummary=reply.delivery==='accepted'?' Email accepted for delivery.':' Check Salary statement for delivery status.';
+   }catch(error){
+    reportSummary=' Email unconfirmed. Check Salary statement before retrying. '+error.message;
    }
-   reportSummary=' '+completed+' of '+reports.length+(data.emailStatements?' emails accepted.':' statements saved.')+(completed<reports.length?' Check statements for '+incomplete.join(', ')+'.':'');
+   form.closest('dialog').close();
   }
   if(['deleteProject','editEngagementTask','deleteEngagementTask'].includes(action))form.closest('dialog').close();
   if(action==='submitBatch'){try{localStorage.removeItem(draftKey(data.project));}catch{}}
@@ -3451,7 +3434,7 @@ app.addEventListener('submit',async event=>{
   if(action==='setSalaryClaims'){message(data.mode==='off'?'Salary claims paused.':'Salary claims enabled.');return;}
   if(action==='claimSalary'){message('Salary claim submitted for payment.');return;}
   if(action==='salaryReminder'){message('Salary reminder sent.');return;}
-  if(action==='markSalaryPaid'){message('Payment records saved.'+reportSummary);return;}
+  if(action==='markSalaryPaid'){message('Payment recorded.'+reportSummary);return;}
   if(action==='archiveMember'){message('Member archived. Work and payment records are preserved.');return;}
   if(action==='memberAccess'){message(data.active?'Team access restored.':'Team access revoked.');return;}
   if(action==='changeTaskState'){message(data.to==='Active'?'Task resumed.':data.to==='Paused'?'Task paused. The deadline is unchanged.':'Task stopped.');return;}
@@ -3469,7 +3452,7 @@ app.addEventListener('submit',async event=>{
    showSubmissionResult({error:reason||'Check your submission and try again.'});
    return;
   }
-  const alert=form.querySelector('.delete-error,.task-edit-error');
+  const alert=payment?form.closest('dialog').querySelector('.statement-feedback'):form.querySelector('.delete-error,.task-edit-error');
   if(alert&&form.isConnected)flash(alert,error.message);
   else message(error.message);
  }

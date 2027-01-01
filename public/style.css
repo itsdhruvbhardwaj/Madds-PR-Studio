@@ -2148,5 +2148,7 @@ dialog.payout-dialog {width:min(92vw,30rem);max-height:92dvh;padding:1.3rem;text
 .payout-dialog button {width:100%}
 .pay-method {display:inline-block;padding:.25rem .65rem;font-size:.85rem;color:var(--theme-link)}
 #app [data-salary-qr] {padding:.45rem .8rem;font-size:.9rem;white-space:nowrap}
-#app .pay-table td:has([data-pay-id]) > label {display:flex;gap:.45rem;align-items:center;font-size:.9rem}
+#app .pay-table [data-salary-qr]{background:transparent;color:var(--theme-link);border:1px solid var(--theme-border)}
+#app [data-payment-dialog] form button[type=submit]{width:100%;margin-top:.5rem}
+#app [data-payment-dialog] {max-height:90dvh;overflow:auto;white-space:normal}
 #app form[data-action=markSalaryPaid] {margin-top:1rem;padding:1rem;border-radius:16px;background:color-mix(in srgb,var(--theme-link) 6%,var(--theme-panel))}
